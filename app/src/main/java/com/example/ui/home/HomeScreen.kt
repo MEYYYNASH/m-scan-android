@@ -448,6 +448,7 @@ fun HomeScreen(
             items(documents.take(6), key = { it.id }) { doc ->
                 DocumentItemCard(
                     document = doc,
+                    modifier = Modifier.animateItem(),
                     onClick = { onOpenDocument(doc.id) },
                     onFavoriteClick = { viewModel.toggleFavorite(doc) },
                     onRenameClick = {

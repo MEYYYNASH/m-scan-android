@@ -11,6 +11,8 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
@@ -101,7 +103,7 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val reducedMotion = LocalReducedMotion.current
-    val tabSlidePx = remember(density) { with(density) { 16.dp.roundToPx() } }
+    val tabSlidePx = remember(density) { with(density) { 22.dp.roundToPx() } }
     val emphasizedDecelerate = remember { CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f) }
 
     // Global bottom-island import launchers
@@ -153,6 +155,13 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                     easing = emphasizedDecelerate
                 ),
                 initialOffsetX = { dir * tabSlidePx }
+            ) + scaleIn(
+                animationSpec = tween(
+                    durationMillis = MScanMotion.TabEnterDurationMs,
+                    delayMillis = MScanMotion.TabEnterDelayMs,
+                    easing = emphasizedDecelerate
+                ),
+                initialScale = 0.975f
             ) + fadeIn(
                 animationSpec = tween(
                     durationMillis = MScanMotion.TabEnterDurationMs,
@@ -161,28 +170,78 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                 )
             )
         }
-        return fadeIn(tween(180, easing = emphasizedDecelerate))
+        // Returning from a detail screen: smooth parallax glide back from slight depth
+        return slideInHorizontally(
+            animationSpec = tween(MScanMotion.DetailPopDurationMs, easing = emphasizedDecelerate),
+            initialOffsetX = { -it / 5 }
+        ) + scaleIn(
+            animationSpec = tween(MScanMotion.DetailPopDurationMs, easing = emphasizedDecelerate),
+            initialScale = 0.95f
+        ) + fadeIn(
+            animationSpec = tween(200, easing = emphasizedDecelerate),
+            initialAlpha = 0.72f
+        )
     }
 
     fun AnimatedContentTransitionScope<NavBackStackEntry>.tabExit(): ExitTransition {
         if (reducedMotion) return fadeOut(tween(80))
-        return fadeOut(tween(MScanMotion.TabExitDurationMs))
+        val fromIdx = tabIndexForRoute(initialState.destination.route)
+        val toIdx = tabIndexForRoute(targetState.destination.route)
+        if (fromIdx != null && toIdx != null) {
+            return scaleOut(
+                animationSpec = tween(MScanMotion.TabExitDurationMs),
+                targetScale = 0.985f
+            ) + fadeOut(tween(MScanMotion.TabExitDurationMs))
+        }
+        // Covered by a detail screen: smooth parallax recede
+        return slideOutHorizontally(
+            animationSpec = tween(MScanMotion.DetailDurationMs, easing = emphasizedDecelerate),
+            targetOffsetX = { -it / 5 }
+        ) + scaleOut(
+            animationSpec = tween(MScanMotion.DetailDurationMs, easing = emphasizedDecelerate),
+            targetScale = 0.95f
+        ) + fadeOut(
+            animationSpec = tween(220),
+            targetAlpha = 0.72f
+        )
     }
 
     fun detailEnter(): EnterTransition {
         if (reducedMotion) return fadeIn(tween(80))
         return slideInHorizontally(
             animationSpec = tween(MScanMotion.DetailDurationMs, easing = emphasizedDecelerate),
-            initialOffsetX = { (it * 0.25f).toInt() }
-        ) + fadeIn(tween(200, easing = emphasizedDecelerate))
+            initialOffsetX = { it }
+        ) + fadeIn(tween(160, easing = emphasizedDecelerate))
+    }
+
+    fun detailCoveredExit(): ExitTransition {
+        if (reducedMotion) return fadeOut(tween(80))
+        return slideOutHorizontally(
+            animationSpec = tween(MScanMotion.DetailDurationMs, easing = emphasizedDecelerate),
+            targetOffsetX = { -it / 5 }
+        ) + scaleOut(
+            animationSpec = tween(MScanMotion.DetailDurationMs, easing = emphasizedDecelerate),
+            targetScale = 0.95f
+        ) + fadeOut(tween(220), targetAlpha = 0.72f)
+    }
+
+    fun detailUncoveredPopEnter(): EnterTransition {
+        if (reducedMotion) return fadeIn(tween(80))
+        return slideInHorizontally(
+            animationSpec = tween(MScanMotion.DetailPopDurationMs, easing = emphasizedDecelerate),
+            initialOffsetX = { -it / 5 }
+        ) + scaleIn(
+            animationSpec = tween(MScanMotion.DetailPopDurationMs, easing = emphasizedDecelerate),
+            initialScale = 0.95f
+        ) + fadeIn(tween(200, easing = emphasizedDecelerate), initialAlpha = 0.72f)
     }
 
     fun detailPopExit(): ExitTransition {
         if (reducedMotion) return fadeOut(tween(80))
         return slideOutHorizontally(
-            animationSpec = tween(220, easing = emphasizedDecelerate),
-            targetOffsetX = { (it * 0.22f).toInt() }
-        ) + fadeOut(tween(170))
+            animationSpec = tween(MScanMotion.DetailPopDurationMs, easing = emphasizedDecelerate),
+            targetOffsetX = { it }
+        ) + fadeOut(tween(220))
     }
 
     MScanGlassBackdrop {
@@ -243,8 +302,8 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                     composable(
                         route = MScanRoutes.SCANNER,
                         enterTransition = { detailEnter() },
-                        exitTransition = { fadeOut(tween(200)) },
-                        popEnterTransition = { fadeIn(tween(200)) },
+                        exitTransition = { detailCoveredExit() },
+                        popEnterTransition = { detailUncoveredPopEnter() },
                         popExitTransition = { detailPopExit() }
                     ) {
                         ScannerScreen(

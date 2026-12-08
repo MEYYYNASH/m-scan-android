@@ -3,9 +3,23 @@ package com.example.ui.pdf
 import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +35,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -68,8 +83,12 @@ import com.example.ui.components.GlassSurface
 import com.example.ui.components.MScanIcons
 import com.example.ui.components.pressScale
 import com.example.ui.theme.LocalMScanColors
+import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.MScanMotion
 import com.example.ui.theme.MScanRadii
 import java.io.File
+
+private val ViewerEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 
 @Composable
 fun PdfReaderScreen(
@@ -84,6 +103,7 @@ fun PdfReaderScreen(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val ext = LocalMScanColors.current
+    val reducedMotion = LocalReducedMotion.current
     val context = LocalContext.current
 
     var pageCount by remember { mutableIntStateOf(1) }
@@ -102,8 +122,18 @@ fun PdfReaderScreen(
     var isTypingEditMode by remember { mutableStateOf(false) }
     var editableTextDraft by remember { mutableStateOf("") }
 
-    var zoom by remember { mutableFloatStateOf(1f) }
+    var zoomTarget by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    val animatedZoom by animateFloatAsState(
+        targetValue = zoomTarget,
+        animationSpec = if (reducedMotion) tween(0) else MScanMotion.islandSpring(),
+        label = "viewer_zoom"
+    )
+    val backdropColor by animateColorAsState(
+        targetValue = if (isFullScreen) Color.Black else Color.Transparent,
+        animationSpec = tween(if (reducedMotion) 0 else 240),
+        label = "viewer_fullscreen_bg"
+    )
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(doc?.mimeType ?: "application/pdf")
@@ -175,7 +205,7 @@ fun PdfReaderScreen(
         }
         isLoadingPage = true
         renderError = null
-        zoom = 1f
+        zoomTarget = 1f
         offset = Offset.Zero
         val rendered = runCatching {
             when (d.typeEnum) {
@@ -198,21 +228,31 @@ fun PdfReaderScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isFullScreen) Color.Black else Color.Transparent)
+            .background(backdropColor)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = if (isFullScreen) 0.dp else 56.dp)
+                .padding(top = if (isFullScreen) 0.dp else 8.dp)
         ) {
-            if (!isFullScreen) {
-                // Top glass header: Back, title, find, edit text, full screen, share
+            // Smoothly animated top header: Back, title, find, edit text, full screen, share
+            AnimatedVisibility(
+                visible = !isFullScreen,
+                enter = if (reducedMotion) fadeIn(tween(80)) else slideInVertically(
+                    animationSpec = tween(220, easing = ViewerEasing),
+                    initialOffsetY = { -it }
+                ) + fadeIn(tween(180)),
+                exit = if (reducedMotion) fadeOut(tween(80)) else slideOutVertically(
+                    animationSpec = tween(180),
+                    targetOffsetY = { -it }
+                ) + fadeOut(tween(140))
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
@@ -249,7 +289,7 @@ fun PdfReaderScreen(
 
                     IconButton(
                         onClick = { showInDocSearch = !showInDocSearch },
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(44.dp)
                     ) {
                         Icon(
                             imageVector = MScanIcons.Search,
@@ -267,7 +307,7 @@ fun PdfReaderScreen(
                             isTypingEditMode = !isTypingEditMode
                         },
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(44.dp)
                             .testTag("reader_type_edit_toggle")
                     ) {
                         Icon(
@@ -280,7 +320,7 @@ fun PdfReaderScreen(
 
                     IconButton(
                         onClick = { isFullScreen = true },
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(44.dp)
                     ) {
                         Icon(
                             imageVector = MScanIcons.Fullscreen,
@@ -298,7 +338,7 @@ fun PdfReaderScreen(
                                 context.startActivity(viewModel.storageManager.createShareIntent(file, d.mimeType))
                             }
                         },
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(44.dp)
                     ) {
                         Icon(
                             imageVector = MScanIcons.Share,
@@ -316,45 +356,53 @@ fun PdfReaderScreen(
                 }
             }
 
-            if (!isFullScreen && showInDocSearch && doc != null) {
-                val searchableText = if (isTextFile) txtContent.orEmpty() else doc!!.ocrText
-                GlassSurface(
-                    shape = MScanRadii.CardShape,
-                    strong = true,
-                    shadowElevation = 6.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 6.dp)
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        OutlinedTextField(
-                            value = inDocQuery,
-                            onValueChange = { inDocQuery = it },
-                            label = { Text("Find inside document text") },
-                            singleLine = true,
-                            shape = MScanRadii.SmallShape,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        if (inDocQuery.isNotBlank()) {
-                            val matches = Regex(Regex.escape(inDocQuery), RegexOption.IGNORE_CASE)
-                                .findAll(searchableText)
-                                .count()
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = if (searchableText.isBlank()) {
-                                    "Run OCR first to search text inside scanned pages."
-                                } else {
-                                    "$matches ${if (matches == 1) "match" else "matches"} found."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = ext.actionAccent
+            // Smooth expandable find-in-document bar
+            AnimatedVisibility(
+                visible = !isFullScreen && showInDocSearch && doc != null,
+                enter = expandVertically(tween(200, easing = ViewerEasing)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(160)) + fadeOut(tween(130))
+            ) {
+                val d = doc
+                if (d != null) {
+                    val searchableText = if (isTextFile) txtContent.orEmpty() else d.ocrText
+                    GlassSurface(
+                        shape = MScanRadii.CardShape,
+                        strong = true,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 6.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            OutlinedTextField(
+                                value = inDocQuery,
+                                onValueChange = { inDocQuery = it },
+                                label = { Text("Find inside document text") },
+                                singleLine = true,
+                                shape = MScanRadii.SmallShape,
+                                modifier = Modifier.fillMaxWidth()
                             )
+                            if (inDocQuery.isNotBlank()) {
+                                val matches = Regex(Regex.escape(inDocQuery), RegexOption.IGNORE_CASE)
+                                    .findAll(searchableText)
+                                    .count()
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = if (searchableText.isBlank()) {
+                                        "Run OCR first to search text inside scanned pages."
+                                    } else {
+                                        "$matches ${if (matches == 1) "match" else "matches"} found."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ext.actionAccent
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Main content area: either Typing Edit mode OR readable document viewer
+            // Main content area: smoothly transitions between Typing Edit mode and readable document view
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -362,209 +410,249 @@ fun PdfReaderScreen(
                     .padding(horizontal = if (isFullScreen) 0.dp else 16.dp, vertical = if (isFullScreen) 0.dp else 8.dp),
                 contentAlignment = Alignment.Center
             ) {
-                when {
-                    doc == null -> {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            GlassSkeletonCard(height = 180.dp)
-                            GlassSkeletonCard(height = 84.dp)
+                AnimatedContent(
+                    targetState = Triple(doc == null, isTypingEditMode, currentPage),
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            fadeIn(tween(80)) togetherWith fadeOut(tween(80))
+                        } else {
+                            fadeIn(tween(200, easing = ViewerEasing)) togetherWith fadeOut(tween(120))
                         }
-                    }
-
-                    isTypingEditMode -> {
-                        val d = doc!!
-                        GlassSurface(
-                            shape = MScanRadii.CardShape,
-                            strong = true,
-                            shadowElevation = 10.dp,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(18.dp)
-                            ) {
-                                // File permission status indicator
-                                Surface(
-                                    shape = MScanRadii.SmallShape,
-                                    color = if (hasDirectWritePermission) {
-                                        ext.selectedTint
-                                    } else {
-                                        ext.actionAccent.copy(alpha = 0.14f)
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
+                    },
+                    label = "viewer_body_transition",
+                    modifier = Modifier.fillMaxSize()
+                ) { (isDocNull, editing, _) ->
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when {
+                            isDocNull -> {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                    GlassSkeletonCard(height = 180.dp)
+                                    GlassSkeletonCard(height = 84.dp)
+                                }
+                            }
+
+                            editing -> {
+                                val d = doc!!
+                                GlassSurface(
+                                    shape = MScanRadii.CardShape,
+                                    strong = true,
+                                    shadowElevation = 10.dp,
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(18.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = if (hasDirectWritePermission) MScanIcons.CheckCircle else MScanIcons.Shield,
-                                            contentDescription = null,
-                                            tint = if (hasDirectWritePermission) ext.onSelectedTint else ext.actionAccent,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = if (hasDirectWritePermission) {
-                                                "File write permission active in app storage. Typing edits save directly to this file."
+                                        Surface(
+                                            shape = MScanRadii.SmallShape,
+                                            color = if (hasDirectWritePermission) {
+                                                ext.selectedTint
                                             } else {
-                                                "Type to edit text notes here, or grant Android file write permission to save an editable copy."
+                                                ext.actionAccent.copy(alpha = 0.14f)
                                             },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (hasDirectWritePermission) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (hasDirectWritePermission) MScanIcons.CheckCircle else MScanIcons.Shield,
+                                                    contentDescription = null,
+                                                    tint = if (hasDirectWritePermission) ext.onSelectedTint else ext.actionAccent,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = if (hasDirectWritePermission) {
+                                                        "File write permission active in app storage. Typing edits save directly to this file."
+                                                    } else {
+                                                        "Type to edit text notes here, or grant Android file write permission to save an editable copy."
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = if (hasDirectWritePermission) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+
+                                        Spacer(Modifier.height(12.dp))
+
+                                        OutlinedTextField(
+                                            value = editableTextDraft,
+                                            onValueChange = { editableTextDraft = it },
+                                            label = {
+                                                Text(if (isTextFile) "Document text" else "Editable document text")
+                                            },
+                                            placeholder = { Text("Start typing to edit document text") },
+                                            shape = MScanRadii.SmallShape,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .weight(1f)
+                                                .testTag("reader_text_editor_field")
+                                        )
+
+                                        Spacer(Modifier.height(12.dp))
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val suggestedName = "${d.name.substringBeforeLast('.')}_edited.txt"
+                                                    saveEditedWithPermissionLauncher.launch(suggestedName)
+                                                },
+                                                enabled = !isBusy,
+                                                shape = MScanRadii.PillShape,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
+                                                    .testTag("reader_save_with_permission_btn")
+                                            ) {
+                                                Text(
+                                                    text = "Save as file",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1
+                                                )
+                                            }
+
+                                            Button(
+                                                onClick = {
+                                                    viewModel.saveDocumentTextEdits(
+                                                        doc = d,
+                                                        editedText = editableTextDraft,
+                                                        onSaved = {
+                                                            if (isTextFile) txtContent = editableTextDraft
+                                                            isTypingEditMode = false
+                                                        }
+                                                    )
+                                                },
+                                                enabled = !isBusy,
+                                                shape = MScanRadii.PillShape,
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = ext.actionAccent,
+                                                    contentColor = ext.onActionAccent
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
+                                                    .testTag("reader_save_local_edit_btn")
+                                            ) {
+                                                Icon(MScanIcons.Save, null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Save", style = MaterialTheme.typography.labelLarge)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            renderError != null -> {
+                                GlassErrorCard(
+                                    title = "Could not open document",
+                                    message = renderError ?: "File unavailable.",
+                                    fixLabel = "Retry",
+                                    onFix = { reloadNonce += 1 }
+                                )
+                            }
+
+                            isTextFile -> {
+                                GlassSurface(
+                                    shape = MScanRadii.CardShape,
+                                    strong = true,
+                                    shadowElevation = 8.dp,
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 104.dp)
+                                    ) {
+                                        Text(
+                                            text = txtContent.orEmpty().ifBlank { "This text file is empty. Tap Edit above to start typing." },
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
+                            }
 
-                                Spacer(Modifier.height(12.dp))
+                            isLoadingPage -> {
+                                GlassSkeletonCard(height = 280.dp)
+                            }
 
-                                OutlinedTextField(
-                                    value = editableTextDraft,
-                                    onValueChange = { editableTextDraft = it },
-                                    label = {
-                                        Text(if (isTextFile) "Document text" else "Editable document text")
-                                    },
-                                    placeholder = { Text("Start typing to edit document text") },
-                                    shape = MScanRadii.SmallShape,
+                            pageBitmap != null -> {
+                                Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f)
-                                        .testTag("reader_text_editor_field")
-                                )
-
-                                Spacer(Modifier.height(12.dp))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            val suggestedName = "${d.name.substringBeforeLast('.')}_edited.txt"
-                                            saveEditedWithPermissionLauncher.launch(suggestedName)
-                                        },
-                                        enabled = !isBusy,
-                                        shape = MScanRadii.PillShape,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("reader_save_with_permission_btn")
-                                    ) {
-                                        Text(
-                                            text = "Save as file",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            maxLines = 1
+                                        .fillMaxSize()
+                                        .clip(if (isFullScreen) MScanRadii.SmallShape else MScanRadii.CardShape)
+                                        .background(if (isFullScreen) Color.Black else ext.glassSurface)
+                                        .border(
+                                            width = if (isFullScreen) 0.dp else 1.dp,
+                                            color = if (isFullScreen) Color.Transparent else ext.glassBorder,
+                                            shape = if (isFullScreen) MScanRadii.SmallShape else MScanRadii.CardShape
                                         )
-                                    }
-
-                                    Button(
-                                        onClick = {
-                                            viewModel.saveDocumentTextEdits(
-                                                doc = d,
-                                                editedText = editableTextDraft,
-                                                onSaved = {
-                                                    if (isTextFile) txtContent = editableTextDraft
-                                                    isTypingEditMode = false
+                                        .pointerInput(Unit) {
+                                            detectTapGestures(
+                                                onDoubleTap = {
+                                                    if (zoomTarget > 1.1f) {
+                                                        zoomTarget = 1f
+                                                        offset = Offset.Zero
+                                                    } else {
+                                                        zoomTarget = 2.2f
+                                                    }
                                                 }
                                             )
+                                        }
+                                        .pointerInput(Unit) {
+                                            detectTransformGestures { _, pan, gestureZoom, _ ->
+                                                val newZoom = (zoomTarget * gestureZoom).coerceIn(1f, 4f)
+                                                zoomTarget = newZoom
+                                                offset = if (newZoom > 1f) offset + pan else Offset.Zero
+                                            }
                                         },
-                                        enabled = !isBusy,
-                                        shape = MScanRadii.PillShape,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = ext.actionAccent,
-                                            contentColor = ext.onActionAccent
-                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Image(
+                                        bitmap = pageBitmap!!.asImageBitmap(),
+                                        contentDescription = "Page ${currentPage + 1}",
+                                        contentScale = ContentScale.Fit,
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("reader_save_local_edit_btn")
-                                    ) {
-                                        Icon(MScanIcons.Save, null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Save", style = MaterialTheme.typography.labelLarge)
-                                    }
+                                            .fillMaxSize()
+                                            .padding(if (isFullScreen) 4.dp else 12.dp)
+                                            .graphicsLayer(
+                                                scaleX = animatedZoom,
+                                                scaleY = animatedZoom,
+                                                translationX = offset.x,
+                                                translationY = offset.y
+                                            )
+                                    )
                                 }
                             }
-                        }
-                    }
-
-                    renderError != null -> {
-                        GlassErrorCard(
-                            title = "Could not open document",
-                            message = renderError ?: "File unavailable.",
-                            fixLabel = "Retry",
-                            onFix = { reloadNonce += 1 }
-                        )
-                    }
-
-                    isTextFile -> {
-                        GlassSurface(
-                            shape = MScanRadii.CardShape,
-                            strong = true,
-                            shadowElevation = 8.dp,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 104.dp)
-                            ) {
-                                Text(
-                                    text = txtContent.orEmpty().ifBlank { "This text file is empty. Tap Edit above to start typing." },
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-
-                    isLoadingPage -> {
-                        GlassSkeletonCard(height = 280.dp)
-                    }
-
-                    pageBitmap != null -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(if (isFullScreen) MScanRadii.SmallShape else MScanRadii.CardShape)
-                                .background(if (isFullScreen) Color.Black else ext.glassSurface)
-                                .pointerInput(Unit) {
-                                    detectTransformGestures { _, pan, gestureZoom, _ ->
-                                        val newZoom = (zoom * gestureZoom).coerceIn(1f, 4f)
-                                        zoom = newZoom
-                                        offset = if (newZoom > 1f) offset + pan else Offset.Zero
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Image(
-                                bitmap = pageBitmap!!.asImageBitmap(),
-                                contentDescription = "Page ${currentPage + 1}",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(if (isFullScreen) 4.dp else 12.dp)
-                                    .graphicsLayer(
-                                        scaleX = zoom,
-                                        scaleY = zoom,
-                                        translationX = offset.x,
-                                        translationY = offset.y
-                                    )
-                            )
                         }
                     }
                 }
 
-                if (isFullScreen) {
+                // Smooth fullscreen exit button
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = isFullScreen,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(140)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                ) {
                     IconButton(
                         onClick = { isFullScreen = false },
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(16.dp)
                             .size(48.dp)
                             .clip(MScanRadii.PillShape)
                             .background(Color.Black.copy(alpha = 0.65f))
@@ -579,65 +667,141 @@ fun PdfReaderScreen(
                 }
             }
 
-            // Multi-page selector strip for PDFs when not editing
-            if (!isFullScreen && !isTypingEditMode && doc?.typeEnum == DocumentFileType.PDF && pageCount > 1) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // PDF page strip + sleek PDF studio shortcut pill (keeps bottom dock spacious & zero-clipping)
+            if (!isFullScreen && !isTypingEditMode && doc?.typeEnum == DocumentFileType.PDF) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    items((0 until pageCount).toList()) { idx ->
-                        val active = idx == currentPage
-                        Box(
-                            modifier = Modifier
-                                .size(width = 48.dp, height = 40.dp)
-                                .clip(MScanRadii.SmallShape)
-                                .background(if (active) ext.selectedTint else ext.glassSurface)
-                                .border(
-                                    1.dp,
-                                    if (active) ext.selectedTint else ext.glassBorder,
-                                    MScanRadii.SmallShape
-                                )
-                                .pressScale { currentPage = idx },
-                            contentAlignment = Alignment.Center
+                    if (pageCount > 1) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Text(
-                                text = "${idx + 1}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (active) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface
-                            )
+                            items((0 until pageCount).toList()) { idx ->
+                                val active = idx == currentPage
+                                val chipBg by animateColorAsState(
+                                    targetValue = if (active) ext.selectedTint else ext.glassSurface,
+                                    animationSpec = tween(160),
+                                    label = "page_chip_bg_$idx"
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 44.dp, height = 36.dp)
+                                        .clip(MScanRadii.SmallShape)
+                                        .background(chipBg)
+                                        .border(
+                                            1.dp,
+                                            if (active) ext.selectedTint else ext.glassBorder,
+                                            MScanRadii.SmallShape
+                                        )
+                                        .pressScale { currentPage = idx },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (active) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
                         }
+                        Spacer(Modifier.width(10.dp))
+                    } else {
+                        Text(
+                            text = "Double-tap or pinch to zoom",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(MScanRadii.PillShape)
+                            .background(ext.selectedTint)
+                            .pressScale { doc?.let { onOpenEditor(it.id) } }
+                            .padding(horizontal = 12.dp)
+                            .testTag("reader_edit_btn"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = MScanIcons.Split,
+                            contentDescription = "PDF studio",
+                            tint = ext.onSelectedTint,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "PDF studio",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ext.onSelectedTint,
+                            maxLines = 1
+                        )
                     }
                 }
             }
 
             if (!isFullScreen && !isTypingEditMode && doc != null) {
-                Spacer(Modifier.height(86.dp))
+                Spacer(Modifier.height(84.dp))
             }
         }
 
-        // Floating glass bottom dock: OCR (hidden for TXT files!), Ask AI, Export
-        if (!isFullScreen && !isTypingEditMode && doc != null) {
-            val d = doc!!
+        // Spacious 3-action floating pill bottom dock: OCR (hidden for TXT files), Ask AI, Export — zero truncation on any screen width
+        AnimatedVisibility(
+            visible = !isFullScreen && !isTypingEditMode && doc != null,
+            enter = if (reducedMotion) fadeIn(tween(80)) else slideInVertically(
+                animationSpec = tween(240, easing = ViewerEasing),
+                initialOffsetY = { it + 32 }
+            ) + fadeIn(tween(180)),
+            exit = if (reducedMotion) fadeOut(tween(80)) else slideOutVertically(
+                animationSpec = tween(180),
+                targetOffsetY = { it + 32 }
+            ) + fadeOut(tween(140)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            val d = doc ?: return@AnimatedVisibility
             GlassSurface(
                 shape = MScanRadii.PillShape,
                 strong = true,
+                fillColor = ext.navIslandSurface,
+                borderColor = ext.navIslandBorder,
                 shadowElevation = 18.dp,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 20.dp, vertical = 14.dp)
+                    .widthIn(max = 400.dp)
+                    .fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Hide OCR automatically for files that are already text
+                    // Hide OCR automatically for files that are already text; offer Edit text instead
                     if (!isTextFile) {
                         ViewerDockAction(
                             icon = MScanIcons.OcrText,
                             label = "OCR",
                             tag = "reader_ocr_btn",
-                            onClick = { onOpenOcr(d.id) }
+                            onClick = { onOpenOcr(d.id) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        ViewerDockAction(
+                            icon = MScanIcons.Edit,
+                            label = "Edit",
+                            tag = "reader_edit_text_dock_btn",
+                            onClick = {
+                                editableTextDraft = txtContent.orEmpty()
+                                isTypingEditMode = true
+                            },
+                            modifier = Modifier.weight(1f)
                         )
                     }
 
@@ -646,23 +810,16 @@ fun PdfReaderScreen(
                         label = "Ask AI",
                         tag = "reader_ai_btn",
                         highlighted = true,
-                        onClick = { onOpenAi(d.id) }
+                        onClick = { onOpenAi(d.id) },
+                        modifier = Modifier.weight(1.15f)
                     )
-
-                    if (d.typeEnum == DocumentFileType.PDF) {
-                        ViewerDockAction(
-                            icon = MScanIcons.Edit,
-                            label = "PDF studio",
-                            tag = "reader_edit_btn",
-                            onClick = { onOpenEditor(d.id) }
-                        )
-                    }
 
                     ViewerDockAction(
                         icon = MScanIcons.ImportFile,
                         label = "Export",
                         tag = "reader_export_btn",
-                        onClick = { exportLauncher.launch(d.name) }
+                        onClick = { exportLauncher.launch(d.name) },
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
@@ -676,19 +833,20 @@ private fun ViewerDockAction(
     label: String,
     tag: String,
     highlighted: Boolean = false,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val ext = LocalMScanColors.current
     Row(
-        modifier = Modifier
+        modifier = modifier
             .height(48.dp)
             .clip(MScanRadii.PillShape)
             .background(if (highlighted) ext.actionAccent else Color.Transparent)
             .pressScale(onClick = onClick)
-            .padding(horizontal = 14.dp)
+            .padding(horizontal = 10.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.Center
     ) {
         Icon(
             imageVector = icon,
@@ -696,11 +854,14 @@ private fun ViewerDockAction(
             tint = if (highlighted) ext.onActionAccent else MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.size(18.dp)
         )
+        Spacer(Modifier.width(6.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
             color = if (highlighted) ext.onActionAccent else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

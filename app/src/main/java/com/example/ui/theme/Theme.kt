@@ -47,28 +47,34 @@ object MScanSpacing {
 }
 
 object MScanMotion {
-    const val TabExitDurationMs = 95
-    const val TabEnterDurationMs = 195
-    const val TabEnterDelayMs = 40
-    const val TabDurationMs = 195
-    const val DetailDurationMs = 280
+    const val TabExitDurationMs = 80
+    const val TabEnterDurationMs = 230
+    const val TabEnterDelayMs = 45
+    const val TabDurationMs = 230
+    const val DetailDurationMs = 320
+    const val DetailPopDurationMs = 280
     const val RevealDurationMs = 180
     const val RevealStaggerMs = 0
     const val IslandAutoCollapseMs = 2600L
-    const val PressScale = 0.97f
+    const val PressScale = 0.965f
 
     fun <T> islandSpring() = spring<T>(
-        dampingRatio = 0.84f,
-        stiffness = Spring.StiffnessMedium
+        dampingRatio = 0.78f,
+        stiffness = Spring.StiffnessMediumLow
     )
 
     fun <T> menuSpring() = spring<T>(
-        dampingRatio = 0.85f,
+        dampingRatio = 0.82f,
         stiffness = Spring.StiffnessMedium
     )
 
     fun <T> toggleSpring() = spring<T>(
-        dampingRatio = 0.78f,
+        dampingRatio = 0.72f,
+        stiffness = Spring.StiffnessMedium
+    )
+
+    fun <T> popSpring() = spring<T>(
+        dampingRatio = 0.62f,
         stiffness = Spring.StiffnessMedium
     )
 }

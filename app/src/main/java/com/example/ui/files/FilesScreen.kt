@@ -519,7 +519,8 @@ fun FilesScreen(
             ) {
                 items(displayedDocs, key = { it.id }) { doc ->
                     val isSel = doc.id in selectedIds
-                    GlassGridDocumentCard(
+                    Box(modifier = Modifier.animateItem()) {
+                        GlassGridDocumentCard(
                         document = doc,
                         isSelected = isSel,
                         selectionMode = selectionMode,
@@ -543,7 +544,8 @@ fun FilesScreen(
                         onMoveClick = { moveDocIds = listOf(doc.id) },
                         onDuplicateClick = { viewModel.duplicateDocument(doc.id) },
                         onDeleteClick = { viewModel.moveToTrash(listOf(doc.id)) }
-                    )
+                        )
+                    }
                 }
             }
         } else {
@@ -556,6 +558,7 @@ fun FilesScreen(
                     val isSel = doc.id in selectedIds
                     DocumentItemCard(
                         document = doc,
+                        modifier = Modifier.animateItem(),
                         isSelected = isSel,
                         selectionMode = selectionMode,
                         onClick = {

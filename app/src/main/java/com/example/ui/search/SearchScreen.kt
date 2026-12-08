@@ -363,7 +363,10 @@ fun SearchScreen(
                     )
                 }
                 items(filteredResults, key = { it.id }) { doc ->
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(
+                        modifier = Modifier.animateItem(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         DocumentItemCard(
                             document = doc,
                             onClick = {

@@ -2,14 +2,15 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -45,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -369,13 +371,18 @@ fun MScanBottomIsland(
                             } else {
                                 val tabBg by animateColorAsState(
                                     targetValue = if (isSelected) ext.selectedTint else Color.Transparent,
-                                    animationSpec = tween(if (reducedMotion) 0 else 180),
+                                    animationSpec = tween(if (reducedMotion) 0 else 200),
                                     label = "tab_bg_${tab.route}"
                                 )
                                 val tabFg by animateColorAsState(
                                     targetValue = if (isSelected) ext.onSelectedTint else ext.navInactiveIcon,
-                                    animationSpec = tween(if (reducedMotion) 0 else 180),
+                                    animationSpec = tween(if (reducedMotion) 0 else 200),
                                     label = "tab_fg_${tab.route}"
+                                )
+                                val iconScale by animateFloatAsState(
+                                    targetValue = if (isSelected && !reducedMotion) 1.08f else 1f,
+                                    animationSpec = MScanMotion.popSpring(),
+                                    label = "tab_icon_scale_${tab.route}"
                                 )
 
                                 Row(
@@ -384,9 +391,6 @@ fun MScanBottomIsland(
                                         .widthIn(min = 48.dp)
                                         .clip(CircleShape)
                                         .background(tabBg)
-                                        .animateContentSize(
-                                            animationSpec = if (reducedMotion) tween(0) else MScanMotion.islandSpring()
-                                        )
                                         .pressScale {
                                             scanMenuExpanded = false
                                             onTabSelected(tab)
@@ -401,16 +405,34 @@ fun MScanBottomIsland(
                                         imageVector = tab.icon,
                                         contentDescription = null,
                                         tint = tabFg,
-                                        modifier = Modifier.size(21.dp)
+                                        modifier = Modifier
+                                            .size(21.dp)
+                                            .graphicsLayer {
+                                                scaleX = iconScale
+                                                scaleY = iconScale
+                                            }
                                     )
-                                    if (isSelected) {
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = tab.label,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = tabFg,
-                                            maxLines = 1
-                                        )
+                                    AnimatedVisibility(
+                                        visible = isSelected,
+                                        enter = if (reducedMotion) fadeIn(tween(60)) else expandHorizontally(
+                                            animationSpec = MScanMotion.islandSpring(),
+                                            expandFrom = Alignment.Start
+                                        ) + fadeIn(tween(180)),
+                                        exit = if (reducedMotion) fadeOut(tween(60)) else shrinkHorizontally(
+                                            animationSpec = tween(160),
+                                            shrinkTowards = Alignment.Start
+                                        ) + fadeOut(tween(100))
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = tab.label,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = tabFg,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
                                 }
                             }
