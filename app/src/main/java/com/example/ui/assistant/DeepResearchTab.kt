@@ -98,41 +98,28 @@ fun DeepResearchTab(
                 GlassSurface(
                     shape = MScanRadii.CardShape,
                     strong = false,
-                    borderColor = ext.actionAccent.copy(alpha = 0.45f),
-                    borderWidth = 1.1.dp,
+                    borderColor = ext.glassBorder,
+                    borderWidth = 1.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(MScanIcons.Key, null, tint = ext.actionAccent, modifier = Modifier.size(20.dp))
+                        Icon(MScanIcons.Globe, null, tint = ext.actionAccent, modifier = Modifier.size(20.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Gemini API key required for Deep Research",
+                                text = "Search-Grounded Gemini ready",
                                 style = MaterialTheme.typography.titleSmall
                             )
-                        }
-                        Text(
-                            text = "Deep Research runs the autonomous web research agent (deep-research-preview-04-2026) using your personal API key stored encrypted in Settings.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Button(
-                            onClick = onOpenSettings,
-                            shape = MScanRadii.PillShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ext.actionAccent,
-                                contentColor = ext.onActionAccent
-                            ),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("research_open_settings_btn")
-                        ) {
-                            Text("Add API key in Settings")
+                            Text(
+                                text = "Runs automatically via Firebase AI Logic with Google Search. Add an API key in Settings to prioritize the deep-research agent when quota allows.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -194,7 +181,7 @@ fun DeepResearchTab(
                     ) {
                         Button(
                             onClick = { viewModel.startDeepResearch(queryInput) },
-                            enabled = isOnline && hasApiKey && !state.isRunning && queryInput.isNotBlank(),
+                            enabled = isOnline && !state.isRunning && queryInput.isNotBlank(),
                             shape = MScanRadii.PillShape,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = ext.actionAccent,
@@ -323,10 +310,8 @@ fun DeepResearchTab(
                 GlassErrorCard(
                     title = "Deep Research failed",
                     message = err,
-                    fixLabel = if (!hasApiKey) "Open Settings" else "Retry",
-                    onFix = {
-                        if (!hasApiKey) onOpenSettings() else viewModel.startDeepResearch(queryInput)
-                    }
+                    fixLabel = "Retry",
+                    onFix = { viewModel.startDeepResearch(queryInput) }
                 )
             }
         }
@@ -352,7 +337,7 @@ fun DeepResearchTab(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Deep Research report", style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    text = "Completed in ${report.durationSeconds}s · ${report.citations.size} cited source(s)",
+                                    text = "${report.engineLabel} · ${report.durationSeconds}s · ${report.citations.size} cited source(s)",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

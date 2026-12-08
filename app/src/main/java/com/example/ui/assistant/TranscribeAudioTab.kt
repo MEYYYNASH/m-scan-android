@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -29,11 +31,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +77,14 @@ private val TRANSCRIPTION_LANGUAGE_PRESETS = listOf(
     "Auto-detect spoken language"
 )
 
+private val TRANSCRIPT_AI_ACTIONS = listOf(
+    "Reply to this" to "Write a helpful, clear AI response directly answering or replying to what was spoken.",
+    "Summarize" to "Summarize the key points clearly in 3 to 5 bullet points.",
+    "Translate to Khmer" to "Translate the entire transcript accurately into natural Khmer (ភាសាខ្មែរ).",
+    "Translate to English" to "Translate the entire transcript accurately into clear English.",
+    "Action items" to "Extract all tasks, decisions, and next steps from the transcript."
+)
+
 @Composable
 fun TranscribeAudioTab(
     viewModel: MScanAppViewModel,
@@ -86,6 +98,7 @@ fun TranscribeAudioTab(
     val ext = LocalMScanColors.current
 
     var permissionDeniedMsg by remember { mutableStateOf<String?>(null) }
+    var customReplyPrompt by rememberSaveable { mutableStateOf("") }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -94,7 +107,7 @@ fun TranscribeAudioTab(
             permissionDeniedMsg = null
             viewModel.startAudioTranscriptionRecording()
         } else {
-            permissionDeniedMsg = "Microphone permission is required to record voice memos for transcription."
+            permissionDeniedMsg = "Microphone permission is required to record voice memos for live captions."
         }
     }
 
@@ -191,11 +204,37 @@ fun TranscribeAudioTab(
                     )
 
                     if (state.isRecording) {
-                        Text(
-                            text = formattedTimer,
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = ext.actionAccent
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = formattedTimer,
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = ext.actionAccent
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (state.isLiveCaptioningChunk) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(13.dp),
+                                        strokeWidth = 2.dp,
+                                        color = ext.actionAccent
+                                    )
+                                }
+                                Text(
+                                    text = if (state.isLiveCaptioningChunk) {
+                                        "Updating live captions..."
+                                    } else {
+                                        "Live captions active — speak and pause briefly"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     } else if (state.isTranscribing) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -214,7 +253,7 @@ fun TranscribeAudioTab(
                         }
                     } else {
                         Text(
-                            text = "Record live speech or upload an audio file (MP3, M4A, WAV, OGG)",
+                            text = "Live real-time captions from mic or upload an audio file (MP3, M4A, WAV, OGG)",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -243,7 +282,7 @@ fun TranscribeAudioTab(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text(if (state.isRecording) "Stop & transcribe" else "Record live")
+                            Text(if (state.isRecording) "Finish live" else "Live captions")
                         }
 
                         OutlinedButton(
@@ -276,8 +315,8 @@ fun TranscribeAudioTab(
             }
         }
 
-        // Editable streaming transcript result card
-        if (state.transcriptText.isNotBlank() || state.isTranscribing) {
+        // Real-time Live Captions / Editable Transcript card
+        if (state.isRecording || state.isTranscribing || state.transcriptText.isNotBlank()) {
             item(key = "transcribe_result_card") {
                 GlassSurface(
                     shape = MScanRadii.CardShape,
@@ -295,7 +334,25 @@ fun TranscribeAudioTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Transcript", style = MaterialTheme.typography.titleMedium)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("Live transcript", style = MaterialTheme.typography.titleMedium)
+                                    if (state.isRecording) {
+                                        Surface(
+                                            shape = MScanRadii.PillShape,
+                                            color = ext.actionAccent.copy(alpha = 0.18f)
+                                        ) {
+                                            Text(
+                                                text = "LIVE",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = ext.actionAccent,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 if (state.sourceLabel.isNotBlank()) {
                                     Text(
                                         text = state.sourceLabel,
@@ -326,7 +383,16 @@ fun TranscribeAudioTab(
                         OutlinedTextField(
                             value = state.transcriptText,
                             onValueChange = { viewModel.updateTranscriptionDraft(it) },
-                            minLines = 6,
+                            placeholder = {
+                                Text(
+                                    if (state.isRecording) {
+                                        "Live captions will appear here as you speak..."
+                                    } else {
+                                        "Transcript appears here..."
+                                    }
+                                )
+                            },
+                            minLines = 5,
                             maxLines = 14,
                             shape = MScanRadii.SmallShape,
                             modifier = Modifier
@@ -334,48 +400,222 @@ fun TranscribeAudioTab(
                                 .testTag("transcribe_output_field")
                         )
 
-                        Button(
-                            onClick = {
-                                val title = state.sourceLabel
-                                    .substringBeforeLast('.')
-                                    .ifBlank { "Voice_Transcript" } + "_Transcript"
-                                viewModel.saveAiTextToLibrary(title, state.transcriptText) { savedDocId ->
-                                    onAskAiWithSavedDocument(savedDocId)
-                                }
-                            },
-                            enabled = !state.isTranscribing && state.transcriptText.isNotBlank(),
-                            shape = MScanRadii.PillShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ext.selectedTint,
-                                contentColor = ext.onSelectedTint
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("transcribe_ask_ai_btn")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(MScanIcons.Sparkle, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Save & Ask AI about transcript")
-                        }
+                            OutlinedButton(
+                                onClick = {
+                                    val title = state.sourceLabel
+                                        .substringBeforeLast('.')
+                                        .ifBlank { "Voice_Transcript" } + "_Transcript"
+                                    viewModel.saveAiTextToLibrary(title, state.transcriptText)
+                                },
+                                enabled = !state.isTranscribing && state.transcriptText.isNotBlank(),
+                                shape = MScanRadii.PillShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("transcribe_save_txt_btn")
+                            ) {
+                                Icon(MScanIcons.Save, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Save TXT")
+                            }
 
-                        OutlinedButton(
-                            onClick = {
-                                val title = state.sourceLabel
-                                    .substringBeforeLast('.')
-                                    .ifBlank { "Voice_Transcript" } + "_Transcript"
-                                viewModel.saveAiTextToLibrary(title, state.transcriptText)
-                            },
-                            enabled = !state.isTranscribing && state.transcriptText.isNotBlank(),
-                            shape = MScanRadii.PillShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("transcribe_save_txt_btn")
+                            Button(
+                                onClick = {
+                                    val title = state.sourceLabel
+                                        .substringBeforeLast('.')
+                                        .ifBlank { "Voice_Transcript" } + "_Transcript"
+                                    viewModel.saveAiTextToLibrary(title, state.transcriptText) { savedDocId ->
+                                        onAskAiWithSavedDocument(savedDocId)
+                                    }
+                                },
+                                enabled = !state.isTranscribing && state.transcriptText.isNotBlank(),
+                                shape = MScanRadii.PillShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ext.selectedTint,
+                                    contentColor = ext.onSelectedTint
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("transcribe_ask_ai_btn")
+                            ) {
+                                Icon(MScanIcons.Document, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Open in Docs")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Inline AI Reply card directly inside Transcribe tab
+            if (state.transcriptText.isNotBlank()) {
+                item(key = "transcribe_ai_reply_card") {
+                    GlassSurface(
+                        shape = MScanRadii.CardShape,
+                        strong = false,
+                        borderColor = ext.actionAccent.copy(alpha = 0.42f),
+                        borderWidth = 1.1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(MScanIcons.Save, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Save TXT to My Scans")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(MScanIcons.Sparkle, null, tint = ext.actionAccent, modifier = Modifier.size(18.dp))
+                                Text("AI Reply from transcript", style = MaterialTheme.typography.titleMedium)
+                            }
+
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(TRANSCRIPT_AI_ACTIONS) { (label, prompt) ->
+                                    Box(
+                                        modifier = Modifier
+                                            .height(42.dp)
+                                            .clip(MScanRadii.PillShape)
+                                            .background(ext.selectedTint.copy(alpha = 0.72f))
+                                            .pressScale(enabled = isOnline && !state.isReplyingWithAi) {
+                                                viewModel.askAiReplyForTranscript(prompt)
+                                            }
+                                            .padding(horizontal = 14.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = ext.onSelectedTint
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = customReplyPrompt,
+                                    onValueChange = { customReplyPrompt = it },
+                                    enabled = isOnline && !state.isReplyingWithAi,
+                                    singleLine = true,
+                                    placeholder = { Text("Ask AI or draft a reply...") },
+                                    shape = MScanRadii.PillShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("transcribe_ai_reply_input")
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(50.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isOnline && customReplyPrompt.isNotBlank() && !state.isReplyingWithAi) {
+                                                ext.actionAccent
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+                                            }
+                                        )
+                                        .pressScale(enabled = isOnline && customReplyPrompt.isNotBlank() && !state.isReplyingWithAi) {
+                                            val q = customReplyPrompt.trim()
+                                            customReplyPrompt = ""
+                                            viewModel.askAiReplyForTranscript(q)
+                                        }
+                                        .testTag("transcribe_ai_reply_send_btn"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (state.isReplyingWithAi) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = ext.onActionAccent
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = MScanIcons.Send,
+                                            contentDescription = "Generate AI reply",
+                                            tint = ext.onActionAccent,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            state.aiReplyError?.let { replyErr ->
+                                Text(
+                                    text = replyErr,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+
+                            if (state.aiReplyText.isNotBlank()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(ext.glassEdge)
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "AI REPLY",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ext.actionAccent
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(ext.glassSurface)
+                                                .pressScale {
+                                                    clipboard.setText(AnnotatedString(state.aiReplyText))
+                                                    viewModel.postStatusMessage("Copied AI reply")
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = MScanIcons.Duplicate,
+                                                contentDescription = "Copy AI reply",
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
+                                    SelectionContainer {
+                                        Text(
+                                            text = state.aiReplyText,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val body = "Transcript:\n${state.transcriptText}\n\nAI Reply:\n${state.aiReplyText}"
+                                            viewModel.saveAiTextToLibrary("Transcript_AI_Reply", body)
+                                        },
+                                        shape = MScanRadii.PillShape,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(44.dp)
+                                    ) {
+                                        Icon(MScanIcons.Save, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Save transcript & AI reply")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -384,8 +624,8 @@ fun TranscribeAudioTab(
             item(key = "transcribe_empty") {
                 GlassEmptyState(
                     icon = MScanIcons.AudioWave,
-                    title = "Voice & Audio Transcription",
-                    subtitle = "Preserves Khmer (ភាសាខ្មែរ) and English speech accurately using Firebase AI Logic with no API key required."
+                    title = "Live Captions & AI Reply",
+                    subtitle = "Tap Live captions to see real-time Khmer and English speech appear as you talk, then get an instant AI reply right below."
                 )
             }
         }

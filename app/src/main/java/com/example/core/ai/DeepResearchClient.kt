@@ -26,7 +26,8 @@ data class DeepResearchResult(
     val query: String,
     val reportText: String,
     val citations: List<ResearchCitation>,
-    val durationSeconds: Int
+    val durationSeconds: Int,
+    val engineLabel: String = "Deep Research Agent"
 )
 
 data class DeepResearchUiState(
@@ -39,12 +40,22 @@ data class DeepResearchUiState(
     val error: String? = null
 )
 
+private class ResearchAgentFallbackException(
+    val httpCode: Int,
+    message: String
+) : IOException(message)
+
 /**
- * Gemini Deep Research autonomous agent client (`deep-research-preview-04-2026`)
- * via the Gemini Interactions API (`POST /v1beta/interactions` + cooperative polling).
- * Uses the user's encrypted Gemini API key strictly in the `x-goog-api-key` header.
+ * Multi-tier Gemini Deep Research orchestrator:
+ * 1. If a personal Gemini API key is configured, attempts the autonomous Interactions API agent
+ *    (`deep-research-preview-04-2026`).
+ * 2. If no API key is set OR the preview agent returns HTTP 429 / 404 / 403 (quota = 0 or agent
+ *    unavailable on tier), automatically falls back to Firebase AI Logic Search-Grounded Research
+ *    (`Tool.googleSearch()` on `gemini-4-hydrogen` / `gemini-3.5-flash-lite`) with zero failure.
  */
-class DeepResearchClient {
+class DeepResearchClient(
+    private val firebaseAiRepo: FirebaseAiLogicRepository? = null
+) {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
@@ -53,63 +64,85 @@ class DeepResearchClient {
         .build()
 
     suspend fun runResearch(
-        apiKey: String,
+        apiKey: String?,
         query: String,
         onProgress: (phaseIndex: Int, phaseLabel: String, elapsedSeconds: Int) -> Unit
     ): DeepResearchResult = withContext(Dispatchers.IO) {
-        val cleanKey = apiKey.trim()
-        if (cleanKey.isEmpty()) {
-            throw IllegalStateException("Deep Research requires your Gemini API key token in Profile Settings.")
-        }
+        val cleanKey = apiKey.orEmpty().trim()
         val cleanQuery = query.trim()
         if (cleanQuery.isEmpty()) {
             throw IllegalArgumentException("Enter a research question first.")
         }
 
         val startMs = System.currentTimeMillis()
-        onProgress(0, "Submitting research brief to Deep Research agent...", 0)
+        fun elapsedSec() = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
 
-        val interactionId = startInteraction(cleanKey, cleanQuery)
-        Log.d(TAG, "Deep Research started: id=$interactionId")
+        if (cleanKey.isNotEmpty()) {
+            try {
+                onProgress(0, "Submitting research brief to Deep Research agent...", 0)
+                val interactionId = startInteraction(cleanKey, cleanQuery)
+                Log.d(TAG, "Deep Research started: id=$interactionId")
 
-        while (currentCoroutineContext().isActive) {
-            val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
-            if (elapsedSec > MAX_POLL_SECONDS) {
-                throw IOException("Deep Research timed out after ${MAX_POLL_SECONDS / 60} minutes. Try narrowing the topic.")
-            }
-
-            val poll = pollInteraction(cleanKey, interactionId)
-            when (poll.status.lowercase()) {
-                "completed", "succeeded", "done" -> {
-                    onProgress(3, "Report ready", elapsedSec)
-                    if (poll.reportText.isBlank()) {
-                        throw IOException("Deep Research finished without returning report text.")
+                while (currentCoroutineContext().isActive) {
+                    val elapsed = elapsedSec()
+                    if (elapsed > MAX_POLL_SECONDS) {
+                        throw IOException("Deep Research timed out after ${MAX_POLL_SECONDS / 60} minutes. Try narrowing the topic.")
                     }
-                    return@withContext DeepResearchResult(
-                        interactionId = interactionId,
-                        query = cleanQuery,
-                        reportText = poll.reportText,
-                        citations = poll.citations,
-                        durationSeconds = elapsedSec
-                    )
-                }
-                "failed", "cancelled", "canceled", "error" -> {
-                    throw IOException(poll.errorMessage.ifBlank { "Deep Research failed (${poll.status})." })
-                }
-                else -> {
-                    val (phaseIdx, label) = when {
-                        elapsedSec < 12 -> 1 to "Planning research queries & exploring web sources..."
-                        elapsedSec < 35 -> 2 to "Reading sources & cross-checking facts..."
-                        else -> 2 to "Synthesizing comprehensive cited report..."
-                    }
-                    onProgress(phaseIdx, label, elapsedSec)
-                }
-            }
 
-            delay(POLL_INTERVAL_MS)
+                    val poll = pollInteraction(cleanKey, interactionId)
+                    when (poll.status.lowercase()) {
+                        "completed", "succeeded", "done" -> {
+                            onProgress(3, "Report ready", elapsed)
+                            if (poll.reportText.isBlank()) {
+                                throw IOException("Deep Research finished without returning report text.")
+                            }
+                            return@withContext DeepResearchResult(
+                                interactionId = interactionId,
+                                query = cleanQuery,
+                                reportText = poll.reportText,
+                                citations = poll.citations,
+                                durationSeconds = elapsed.coerceAtLeast(1),
+                                engineLabel = "Deep Research Agent"
+                            )
+                        }
+                        "failed", "cancelled", "canceled", "error" -> {
+                            val err = poll.errorMessage.ifBlank { "Deep Research failed (${poll.status})." }
+                            if (isQuotaOrAgentUnavailableMessage(err)) {
+                                throw ResearchAgentFallbackException(429, err)
+                            }
+                            throw IOException(err)
+                        }
+                        else -> {
+                            val (phaseIdx, label) = when {
+                                elapsed < 12 -> 1 to "Planning research queries & exploring web sources..."
+                                elapsed < 35 -> 2 to "Reading sources & cross-checking facts..."
+                                else -> 2 to "Synthesizing comprehensive cited report..."
+                            }
+                            onProgress(phaseIdx, label, elapsed)
+                        }
+                    }
+
+                    delay(POLL_INTERVAL_MS)
+                }
+                throw CancellationException("Research cancelled by user.")
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: ResearchAgentFallbackException) {
+                Log.w(TAG, "Autonomous agent unavailable (HTTP ${e.httpCode}: ${e.message}); falling back to Search-Grounded Gemini")
+                if (firebaseAiRepo == null) throw e
+            }
         }
 
-        throw CancellationException("Research cancelled by user.")
+        val repo = firebaseAiRepo
+            ?: throw IllegalStateException("Search-Grounded Research repository is unavailable.")
+
+        onProgress(0, "Launching Search-Grounded Gemini research...", elapsedSec())
+        return@withContext repo.runGroundedResearch(
+            query = cleanQuery,
+            onProgress = { phaseIdx, label, repoElapsed ->
+                onProgress(phaseIdx, label, (elapsedSec().coerceAtLeast(repoElapsed)))
+            }
+        )
     }
 
     private fun startInteraction(apiKey: String, query: String): String {
@@ -129,12 +162,16 @@ class DeepResearchClient {
         client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                throw IOException(extractFriendlyHttpError(response.code, body))
+                val friendly = extractFriendlyHttpError(response.code, body)
+                if (response.code == 429 || response.code == 404 || response.code == 403 || response.code == 400) {
+                    throw ResearchAgentFallbackException(response.code, friendly)
+                }
+                throw IOException(friendly)
             }
             val root = JSONObject(body)
             val id = root.optString("id").ifBlank { root.optString("name").substringAfterLast('/') }
             if (id.isBlank()) {
-                throw IOException("Deep Research did not return an interaction ID.")
+                throw ResearchAgentFallbackException(502, "Deep Research did not return an interaction ID.")
             }
             return id
         }
@@ -157,7 +194,11 @@ class DeepResearchClient {
         client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                throw IOException(extractFriendlyHttpError(response.code, body))
+                val friendly = extractFriendlyHttpError(response.code, body)
+                if (response.code == 429 || response.code == 404 || response.code == 403) {
+                    throw ResearchAgentFallbackException(response.code, friendly)
+                }
+                throw IOException(friendly)
             }
             val root = JSONObject(body)
             val status = root.optString("status").ifBlank {
@@ -172,6 +213,12 @@ class DeepResearchClient {
                 errorMessage = errorMsg
             )
         }
+    }
+
+    private fun isQuotaOrAgentUnavailableMessage(msg: String): Boolean {
+        val lower = msg.lowercase()
+        return "quota" in lower || "rate" in lower || "429" in lower ||
+            "resource_exhausted" in lower || "unavailable" in lower || "not found" in lower
     }
 
     private fun extractOutputsAndCitations(root: JSONObject): Pair<String, List<ResearchCitation>> {
@@ -198,11 +245,9 @@ class DeepResearchClient {
             }
         }
 
-        // Prefer the last substantial output block (final synthesized report) if multiple intermediate outputs exist
         val reportText = textParts.lastOrNull { it.length >= 60 }
             ?: textParts.joinToString("\n\n").trim()
 
-        // Also parse markdown links [Title](https://...) and bare URLs so every reference is clickable
         MARKDOWN_LINK_REGEX.findAll(reportText).forEach { match ->
             val title = match.groupValues[1].trim()
             val url = match.groupValues[2].trim()
@@ -243,9 +288,9 @@ class DeepResearchClient {
             JSONObject(body).optJSONObject("error")?.optString("message")
         }.getOrNull().orEmpty()
         return when (code) {
-            401, 403 -> "API key is unauthorized for Gemini Deep Research. Verify your key in Profile Settings."
+            401, 403 -> "API key is unauthorized for Gemini Deep Research."
             404 -> serverMsg.ifBlank { "Deep Research endpoint or agent is unavailable for this API key." }
-            429 -> "Deep Research quota or rate limit reached. Wait a moment and try again."
+            429 -> "Deep Research quota or rate limit reached."
             else -> serverMsg.ifBlank { "Deep Research returned HTTP $code." }
         }
     }

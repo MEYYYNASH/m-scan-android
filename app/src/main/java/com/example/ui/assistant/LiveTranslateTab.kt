@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -50,6 +51,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.ai.LiveConnectionStatus
+import com.example.core.ai.LiveSessionMode
+import com.example.core.ai.LiveTranslationMode
 import com.example.core.ai.TranslationLanguage
 import com.example.core.ai.TranslationLanguageCatalog
 import com.example.ui.MScanAppViewModel
@@ -84,7 +87,7 @@ fun LiveTranslateTab(
             permissionDeniedMsg = null
             viewModel.toggleLiveTranslationSession()
         } else {
-            permissionDeniedMsg = "Microphone permission is required for Live Voice Translation."
+            permissionDeniedMsg = "Microphone permission is required for Live Voice Captions."
         }
     }
 
@@ -108,49 +111,95 @@ fun LiveTranslateTab(
     }
 
     val isActive = state.status == LiveConnectionStatus.LIVE_LISTENING ||
-        state.status == LiveConnectionStatus.CONNECTING
+        state.status == LiveConnectionStatus.CONNECTING ||
+        state.status == LiveConnectionStatus.PROCESSING_CAPTION
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Mode status pill
-        item(key = "live_mode_banner") {
+        // Translate vs AI Reply mode toggle + status
+        item(key = "live_mode_selector") {
             GlassSurface(
                 shape = MScanRadii.CardShape,
                 strong = false,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LiveSessionMode.entries.forEach { mode ->
+                            val selected = state.sessionMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(MScanRadii.PillShape)
+                                    .background(if (selected) ext.actionAccent else ext.glassEdge)
+                                    .border(
+                                        1.dp,
+                                        if (selected) Color.Transparent else ext.glassBorder,
+                                        MScanRadii.PillShape
+                                    )
+                                    .pressScale { viewModel.setLiveSessionMode(mode) }
+                                    .testTag("live_mode_${mode.name.lowercase()}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (mode == LiveSessionMode.TRANSLATE) {
+                                            MScanIcons.Translate
+                                        } else {
+                                            MScanIcons.Sparkle
+                                        },
+                                        contentDescription = mode.label,
+                                        tint = if (selected) ext.onActionAccent else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (selected) ext.onActionAccent else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = if (hasApiKey) "Gemini 4 Live Speech-to-Speech" else "Zero-Key Voice Translation",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (hasApiKey) {
-                                "Real-time bilingual audio streaming active"
-                            } else {
-                                "Tap mic to speak, tap again to translate and hear voice. Add API key in Settings for live streaming."
+                            text = when {
+                                state.sessionMode == LiveSessionMode.AI_REPLY ->
+                                    "Continuous live captions + instant AI voice & text reply"
+                                hasApiKey && state.mode == LiveTranslationMode.LIVE_WEBSOCKET ->
+                                    "Live captions & simultaneous audio translation"
+                                else ->
+                                    "Hands-free live captions — pause briefly after each phrase"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
                         )
-                    }
-                    if (!hasApiKey) {
-                        TextButton(
-                            onClick = onOpenSettings,
-                            modifier = Modifier.height(48.dp)
-                        ) {
-                            Text("Settings", color = ext.actionAccent)
+                        if (!hasApiKey) {
+                            TextButton(
+                                onClick = onOpenSettings,
+                                modifier = Modifier.height(40.dp)
+                            ) {
+                                Text("Settings", color = ext.actionAccent)
+                            }
                         }
                     }
                 }
@@ -173,6 +222,7 @@ fun LiveTranslateTab(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     LanguagePillButton(
+                        caption = if (state.sessionMode == LiveSessionMode.TRANSLATE) "Speak" else "You",
                         lang = state.sourceLanguage,
                         onClick = { pickingSource = true },
                         modifier = Modifier
@@ -196,6 +246,7 @@ fun LiveTranslateTab(
                         )
                     }
                     LanguagePillButton(
+                        caption = if (state.sessionMode == LiveSessionMode.TRANSLATE) "Translate" else "AI Reply",
                         lang = state.targetLanguage,
                         onClick = { pickingSource = false },
                         modifier = Modifier
@@ -206,7 +257,7 @@ fun LiveTranslateTab(
             }
         }
 
-        // Central mic orb + live waveform + mute toggle
+        // Central mic orb + live waveform + live captions box
         item(key = "live_mic_console") {
             GlassSurface(
                 shape = MScanRadii.CardShape,
@@ -219,7 +270,7 @@ fun LiveTranslateTab(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 22.dp, horizontal = 16.dp),
+                        .padding(vertical = 20.dp, horizontal = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
@@ -245,7 +296,7 @@ fun LiveTranslateTab(
                         ) {
                             Icon(
                                 imageVector = if (state.isMuted) MScanIcons.VolumeOff else MScanIcons.VolumeOn,
-                                contentDescription = if (state.isMuted) "Unmute translated voice" else "Mute translated voice",
+                                contentDescription = if (state.isMuted) "Unmute spoken output" else "Mute spoken output",
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -267,25 +318,25 @@ fun LiveTranslateTab(
                                     else if (isActive) MaterialTheme.colorScheme.error
                                     else ext.actionAccent
                                 )
-                                .pressScale(enabled = isOnline && state.status != LiveConnectionStatus.TRANSLATING_TURN) {
+                                .pressScale(enabled = isOnline) {
                                     requestMicAndToggle()
                                 }
                                 .testTag("live_mic_orb_btn"),
                             contentAlignment = Alignment.Center
                         ) {
                             when (state.status) {
-                                LiveConnectionStatus.CONNECTING,
-                                LiveConnectionStatus.TRANSLATING_TURN -> {
+                                LiveConnectionStatus.CONNECTING -> {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(28.dp),
                                         strokeWidth = 2.6.dp,
                                         color = ext.onActionAccent
                                     )
                                 }
-                                LiveConnectionStatus.LIVE_LISTENING -> {
+                                LiveConnectionStatus.LIVE_LISTENING,
+                                LiveConnectionStatus.PROCESSING_CAPTION -> {
                                     Icon(
                                         imageVector = MScanIcons.StopSquare,
-                                        contentDescription = "Stop translation",
+                                        contentDescription = "Stop live session",
                                         tint = MaterialTheme.colorScheme.onError,
                                         modifier = Modifier.size(28.dp)
                                     )
@@ -293,7 +344,7 @@ fun LiveTranslateTab(
                                 else -> {
                                     Icon(
                                         imageVector = MScanIcons.Mic,
-                                        contentDescription = "Start live translation",
+                                        contentDescription = "Start live voice captions",
                                         tint = ext.onActionAccent,
                                         modifier = Modifier.size(30.dp)
                                     )
@@ -316,7 +367,7 @@ fun LiveTranslateTab(
                         ) {
                             Icon(
                                 imageVector = MScanIcons.Trash,
-                                contentDescription = "Clear translation history",
+                                contentDescription = "Clear history",
                                 tint = if (state.turns.isNotEmpty()) {
                                     MaterialTheme.colorScheme.onSurface
                                 } else {
@@ -327,21 +378,46 @@ fun LiveTranslateTab(
                         }
                     }
 
-                    Text(
-                        text = when (state.status) {
-                            LiveConnectionStatus.CONNECTING -> "Connecting to Gemini Live..."
-                            LiveConnectionStatus.LIVE_LISTENING -> {
-                                if (hasApiKey) "Listening live — speak in ${state.sourceLanguage.label}"
-                                else "Recording ${state.sourceLanguage.label} — tap stop to translate"
-                            }
-                            LiveConnectionStatus.TRANSLATING_TURN -> "Translating to ${state.targetLanguage.label}..."
-                            LiveConnectionStatus.ERROR -> "Tap microphone to retry"
-                            LiveConnectionStatus.IDLE -> "Tap microphone to translate ${state.sourceLanguage.label} to ${state.targetLanguage.label}"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (state.isProcessingSegment) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = ext.actionAccent
+                            )
+                        }
+                        Text(
+                            text = when (state.status) {
+                                LiveConnectionStatus.CONNECTING -> "Connecting Gemini Live..."
+                                LiveConnectionStatus.LIVE_LISTENING -> {
+                                    if (state.isProcessingSegment) {
+                                        if (state.sessionMode == LiveSessionMode.TRANSLATE) {
+                                            "Captioning & translating..."
+                                        } else {
+                                            "Captioning & thinking of AI reply..."
+                                        }
+                                    } else {
+                                        "Live mic active — speak naturally, pause for instant caption"
+                                    }
+                                }
+                                LiveConnectionStatus.PROCESSING_CAPTION -> "Finalizing live caption..."
+                                LiveConnectionStatus.ERROR -> "Tap microphone to retry"
+                                LiveConnectionStatus.IDLE -> {
+                                    if (state.sessionMode == LiveSessionMode.TRANSLATE) {
+                                        "Tap mic for live ${state.sourceLanguage.label} → ${state.targetLanguage.label} captions"
+                                    } else {
+                                        "Tap mic to speak & receive live AI replies in ${state.targetLanguage.label}"
+                                    }
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
 
                     if (state.activeInputDraft.isNotBlank() || state.activeOutputDraft.isNotBlank()) {
                         Column(
@@ -350,9 +426,14 @@ fun LiveTranslateTab(
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(ext.glassEdge)
                                 .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             if (state.activeInputDraft.isNotBlank()) {
+                                Text(
+                                    text = "LIVE CAPTION",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ext.actionAccent
+                                )
                                 Text(
                                     text = state.activeInputDraft,
                                     style = MaterialTheme.typography.bodySmall,
@@ -360,6 +441,15 @@ fun LiveTranslateTab(
                                 )
                             }
                             if (state.activeOutputDraft.isNotBlank()) {
+                                Text(
+                                    text = if (state.sessionMode == LiveSessionMode.TRANSLATE) {
+                                        state.targetLanguage.label.uppercase()
+                                    } else {
+                                        "AI REPLY"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ext.onSelectedTint
+                                )
                                 Text(
                                     text = state.activeOutputDraft,
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
@@ -376,7 +466,7 @@ fun LiveTranslateTab(
         if (err != null) {
             item(key = "live_error") {
                 GlassErrorCard(
-                    title = "Live Translation notice",
+                    title = "Live Voice notice",
                     message = err,
                     fixLabel = "Retry",
                     onFix = { requestMicAndToggle() }
@@ -393,10 +483,15 @@ fun LiveTranslateTab(
                     OutlinedButton(
                         onClick = {
                             val combined = state.turns.reversed().joinToString("\n\n") { turn ->
-                                "[${turn.sourceLanguage.label}] ${turn.sourceText}\n[${turn.targetLanguage.label}] ${turn.translatedText}"
+                                val outTag = if (turn.mode == LiveSessionMode.TRANSLATE) {
+                                    turn.targetLanguage.label
+                                } else {
+                                    "AI Reply"
+                                }
+                                "[${turn.sourceLanguage.label}] ${turn.sourceText}\n[$outTag] ${turn.translatedText}"
                             }
                             clipboard.setText(AnnotatedString(combined))
-                            viewModel.postStatusMessage("Copied bilingual transcript")
+                            viewModel.postStatusMessage("Copied live transcript")
                         },
                         shape = MScanRadii.PillShape,
                         modifier = Modifier
@@ -410,10 +505,15 @@ fun LiveTranslateTab(
                     OutlinedButton(
                         onClick = {
                             val combined = state.turns.reversed().joinToString("\n\n") { turn ->
-                                "[${turn.sourceLanguage.label}] ${turn.sourceText}\n[${turn.targetLanguage.label}] ${turn.translatedText}"
+                                val outTag = if (turn.mode == LiveSessionMode.TRANSLATE) {
+                                    turn.targetLanguage.label
+                                } else {
+                                    "AI Reply"
+                                }
+                                "[${turn.sourceLanguage.label}] ${turn.sourceText}\n[$outTag] ${turn.translatedText}"
                             }
                             viewModel.saveAiTextToLibrary(
-                                "Live_Translation_${state.sourceLanguage.code}_${state.targetLanguage.code}",
+                                "Live_${state.sessionMode.name.lowercase()}_${state.sourceLanguage.code}_${state.targetLanguage.code}",
                                 combined
                             )
                         },
@@ -441,16 +541,41 @@ fun LiveTranslateTab(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Surface(
-                            shape = MScanRadii.PillShape,
-                            color = ext.selectedTint.copy(alpha = 0.7f)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "${turn.sourceLanguage.label} → ${turn.targetLanguage.label}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ext.onSelectedTint,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                            Surface(
+                                shape = MScanRadii.PillShape,
+                                color = ext.selectedTint.copy(alpha = 0.7f)
+                            ) {
+                                Text(
+                                    text = if (turn.mode == LiveSessionMode.TRANSLATE) {
+                                        "${turn.sourceLanguage.label} → ${turn.targetLanguage.label}"
+                                    } else {
+                                        "Caption · AI Reply"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ext.onSelectedTint,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(ext.glassEdge)
+                                    .pressScale {
+                                        clipboard.setText(
+                                            AnnotatedString("${turn.sourceText}\n${turn.translatedText}")
+                                        )
+                                        viewModel.postStatusMessage("Copied turn")
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(MScanIcons.Duplicate, "Copy turn", modifier = Modifier.size(15.dp))
+                            }
                         }
                         Text(
                             text = turn.sourceText,
@@ -469,8 +594,16 @@ fun LiveTranslateTab(
             item(key = "live_empty_state") {
                 GlassEmptyState(
                     icon = MScanIcons.Translate,
-                    title = "Khmer & English ready",
-                    subtitle = "Tap the orange microphone above to speak. Bilingual translations appear here and can be saved to your library."
+                    title = if (state.sessionMode == LiveSessionMode.TRANSLATE) {
+                        "Live Khmer & English Captions"
+                    } else {
+                        "Hands-free AI Voice Reply"
+                    },
+                    subtitle = if (state.sessionMode == LiveSessionMode.TRANSLATE) {
+                        "Tap the orange mic once and speak naturally. Real-time captions and translations appear after every phrase."
+                    } else {
+                        "Tap the orange mic and ask any question in Khmer or English to receive live captions and spoken AI replies."
+                    }
                 )
             }
         }
@@ -482,7 +615,7 @@ fun LiveTranslateTab(
             shape = MScanRadii.CardShape,
             title = {
                 Text(
-                    if (isSource) "Choose source language" else "Choose target language",
+                    if (isSource) "Choose source language" else "Choose output / reply language",
                     style = MaterialTheme.typography.titleLarge
                 )
             },
@@ -523,6 +656,7 @@ fun LiveTranslateTab(
 
 @Composable
 private fun LanguagePillButton(
+    caption: String,
     lang: TranslationLanguage,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -537,7 +671,7 @@ private fun LanguagePillButton(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = lang.label,
+            text = "$caption · ${lang.label}",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,

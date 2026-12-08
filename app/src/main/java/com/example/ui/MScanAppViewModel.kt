@@ -12,6 +12,7 @@ import com.example.core.ai.DeepResearchUiState
 import com.example.core.ai.DocumentAiRepository
 import com.example.core.ai.DocumentAiSummary
 import com.example.core.ai.FirebaseAiLogicRepository
+import com.example.core.ai.LiveSessionMode
 import com.example.core.ai.LiveTranslationClient
 import com.example.core.ai.LiveTranslationUiState
 import com.example.core.ai.OfficeFileExtractor
@@ -128,7 +129,12 @@ data class AudioTranscriptionUiState(
     val amplitude: Float = 0f,
     val elapsedSeconds: Int = 0,
     val isTranscribing: Boolean = false,
+    val isLiveCaptioningChunk: Boolean = false,
     val transcriptText: String = "",
+    val aiReplyPrompt: String = "",
+    val aiReplyText: String = "",
+    val isReplyingWithAi: Boolean = false,
+    val aiReplyError: String? = null,
     val error: String? = null
 )
 
@@ -159,7 +165,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     val aiRepository: DocumentAiRepository = firebaseAiRepo
     private val liveTranslationClient = LiveTranslationClient(application, firebaseAiRepo)
     private val transcriptionRecorder = AudioRecorderHelper()
-    private val deepResearchClient = DeepResearchClient()
+    private val deepResearchClient = DeepResearchClient(firebaseAiRepo)
     val updateManager = UpdateManager(application)
     private val networkMonitor = NetworkMonitor(application)
 
@@ -1259,6 +1265,10 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         liveTranslationClient.stopSession()
     }
 
+    fun setLiveSessionMode(mode: LiveSessionMode) {
+        liveTranslationClient.setSessionMode(mode)
+    }
+
     fun setLiveTranslationLanguages(source: TranslationLanguage, target: TranslationLanguage) {
         liveTranslationClient.setLanguages(source, target)
     }
@@ -1275,7 +1285,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         liveTranslationClient.clearHistory()
     }
 
-    // --- AI Hub: Audio Transcription ---
+    // --- AI Hub: Audio Transcription (Live VAD Captions + Inline AI Reply) ---
     fun setTranscriptionLanguageHint(hint: String) {
         _audioTranscriptionState.value = _audioTranscriptionState.value.copy(languageHint = hint)
     }
@@ -1287,19 +1297,57 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     fun startAudioTranscriptionRecording() {
         if (_audioTranscriptionState.value.isRecording) return
         _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
-            sourceLabel = "Live microphone recording",
+            sourceLabel = "Live microphone captions",
             isRecording = true,
             elapsedSeconds = 0,
             amplitude = 0f,
+            isTranscribing = false,
+            isLiveCaptioningChunk = false,
+            transcriptText = "",
+            aiReplyText = "",
+            aiReplyError = null,
             error = null
         )
-        transcriptionRecorder.startRecording(viewModelScope) { err ->
-            _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
-                isRecording = false,
-                error = err
-            )
-            emitIsland(TopIslandKind.ERROR, err)
-        }
+        transcriptionRecorder.startRecording(
+            scope = viewModelScope,
+            onSpeechSegmentWav = { segmentWav ->
+                if (!isOnline.value) return@startRecording
+                _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                    isLiveCaptioningChunk = true
+                )
+                try {
+                    val caption = firebaseAiRepo.transcribeLiveSegmentFast(
+                        wavBytes = segmentWav,
+                        languageHint = _audioTranscriptionState.value.languageHint
+                    )
+                    if (caption.isNotBlank()) {
+                        val existing = _audioTranscriptionState.value.transcriptText.trim()
+                        val joined = if (existing.isEmpty()) caption else "$existing\n$caption"
+                        _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                            transcriptText = joined
+                        )
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                        error = e.localizedMessage
+                    )
+                } finally {
+                    _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                        isLiveCaptioningChunk = false
+                    )
+                }
+            },
+            onError = { err ->
+                _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                    isRecording = false,
+                    isLiveCaptioningChunk = false,
+                    error = err
+                )
+                emitIsland(TopIslandKind.ERROR, err)
+            }
+        )
         transcriptionMeterJob?.cancel()
         transcriptionMeterJob = viewModelScope.launch {
             combine(transcriptionRecorder.amplitude, transcriptionRecorder.elapsedSeconds) { amp, sec ->
@@ -1323,12 +1371,24 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 isRecording = false,
                 amplitude = 0f,
                 isTranscribing = true,
-                transcriptText = "",
                 error = null
             )
-            emitIsland(TopIslandKind.OCR_RUNNING, "Transcribing audio")
+            emitIsland(TopIslandKind.OCR_RUNNING, "Finalizing live captions")
             try {
-                val wavBytes = transcriptionRecorder.stopRecordingAndBuildWav()
+                transcriptionRecorder.awaitLiveSegmentsDrain()
+                val currentLive = _audioTranscriptionState.value.transcriptText.trim()
+                if (currentLive.isNotBlank()) {
+                    _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                        isTranscribing = false,
+                        isLiveCaptioningChunk = false,
+                        transcriptText = currentLive
+                    )
+                    emitIsland(TopIslandKind.SAVED, "Live captions finalized")
+                    return@launch
+                }
+
+                val wavBytes = transcriptionRecorder.getFullRecordedWavOrNull()
+                    ?: throw IllegalStateException("No speech was detected in the recording.")
                 val transcript = firebaseAiRepo.transcribeAudioStreaming(
                     audioBytes = wavBytes,
                     mimeType = "audio/wav",
@@ -1341,6 +1401,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 )
                 _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                     isTranscribing = false,
+                    isLiveCaptioningChunk = false,
                     transcriptText = transcript
                 )
                 emitIsland(TopIslandKind.SAVED, "Audio transcribed")
@@ -1350,6 +1411,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 val msg = e.localizedMessage ?: "Audio transcription failed."
                 _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                     isTranscribing = false,
+                    isLiveCaptioningChunk = false,
                     error = msg
                 )
                 emitIsland(TopIslandKind.ERROR, msg)
@@ -1369,6 +1431,8 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 isRecording = false,
                 isTranscribing = true,
                 transcriptText = "",
+                aiReplyText = "",
+                aiReplyError = null,
                 error = null
             )
             emitIsland(TopIslandKind.OCR_RUNNING, "Transcribing audio file")
@@ -1405,6 +1469,59 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun askAiReplyForTranscript(instruction: String) {
+        val transcript = _audioTranscriptionState.value.transcriptText.trim()
+        val trimmedPrompt = instruction.trim()
+        if (transcript.isBlank() || trimmedPrompt.isEmpty()) return
+        if (!isOnline.value) {
+            _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                aiReplyError = "Connect to the internet to generate an AI reply."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                aiReplyPrompt = trimmedPrompt,
+                aiReplyText = "",
+                isReplyingWithAi = true,
+                aiReplyError = null
+            )
+            try {
+                val reply = firebaseAiRepo.replyToTranscriptStreaming(
+                    transcriptText = transcript,
+                    instruction = trimmedPrompt,
+                    languageHint = _audioTranscriptionState.value.languageHint,
+                    onChunk = { partial ->
+                        _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                            aiReplyText = partial
+                        )
+                    }
+                )
+                _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                    aiReplyText = reply,
+                    isReplyingWithAi = false
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "AI reply failed."
+                _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                    isReplyingWithAi = false,
+                    aiReplyError = msg
+                )
+                emitIsland(TopIslandKind.ERROR, msg)
+            }
+        }
+    }
+
+    fun clearTranscriptionAiReply() {
+        _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+            aiReplyPrompt = "",
+            aiReplyText = "",
+            aiReplyError = null
+        )
+    }
+
     // --- AI Hub: Deep Research ---
     fun startDeepResearch(query: String) {
         val trimmed = query.trim()
@@ -1416,20 +1533,17 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
             return
         }
         val apiKey = apiKeyStore.getApiKey()
-        if (apiKey.isNullOrBlank()) {
-            _deepResearchState.value = _deepResearchState.value.copy(
-                query = trimmed,
-                error = "Add your Gemini API key in Profile Settings to run autonomous Deep Research."
-            )
-            return
-        }
         deepResearchJob?.cancel()
         deepResearchJob = viewModelScope.launch {
             _deepResearchState.value = DeepResearchUiState(
                 query = trimmed,
                 isRunning = true,
                 phaseIndex = 0,
-                phaseLabel = "Starting Deep Research...",
+                phaseLabel = if (apiKey.isNullOrBlank()) {
+                    "Launching Search-Grounded Gemini research..."
+                } else {
+                    "Starting Deep Research..."
+                },
                 elapsedSeconds = 0
             )
             emitIsland(TopIslandKind.OCR_RUNNING, "Running Deep Research")

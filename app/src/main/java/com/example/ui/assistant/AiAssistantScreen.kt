@@ -146,9 +146,9 @@ fun AiAssistantScreen(
                     Text(
                         text = when (activeTab) {
                             AiHubTab.DOCS -> "Firebase AI Logic · PDF & Office analyzer"
-                            AiHubTab.TRANSLATE -> "Khmer ⇄ English live voice translator"
-                            AiHubTab.TRANSCRIBE -> "Firebase AI Logic · Khmer & English speech"
-                            AiHubTab.RESEARCH -> "Autonomous cited web research"
+                            AiHubTab.TRANSLATE -> "Live captions, translation & AI voice reply"
+                            AiHubTab.TRANSCRIBE -> "Real-time Khmer & English captions + AI reply"
+                            AiHubTab.RESEARCH -> "Deep Research & Search-Grounded Gemini"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

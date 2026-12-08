@@ -115,17 +115,21 @@ jobs:
           fi
 
       - name: Prepare CI debug keystore for unit tests and preview builds
+        id: debug_ks
         env:
           DEBUG_KEYSTORE_SECRET_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            tr -d '\n\r ' < debug.keystore.base64 | base64 --decode > debug.keystore
-            echo "Restored consistent debug.keystore from repo debug.keystore.base64"
-          elif [ -n "$DEBUG_KEYSTORE_SECRET_B64" ]; then
+          PERSISTENT_DEBUG_KS="false"
+          if [ -n "$DEBUG_KEYSTORE_SECRET_B64" ]; then
             printf '%s' "$DEBUG_KEYSTORE_SECRET_B64" | tr -d '\n\r ' | base64 --decode > debug.keystore
-            echo "Restored consistent debug.keystore from ANDROID_DEBUG_KEYSTORE_BASE64 secret"
+            PERSISTENT_DEBUG_KS="true"
+            echo "Restored persistent debug.keystore from ANDROID_DEBUG_KEYSTORE_BASE64 secret"
+          elif [ -f debug.keystore.base64 ]; then
+            tr -d '\n\r ' < debug.keystore.base64 | base64 --decode > debug.keystore
+            PERSISTENT_DEBUG_KS="true"
+            echo "Restored persistent debug.keystore from repo debug.keystore.base64"
           elif [ ! -f debug.keystore ]; then
-            echo "::warning::debug.keystore.base64 not found; generating ephemeral keystore (in-place upgrades from previous installs will fail signing verification)"
+            echo "::warning::No persistent debug keystore found (set GitHub secret ANDROID_DEBUG_KEYSTORE_BASE64). Generating temporary keystore for unit tests only."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -135,7 +139,10 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
+          else
+            PERSISTENT_DEBUG_KS="true"
           fi
+          echo "persistent_debug_ks=${PERSISTENT_DEBUG_KS}" >> "$GITHUB_OUTPUT"
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "Owner:|SHA256:" || true
 
       - name: Determine release version & signing mode
@@ -185,6 +192,12 @@ jobs:
             IS_PRE="true"
           fi
 
+          # Never publish an APK signed with a throwaway random keystore — every build would get a different SHA-256 and break in-app updates!
+          if [ "$HAS_RELEASE_SECRETS" != "true" ] && [ "${{ steps.debug_ks.outputs.persistent_debug_ks }}" != "true" ]; then
+            echo "::error::Cannot publish APK without a persistent signing key. Add either the 4 production secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) OR ANDROID_DEBUG_KEYSTORE_BASE64 (from AI Studio's debug.keystore.base64) in GitHub Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           echo "is_tag=${IS_TAG}" >> "$GITHUB_OUTPUT"
@@ -199,6 +212,7 @@ jobs:
             --tests "com.example.GitHubReleaseParserTest" \
             --tests "com.example.ApkVerifierTest" \
             --tests "com.example.PdfAndAiUnitTest" \
+            --tests "com.example.SmartScannerUnitTest" \
             --stacktrace
 
       - name: Build & sign production Release APK (when signing secrets are set)

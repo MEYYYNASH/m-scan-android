@@ -10,6 +10,7 @@ import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
@@ -19,6 +20,17 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+
+enum class LiveSessionMode(val label: String) {
+    TRANSLATE("Translate"),
+    AI_REPLY("AI Reply")
+}
+
+data class LiveAudioSegmentResult(
+    val hasSpeech: Boolean,
+    val sourceTranscript: String,
+    val outputText: String
+)
 
 data class UploadedFileAnalysis(
     val fileName: String,
@@ -464,34 +476,205 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
         return extracted
     }
 
-    /**
-     * Fast low-latency translation helper used for turn-based Live Translation fallback
-     * when no direct Gemini API key is stored in Settings.
-     */
-    suspend fun translateAudioTurn(
-        wavBytes: ByteArray,
-        sourceLanguageName: String,
-        targetLanguageName: String
-    ): Pair<String, String> {
-        val schema = Schema.obj(
+    private val liveSegmentSchema by lazy {
+        Schema.obj(
             properties = mapOf(
-                "sourceTranscript" to Schema.string(description = "Exact transcription of what was spoken in $sourceLanguageName"),
-                "translatedText" to Schema.string(description = "Natural, accurate translation into $targetLanguageName")
+                "hasSpeech" to Schema.boolean(description = "True only if intelligible human speech is present; false for silence or background noise"),
+                "sourceTranscript" to Schema.string(description = "Exact caption of what the speaker said, or empty string if no speech"),
+                "outputText" to Schema.string(description = "Translated caption or AI reply depending on requested mode, or empty string if no speech")
             )
         )
-        val fastModel = createStructuredModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, schema)
-        val primaryTranslateModel = createStructuredModel("gemini-4-hydrogen", ThinkingLevel.LOW, schema)
+    }
+
+    private val fastCaptionSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "hasSpeech" to Schema.boolean(description = "True only if intelligible speech is present"),
+                "transcript" to Schema.string(description = "Exact verbatim speech transcript, or empty string if only noise/silence")
+            )
+        )
+    }
+
+    private fun createSearchResearchModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                maxOutputTokens = 8192
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            },
+            tools = listOf(Tool.googleSearch())
+        )
+
+    private val primarySearchResearchModel by lazy {
+        createSearchResearchModel("gemini-4-hydrogen", ThinkingLevel.LOW)
+    }
+
+    private val fallbackSearchResearchModel by lazy {
+        createSearchResearchModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
+    }
+
+    private val fastLiveSegmentModel by lazy {
+        createStructuredModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, liveSegmentSchema)
+    }
+
+    private val fallbackLiveSegmentModel by lazy {
+        createStructuredModel("gemini-4-hydrogen", ThinkingLevel.LOW, liveSegmentSchema)
+    }
+
+    private val fastCaptionModel by lazy {
+        createStructuredModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, fastCaptionSchema)
+    }
+
+    private val fallbackCaptionModel by lazy {
+        createStructuredModel("gemini-4-hydrogen", ThinkingLevel.LOW, fastCaptionSchema)
+    }
+
+    /**
+     * Multi-step Search-Grounded Research via Firebase AI Logic (`Tool.googleSearch()`),
+     * automatically falling back to standard synthesis if Search grounding isn't enabled on tier.
+     */
+    suspend fun runGroundedResearch(
+        query: String,
+        onProgress: (phaseIndex: Int, phaseLabel: String, elapsedSeconds: Int) -> Unit
+    ): DeepResearchResult {
+        val startMs = System.currentTimeMillis()
+        fun elapsed() = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
+
+        onProgress(1, "Searching web sources & verifying facts...", elapsed())
+
+        val prompt = buildString {
+            appendLine("You are M-Scan's research analyst. Conduct thorough, balanced research on the user's question.")
+            appendLine("Question: $query")
+            appendLine()
+            appendLine("Requirements:")
+            appendLine("1. Start with a concise Executive Summary.")
+            appendLine("2. Provide clearly titled sections covering key facts, figures, comparisons, dates, and practical implications.")
+            appendLine("3. End with Key Takeaways and verified source references.")
+            appendLine("4. Use clean plain text with clear headings and bullet points (no markdown tables that break on narrow screens, no emojis). Support Khmer or English naturally if requested.")
+        }
+
+        val citations = LinkedHashMap<String, ResearchCitation>()
+        val reportBuffer = StringBuilder()
+
+        suspend fun runResearchWithModels(primary: GenerativeModel, fallback: GenerativeModel) {
+            runWithFallback(primary = primary, fallback = fallback) { model ->
+                reportBuffer.clear()
+                var movedToSynthesis = false
+                model.generateContentStream(prompt).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        reportBuffer.append(delta)
+                        if (!movedToSynthesis && reportBuffer.length > 180) {
+                            movedToSynthesis = true
+                            onProgress(2, "Synthesizing comprehensive report...", elapsed())
+                        }
+                    }
+                    chunk.candidates.forEach { candidate ->
+                        candidate.groundingMetadata?.groundingChunks?.forEach { gChunk ->
+                            val web = gChunk.web
+                            val uri = web?.uri?.trim().orEmpty()
+                            if (uri.startsWith("http") && uri !in citations) {
+                                val title = web?.title?.trim().orEmpty()
+                                    .ifBlank { web?.domain?.trim().orEmpty() }
+                                    .ifBlank { domainOf(uri) }
+                                citations[uri] = ResearchCitation(title = title, url = uri)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        var usedSearchGrounding = true
+        try {
+            runResearchWithModels(primarySearchResearchModel, fallbackSearchResearchModel)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Google Search tool failed (${e.message}); falling back to standard Gemini synthesis", e)
+            usedSearchGrounding = false
+            onProgress(2, "Synthesizing research brief...", elapsed())
+            runResearchWithModels(primaryModel, fallbackModel)
+        }
+
+        val reportText = reportBuffer.toString().trim()
+        if (reportText.isBlank()) {
+            throw IllegalStateException("Research returned an empty report. Please try again.")
+        }
+
+        MARKDOWN_LINK_REGEX.findAll(reportText).forEach { match ->
+            val title = match.groupValues[1].trim()
+            val url = match.groupValues[2].trim()
+            if (url.startsWith("http") && url !in citations) {
+                citations[url] = ResearchCitation(title.ifBlank { domainOf(url) }, url)
+            }
+        }
+        BARE_URL_REGEX.findAll(reportText).forEach { match ->
+            val url = match.value.trimEnd('.', ',', ')', ']', ';')
+            if (url !in citations) {
+                citations[url] = ResearchCitation(domainOf(url), url)
+            }
+        }
+
+        onProgress(3, "Report ready", elapsed())
+        return DeepResearchResult(
+            interactionId = "firebase-${System.currentTimeMillis()}",
+            query = query,
+            reportText = reportText,
+            citations = citations.values.take(18),
+            durationSeconds = elapsed().coerceAtLeast(1),
+            engineLabel = if (usedSearchGrounding) "Search-Grounded Gemini" else "Gemini Research Synthesis"
+        )
+    }
+
+    /**
+     * Real-time VAD speech segment processor for Live Captions:
+     * supports both `LiveSessionMode.TRANSLATE` (source caption + translation)
+     * and `LiveSessionMode.AI_REPLY` (source caption + helpful conversational AI reply).
+     */
+    suspend fun processLiveAudioSegment(
+        wavBytes: ByteArray,
+        sourceLanguageName: String,
+        targetLanguageName: String,
+        mode: LiveSessionMode,
+        recentTurns: List<Pair<String, String>> = emptyList()
+    ): LiveAudioSegmentResult {
+        val contextSnippet = if (recentTurns.isNotEmpty() && mode == LiveSessionMode.AI_REPLY) {
+            buildString {
+                appendLine("Recent conversation for context:")
+                recentTurns.take(4).reversed().forEach { (u, a) ->
+                    appendLine("User: $u")
+                    appendLine("Assistant: $a")
+                }
+            }
+        } else ""
+
+        val instruction = when (mode) {
+            LiveSessionMode.TRANSLATE -> buildString {
+                append("Listen carefully to the audio clip. ")
+                append("If there is only silence, breathing, or background noise with no intelligible speech, set hasSpeech=false and empty strings. ")
+                append("Otherwise set hasSpeech=true, set sourceTranscript to the exact verbatim caption in $sourceLanguageName (or spoken Khmer/English), ")
+                append("and set outputText to the natural, accurate translation into $targetLanguageName. ")
+                append("Preserve Khmer Unicode script properly when Khmer is spoken or targeted. No emojis.")
+            }
+            LiveSessionMode.AI_REPLY -> buildString {
+                append("Listen carefully to the user's spoken audio clip. ")
+                append("If there is only silence, breathing, or background noise with no intelligible speech, set hasSpeech=false and empty strings. ")
+                append("Otherwise set hasSpeech=true, set sourceTranscript to the exact verbatim caption of what the user said, ")
+                append("and set outputText to a direct, helpful, natural conversational AI reply in $targetLanguageName (or matching Khmer/English if user addressed you in that language). ")
+                append("Keep the AI reply concise (1 to 3 clear sentences) and plain text with no emojis. ")
+                append(contextSnippet)
+            }
+        }
 
         val prompt = content {
             inlineData(wavBytes, "audio/wav")
-            text(
-                "Listen to the spoken audio in $sourceLanguageName (or bilingual Khmer/English). " +
-                    "Transcribe what was said accurately, then translate it naturally into $targetLanguageName. " +
-                    "Preserve Khmer Unicode script properly when Khmer is used."
-            )
+            text(instruction)
         }
 
-        val jsonStr = runWithFallback(primary = fastModel, fallback = primaryTranslateModel) { model ->
+        val jsonStr = runWithFallback(primary = fastLiveSegmentModel, fallback = fallbackLiveSegmentModel) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
                 val delta = chunk.text
@@ -500,14 +683,109 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             buffer.toString()
         }
 
+        if (jsonStr.isBlank()) {
+            return LiveAudioSegmentResult(hasSpeech = false, sourceTranscript = "", outputText = "")
+        }
         val obj = JSONObject(jsonStr)
-        val source = obj.optString("sourceTranscript").trim()
-        val translated = obj.optString("translatedText").trim()
-        if (translated.isBlank()) {
+        val hasSpeech = obj.optBoolean("hasSpeech", false)
+        val src = obj.optString("sourceTranscript").trim()
+        val out = obj.optString("outputText").trim()
+        if (!hasSpeech || (src.isBlank() && out.isBlank())) {
+            return LiveAudioSegmentResult(hasSpeech = false, sourceTranscript = "", outputText = "")
+        }
+        return LiveAudioSegmentResult(
+            hasSpeech = true,
+            sourceTranscript = src,
+            outputText = out
+        )
+    }
+
+    /**
+     * Ultra-fast live segment captioning for continuous speech recording in Transcribe tab.
+     */
+    suspend fun transcribeLiveSegmentFast(
+        wavBytes: ByteArray,
+        languageHint: String
+    ): String {
+        val prompt = content {
+            inlineData(wavBytes, "audio/wav")
+            text(
+                "Listen to this live microphone segment. Language hint: $languageHint. " +
+                    "If there is only silence or background noise without clear speech, set hasSpeech=false and transcript=\"\". " +
+                    "Otherwise set hasSpeech=true and transcript to the verbatim caption preserving Khmer Unicode script (ភាសាខ្មែរ) and English words. " +
+                    "No commentary, no emojis."
+            )
+        }
+        val jsonStr = runWithFallback(primary = fastCaptionModel, fallback = fallbackCaptionModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) buffer.append(delta)
+            }
+            buffer.toString()
+        }
+        if (jsonStr.isBlank()) return ""
+        val obj = JSONObject(jsonStr)
+        if (!obj.optBoolean("hasSpeech", false)) return ""
+        return obj.optString("transcript").trim()
+    }
+
+    /**
+     * Generates a streaming AI reply directly from a live or uploaded audio transcript
+     * (reply draft, summary, translation, action items, or custom question).
+     */
+    suspend fun replyToTranscriptStreaming(
+        transcriptText: String,
+        instruction: String,
+        languageHint: String,
+        onChunk: (String) -> Unit
+    ): String {
+        val prompt = buildString {
+            appendLine("You are M-Scan's voice and transcript AI assistant. Respond clearly in plain text with no emojis.")
+            appendLine("Language context: $languageHint. Preserve Khmer (ភាសាខ្មែរ) and English naturally.")
+            appendLine()
+            appendLine("Transcript:")
+            appendLine(transcriptText.take(18_000))
+            appendLine()
+            appendLine("Request: $instruction")
+        }
+
+        val reply = runWithFallback { model ->
+            val accumulated = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    accumulated.append(delta)
+                    onChunk(accumulated.toString())
+                }
+            }
+            accumulated.toString().trim()
+        }
+        if (reply.isBlank()) {
+            throw IllegalStateException("AI returned an empty reply. Try asking again.")
+        }
+        return reply
+    }
+
+    suspend fun translateAudioTurn(
+        wavBytes: ByteArray,
+        sourceLanguageName: String,
+        targetLanguageName: String
+    ): Pair<String, String> {
+        val res = processLiveAudioSegment(
+            wavBytes = wavBytes,
+            sourceLanguageName = sourceLanguageName,
+            targetLanguageName = targetLanguageName,
+            mode = LiveSessionMode.TRANSLATE
+        )
+        if (!res.hasSpeech || res.outputText.isBlank()) {
             throw IllegalStateException("No speech could be translated. Try speaking closer to the microphone.")
         }
-        return source to translated
+        return res.sourceTranscript to res.outputText
     }
+
+    private fun domainOf(url: String): String =
+        url.removePrefix("https://").removePrefix("http://").substringBefore('/').removePrefix("www.")
 
     private fun buildFilePromptContent(
         payload: UploadedDocumentPayload,
@@ -545,6 +823,8 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
 
         private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
         private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+        private val MARKDOWN_LINK_REGEX = Regex("""\[([^\]]{1,120})]\((https?://[^\s)]+)\)""")
+        private val BARE_URL_REGEX = Regex("""https?://[^\s)\]>"]+""")
         private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
             "unavailable",
             "overloaded",
