@@ -1139,4 +1139,49 @@ object MScanIcons {
             }
         }
     }
+
+    val Tag: ImageVector by lazy {
+        strokeIcon("Tag") {
+            strokePath {
+                moveTo(12.2f, 4.2f)
+                horizontalLineTo(5.8f)
+                curveTo(4.9f, 4.2f, 4.2f, 4.9f, 4.2f, 5.8f)
+                verticalLineTo(12.2f)
+                curveTo(4.2f, 12.7f, 4.4f, 13.2f, 4.8f, 13.5f)
+                lineTo(11.3f, 20f)
+                curveTo(12.1f, 20.8f, 13.3f, 20.8f, 14.1f, 20f)
+                lineTo(20f, 14.1f)
+                curveTo(20.8f, 13.3f, 20.8f, 12.1f, 20f, 11.3f)
+                lineTo(13.5f, 4.8f)
+                curveTo(13.2f, 4.4f, 12.7f, 4.2f, 12.2f, 4.2f)
+                close()
+            }
+            filledDot(8.2f, 8.2f, 1.25f)
+        }
+    }
+
+    val BatchScan: ImageVector by lazy {
+        strokeIcon("BatchScan") {
+            strokePath {
+                moveTo(7.5f, 4.2f)
+                horizontalLineTo(16.5f)
+                curveTo(17.5f, 4.2f, 18.2f, 4.9f, 18.2f, 5.9f)
+                verticalLineTo(15.2f)
+                moveTo(4.8f, 7.5f)
+                horizontalLineTo(14.2f)
+                curveTo(15.1f, 7.5f, 15.8f, 8.2f, 15.8f, 9.1f)
+                verticalLineTo(19.2f)
+                curveTo(15.8f, 20.1f, 15.1f, 20.8f, 14.2f, 20.8f)
+                horizontalLineTo(4.8f)
+                curveTo(3.9f, 20.8f, 3.2f, 20.1f, 3.2f, 19.2f)
+                verticalLineTo(9.1f)
+                curveTo(3.2f, 8.2f, 3.9f, 7.5f, 4.8f, 7.5f)
+                close()
+                moveTo(6.5f, 12f)
+                horizontalLineTo(12.5f)
+                moveTo(6.5f, 15.5f)
+                horizontalLineTo(10.5f)
+            }
+        }
+    }
 }

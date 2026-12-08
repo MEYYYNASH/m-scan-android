@@ -50,6 +50,7 @@ import com.example.core.database.DocumentEntity
 import com.example.core.storage.DocumentStorageManager
 import com.example.ui.MScanAppViewModel
 import com.example.ui.components.DocumentItemCard
+import com.example.ui.components.GlassEditTagsDialog
 import com.example.ui.components.GlassEmptyState
 import com.example.ui.components.GlassErrorCard
 import com.example.ui.components.GlassFolderSummaryCard
@@ -86,6 +87,7 @@ fun HomeScreen(
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val folders by viewModel.foldersWithStats.collectAsStateWithLifecycle()
     val documents by viewModel.activeDocuments.collectAsStateWithLifecycle()
+    val availableTags by viewModel.availableTags.collectAsStateWithLifecycle()
     val storage by viewModel.storageOverview.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isLibraryLoaded by viewModel.isLibraryLoaded.collectAsStateWithLifecycle()
@@ -98,6 +100,7 @@ fun HomeScreen(
     var renameDocTarget by remember { mutableStateOf<DocumentEntity?>(null) }
     var renameText by remember { mutableStateOf("") }
     var moveDocTarget by remember { mutableStateOf<DocumentEntity?>(null) }
+    var editTagsTarget by remember { mutableStateOf<DocumentEntity?>(null) }
 
     val documentTools = remember(documents) {
         listOf(
@@ -416,6 +419,7 @@ fun HomeScreen(
                         renameDocTarget = doc
                         renameText = doc.name.substringBeforeLast('.')
                     },
+                    onEditTagsClick = { editTagsTarget = doc },
                     onShareClick = {
                         val file = File(doc.filePath)
                         if (file.exists()) {
@@ -631,6 +635,19 @@ fun HomeScreen(
                     onClick = { moveDocTarget = null },
                     modifier = Modifier.height(48.dp)
                 ) { Text("Close") }
+            }
+        )
+    }
+
+    editTagsTarget?.let { target ->
+        GlassEditTagsDialog(
+            documentName = target.name,
+            initialTags = target.tagList,
+            availableTags = availableTags,
+            onDismiss = { editTagsTarget = null },
+            onSaveTags = { updatedTags ->
+                viewModel.updateDocumentTags(target.id, updatedTags)
+                editTagsTarget = null
             }
         )
     }

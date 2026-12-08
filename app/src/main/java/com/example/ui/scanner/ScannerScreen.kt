@@ -77,6 +77,7 @@ fun ScannerScreen(
     val scope = rememberCoroutineScope()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val exportProgress by viewModel.scanExportProgress.collectAsStateWithLifecycle()
+    val availableTags by viewModel.availableTags.collectAsStateWithLifecycle()
     val ext = LocalMScanColors.current
 
     var hasCameraPermission by remember {
@@ -95,7 +96,9 @@ fun ScannerScreen(
     }
 
     val pages = remember { mutableStateListOf<ScannedPageDraft>() }
+    var captureMode by remember { mutableStateOf(ScannerCaptureMode.SINGLE) }
     var inEditorMode by remember { mutableStateOf(false) }
+    var openExportOnEntry by remember { mutableStateOf(false) }
     var selectedPageIndex by remember { mutableIntStateOf(0) }
     var batchImportProgress by remember { mutableStateOf<BatchImportProgress?>(null) }
     var batchImportJob by remember { mutableStateOf<Job?>(null) }
@@ -161,6 +164,8 @@ fun ScannerScreen(
             ScanEditorScreen(
                 pages = pages,
                 selectedIndex = safeIndex,
+                availableTags = availableTags,
+                initialShowExportDialog = openExportOnEntry,
                 exportProgress = exportProgress,
                 onSelectPage = { selectedPageIndex = it },
                 onUpdateConfig = { newConfig ->
@@ -186,9 +191,14 @@ fun ScannerScreen(
                 },
                 onRetakeCurrent = {
                     pages.removeAt(safeIndex)
+                    openExportOnEntry = false
                     inEditorMode = false
                 },
-                onAddAnotherPage = { inEditorMode = false },
+                onAddAnotherPage = {
+                    captureMode = ScannerCaptureMode.BATCH
+                    openExportOnEntry = false
+                    inEditorMode = false
+                },
                 onImportMore = {
                     galleryPicker.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -204,27 +214,33 @@ fun ScannerScreen(
                 onDeletePage = {
                     pages.removeAt(safeIndex)
                     if (pages.isEmpty()) {
+                        openExportOnEntry = false
                         inEditorMode = false
                     } else {
                         selectedPageIndex = safeIndex.coerceAtMost(pages.lastIndex)
                     }
                 },
-                onExport = { title, format, pageSize, runAutoOcr ->
+                onExport = { title, format, pageSize, runAutoOcr, tags ->
                     viewModel.saveScannedPages(
                         pages = pages.toList(),
                         documentTitle = title,
                         format = format,
                         pdfPageSize = pageSize,
                         runAutoOcr = runAutoOcr,
+                        tags = tags,
                         onSaved = { docId ->
                             pages.clear()
+                            openExportOnEntry = false
                             inEditorMode = false
                             onDocumentSaved(docId)
                         }
                     )
                 },
                 onCancelExport = { viewModel.cancelScanExport() },
-                onBack = { inEditorMode = false }
+                onBack = {
+                    openExportOnEntry = false
+                    inEditorMode = false
+                }
             )
         } else if (!hasCameraPermission) {
             CameraPermissionPrompt(
@@ -242,6 +258,17 @@ fun ScannerScreen(
                 pages = pages,
                 storageManager = viewModel.storageManager,
                 initialAutoCapture = prefs.autoCaptureEnabled,
+                captureMode = captureMode,
+                onCaptureModeChange = { nextMode ->
+                    captureMode = nextMode
+                    viewModel.postStatusMessage(
+                        if (nextMode == ScannerCaptureMode.BATCH) {
+                            "Batch scanning mode enabled — capture pages sequentially"
+                        } else {
+                            "Single page mode enabled"
+                        }
+                    )
+                },
                 onCapturedFile = { outFile, liveQuad, liveQuality ->
                     val initialFilter = if (prefs.autoEnhanceEnabled) ScanFilter.MAGIC_COLOR else ScanFilter.ORIGINAL
                     val draft = ScannedPageDraft(
@@ -255,7 +282,13 @@ fun ScannerScreen(
                     )
                     pages.add(draft)
                     selectedPageIndex = pages.lastIndex
-                    viewModel.postStatusMessage("Captured page ${pages.size}")
+                    if (captureMode == ScannerCaptureMode.SINGLE) {
+                        viewModel.postStatusMessage("Captured page — ready to review")
+                        openExportOnEntry = false
+                        inEditorMode = true
+                    } else {
+                        viewModel.postStatusMessage("Batch: captured page ${pages.size}")
+                    }
 
                     // Refine corners & full-resolution quality check asynchronously via shared engine
                     scope.launch {
@@ -284,6 +317,12 @@ fun ScannerScreen(
                         }
                     }
                 },
+                onRemovePage = { removeIdx ->
+                    if (removeIdx in pages.indices) {
+                        pages.removeAt(removeIdx)
+                        selectedPageIndex = selectedPageIndex.coerceAtMost((pages.size - 1).coerceAtLeast(0))
+                    }
+                },
                 onOpenGalleryImport = {
                     galleryPicker.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -291,7 +330,15 @@ fun ScannerScreen(
                 },
                 onOpenReview = { idx ->
                     selectedPageIndex = idx
+                    openExportOnEntry = false
                     inEditorMode = true
+                },
+                onBatchProcessNow = {
+                    if (pages.isNotEmpty()) {
+                        selectedPageIndex = pages.lastIndex
+                        openExportOnEntry = true
+                        inEditorMode = true
+                    }
                 },
                 onStatusMessage = { msg -> viewModel.postStatusMessage(msg) },
                 onBack = onBack

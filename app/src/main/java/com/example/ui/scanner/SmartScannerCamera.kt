@@ -111,21 +111,31 @@ enum class ScannerFlashMode(val label: String) {
     }
 }
 
+enum class ScannerCaptureMode(val label: String) {
+    SINGLE("Single"),
+    BATCH("Batch")
+}
+
 /**
  * Module 1-3 SmartScanner Live Camera View:
  * - CameraController: Flash (Off/Auto/On/Torch), Tap-to-Focus with ring, Exposure slider, Pinch & Pill Zoom, Flip
  * - CameraPreview: CameraX PreviewView + real-time OpenCV ImageAnalysis
  * - FrameOverlay: Green (stable), Yellow (unstable), Hidden (no reliable document) with exact coordinate mapping
  * - StabilityDetector + Frame Lock + AutoCapture countdown & anti-duplicate cooldown
+ * - Single vs Batch Scanning Mode: capture multiple pages sequentially before launching OCR & PDF generation
  */
 @Composable
 fun SmartScannerCamera(
     pages: List<ScannedPageDraft>,
     storageManager: DocumentStorageManager,
     initialAutoCapture: Boolean,
+    captureMode: ScannerCaptureMode,
+    onCaptureModeChange: (ScannerCaptureMode) -> Unit,
     onCapturedFile: (file: File, detectedQuad: NormalizedQuad?, qualityReport: ScanQualityReport) -> Unit,
+    onRemovePage: (Int) -> Unit,
     onOpenGalleryImport: () -> Unit,
     onOpenReview: (Int) -> Unit,
+    onBatchProcessNow: () -> Unit,
     onStatusMessage: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -560,6 +570,39 @@ fun SmartScannerCamera(
                 }
             }
 
+            if (captureMode == ScannerCaptureMode.BATCH) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(MScanRadii.PillShape)
+                            .background(ext.selectedTint.copy(alpha = 0.92f))
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                            .testTag("scanner_batch_hud_badge"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = MScanIcons.BatchScan,
+                            contentDescription = "Batch scanning active",
+                            tint = ext.onSelectedTint,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (pages.isEmpty()) {
+                                "Batch mode • Capture pages in sequence"
+                            } else {
+                                "Batch mode • ${pages.size} ${if (pages.size == 1) "page" else "pages"} queued"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = ext.onSelectedTint
+                        )
+                    }
+                }
+            }
+
             // Optional exposure slider when toggled
             AnimatedVisibility(visible = showExposureSlider && exposureRange.first < exposureRange.last) {
                 Row(
@@ -610,7 +653,7 @@ fun SmartScannerCamera(
             }
         }
 
-        // Bottom dock: Zoom + Exposure pills, live captured filmstrip, Photo-to-Document, Shutter + Auto Ring, Review
+        // Bottom dock: Single/Batch toggle, Zoom + Exposure pills, live captured filmstrip, Photo-to-Document, Shutter + Auto Ring, Review/Batch OCR & PDF
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -620,6 +663,59 @@ fun SmartScannerCamera(
                 .padding(top = 10.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Single vs Batch mode selector strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(MScanRadii.PillShape)
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), MScanRadii.PillShape)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ScannerCaptureMode.entries.forEach { mode ->
+                        val active = captureMode == mode
+                        Box(
+                            modifier = Modifier
+                                .height(32.dp)
+                                .clip(MScanRadii.PillShape)
+                                .background(if (active) ext.selectedTint else Color.Transparent)
+                                .clickable { onCaptureModeChange(mode) }
+                                .padding(horizontal = 14.dp)
+                                .testTag("scanner_mode_${mode.name.lowercase()}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (mode == ScannerCaptureMode.BATCH) {
+                                    Icon(
+                                        imageVector = MScanIcons.BatchScan,
+                                        contentDescription = null,
+                                        tint = if (active) ext.onSelectedTint else Color.White,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                                    ),
+                                    color = if (active) ext.onSelectedTint else Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Zoom & Exposure quick controls strip
             Row(
                 modifier = Modifier
@@ -679,7 +775,7 @@ fun SmartScannerCamera(
                     itemsIndexed(pages, key = { _, d -> d.id }) { idx, draft ->
                         Box(
                             modifier = Modifier
-                                .size(width = 50.dp, height = 64.dp)
+                                .size(width = 54.dp, height = 68.dp)
                                 .clip(MScanRadii.SmallShape)
                                 .border(
                                     width = if (idx == pages.lastIndex) 2.dp else 1.dp,
@@ -694,6 +790,24 @@ fun SmartScannerCamera(
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(2.dp)
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.72f))
+                                    .clickable { onRemovePage(idx) }
+                                    .testTag("scanner_remove_thumb_$idx"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = MScanIcons.Close,
+                                    contentDescription = "Remove page ${idx + 1}",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            }
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
@@ -794,30 +908,75 @@ fun SmartScannerCamera(
                     }
                 }
 
-                // Review & Edit pill
+                // Review & Edit or Batch OCR & PDF actions
                 if (pages.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .height(48.dp)
-                            .clip(MScanRadii.PillShape)
-                            .background(ext.selectedTint)
-                            .pressScale { onOpenReview(pages.lastIndex) }
-                            .padding(horizontal = 16.dp)
-                            .testTag("scanner_review_pages_button"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = "Edit (${pages.size})",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = ext.onSelectedTint
-                        )
-                        Icon(
-                            imageVector = MScanIcons.Check,
-                            contentDescription = "Edit captured pages",
-                            tint = ext.onSelectedTint,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        if (captureMode == ScannerCaptureMode.BATCH) {
+                            Row(
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .clip(MScanRadii.PillShape)
+                                    .background(ext.selectedTint)
+                                    .pressScale(onClick = onBatchProcessNow)
+                                    .padding(horizontal = 14.dp)
+                                    .testTag("scanner_batch_process_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = MScanIcons.BatchScan,
+                                    contentDescription = "Process batch OCR and PDF",
+                                    tint = ext.onSelectedTint,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "OCR & PDF (${pages.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = ext.onSelectedTint
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .height(if (captureMode == ScannerCaptureMode.BATCH) 38.dp else 48.dp)
+                                .clip(MScanRadii.PillShape)
+                                .background(
+                                    if (captureMode == ScannerCaptureMode.BATCH) {
+                                        Color.White.copy(alpha = 0.16f)
+                                    } else {
+                                        ext.selectedTint
+                                    }
+                                )
+                                .border(
+                                    width = if (captureMode == ScannerCaptureMode.BATCH) 1.dp else 0.dp,
+                                    color = Color.White.copy(alpha = 0.24f),
+                                    shape = MScanRadii.PillShape
+                                )
+                                .pressScale { onOpenReview(pages.lastIndex) }
+                                .padding(horizontal = 14.dp)
+                                .testTag("scanner_review_pages_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Edit (${pages.size})",
+                                style = if (captureMode == ScannerCaptureMode.BATCH) {
+                                    MaterialTheme.typography.labelMedium
+                                } else {
+                                    MaterialTheme.typography.labelLarge
+                                },
+                                color = if (captureMode == ScannerCaptureMode.BATCH) Color.White else ext.onSelectedTint
+                            )
+                            Icon(
+                                imageVector = MScanIcons.Edit,
+                                contentDescription = "Edit captured pages",
+                                tint = if (captureMode == ScannerCaptureMode.BATCH) Color.White else ext.onSelectedTint,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                 } else {
                     Spacer(Modifier.width(54.dp))

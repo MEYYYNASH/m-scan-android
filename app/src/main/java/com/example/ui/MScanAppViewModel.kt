@@ -27,6 +27,7 @@ import com.example.core.database.MScanDatabase
 import com.example.core.database.OcrHistoryEntity
 import com.example.core.database.OcrHistoryWithDocument
 import com.example.core.database.SearchHistoryEntity
+import com.example.core.database.TagMetadata
 import com.example.core.datastore.QualityPreset
 import com.example.core.datastore.UserPreferences
 import com.example.core.datastore.UserPreferencesRepository
@@ -172,7 +173,8 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         folderDao = database.folderDao(),
         searchHistoryDao = database.searchHistoryDao(),
         storageManager = storageManager,
-        ocrHistoryDao = database.ocrHistoryDao()
+        ocrHistoryDao = database.ocrHistoryDao(),
+        documentTagDao = database.documentTagDao()
     )
     val preferencesRepository = UserPreferencesRepository(application)
     val ocrEngine = OcrEngine()
@@ -244,6 +246,14 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
 
     val recentSearches: StateFlow<List<SearchHistoryEntity>> = repository.recentSearches
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val availableTags: StateFlow<List<String>> = repository.activeDistinctTags
+        .map { TagMetadata.mergeAvailableTags(it) }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            TagMetadata.DEFAULT_SUGGESTED_TAGS
+        )
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -496,7 +506,12 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun importDocuments(uris: List<Uri>, folderId: Long? = null, onFirstImported: ((Long) -> Unit)? = null) {
+    fun importDocuments(
+        uris: List<Uri>,
+        folderId: Long? = null,
+        tags: List<String> = emptyList(),
+        onFirstImported: ((Long) -> Unit)? = null
+    ) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             _isBusy.value = true
@@ -505,7 +520,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 var firstId: Long? = null
                 var count = 0
                 for (uri in uris) {
-                    val doc = repository.importDocument(uri, folderId)
+                    val doc = repository.importDocument(uri, folderId, tags = tags)
                     if (firstId == null) firstId = doc.id
                     count++
                 }
@@ -592,6 +607,13 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun updateDocumentTags(id: Long, tags: List<String>) {
+        viewModelScope.launch {
+            repository.updateDocumentTags(id, tags)
+            emitIsland(TopIslandKind.SAVED, "Tags updated")
+        }
+    }
+
     fun toggleFavorite(doc: DocumentEntity) {
         viewModelScope.launch { repository.toggleFavorite(doc.id, !doc.isFavorite) }
     }
@@ -650,9 +672,11 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         folderId: Long? = null,
         pdfPageSize: PdfPageSize = PdfPageSize.A4,
         runAutoOcr: Boolean = true,
+        tags: List<String> = emptyList(),
         onSaved: (Long) -> Unit = {}
     ) {
         if (pages.isEmpty()) return
+        val normalizedTags = TagMetadata.normalizeTagList(tags)
         activeScanExportJob?.cancel()
         activeScanExportJob = viewModelScope.launch {
             _isBusy.value = true
@@ -702,10 +726,14 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                         val pdfFile = storageManager.createTargetFile(documentTitle, "pdf")
                         var detectedLanguage = autoOcrLang
                         val ocrText = if (runAutoOcr) {
-                            _scanExportProgress.value = ScanExportProgress(0.60f, "Recognizing text across ${processedFiles.size} page(s)...")
                             val combined = StringBuilder()
                             processedFiles.forEachIndexed { idx, imgFile ->
                                 ensureActive()
+                                val ocrFrac = 0.60f + (idx.toFloat() / processedFiles.size.coerceAtLeast(1)) * 0.20f
+                                _scanExportProgress.value = ScanExportProgress(
+                                    fraction = ocrFrac.coerceIn(0.60f, 0.80f),
+                                    stageLabel = "Recognizing text page ${idx + 1} of ${processedFiles.size}..."
+                                )
                                 val pageOcr = runCatching {
                                     ocrEngine.recognizeFile(
                                         file = imgFile,
@@ -756,7 +784,8 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                             ocrText = ocrText,
                             ocrLanguage = detectedLanguage,
                             isScanned = true,
-                            ocrEngineName = if (detectedLanguage == "km") "Khmer AI Vision" else "ML Kit On-Device"
+                            ocrEngineName = if (detectedLanguage == "km") "Khmer AI Vision" else "ML Kit On-Device",
+                            tags = normalizedTags
                         )
                     }
                     DocumentFileType.JPG, DocumentFileType.PNG -> {
@@ -767,7 +796,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                             val ocrText = if (runAutoOcr) {
                                 _scanExportProgress.value = ScanExportProgress(
                                     fraction = 0.65f + (idx.toFloat() / processedFiles.size) * 0.30f,
-                                    stageLabel = "Extracting OCR for page ${idx + 1}..."
+                                    stageLabel = "Extracting OCR for page ${idx + 1} of ${processedFiles.size}..."
                                 )
                                 runCatching {
                                     ocrEngine.recognizeFile(
@@ -789,7 +818,8 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                                 pageCount = 1,
                                 folderId = defaultScansFolderId,
                                 ocrText = ocrText,
-                                isScanned = true
+                                isScanned = true,
+                                tags = normalizedTags
                             )
                             if (idx == 0) firstId = id
                         }

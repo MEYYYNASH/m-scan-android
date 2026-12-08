@@ -11,15 +11,17 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [
         FolderEntity::class,
         DocumentEntity::class,
+        DocumentTagEntity::class,
         OcrHistoryEntity::class,
         SearchHistoryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class MScanDatabase : RoomDatabase() {
     abstract fun folderDao(): FolderDao
     abstract fun documentDao(): DocumentDao
+    abstract fun documentTagDao(): DocumentTagDao
     abstract fun ocrHistoryDao(): OcrHistoryDao
     abstract fun searchHistoryDao(): SearchHistoryDao
 
@@ -60,6 +62,26 @@ abstract class MScanDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `documents` ADD COLUMN `tags` TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `document_tags` (
+                        `documentId` INTEGER NOT NULL,
+                        `normalizedTag` TEXT NOT NULL,
+                        `displayTag` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`documentId`, `normalizedTag`),
+                        FOREIGN KEY(`documentId`) REFERENCES `documents`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_tags_normalizedTag` ON `document_tags` (`normalizedTag`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_tags_documentId` ON `document_tags` (`documentId`)")
+            }
+        }
+
         fun getInstance(context: Context): MScanDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -67,7 +89,7 @@ abstract class MScanDatabase : RoomDatabase() {
                     MScanDatabase::class.java,
                     "mscan_library.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

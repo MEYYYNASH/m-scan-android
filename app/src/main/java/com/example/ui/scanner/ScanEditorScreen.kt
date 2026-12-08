@@ -26,8 +26,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.core.database.DocumentFileType
+import com.example.core.database.TagMetadata
 import com.example.core.pdf.PdfPageSize
 import com.example.core.scanner.ImageProcessor
 import com.example.core.scanner.NormalizedQuad
@@ -79,6 +82,7 @@ import com.example.ui.ScannedPageDraft
 import com.example.ui.components.GlassSurface
 import com.example.ui.components.MScanIcons
 import com.example.ui.components.MScanSpringSwitch
+import com.example.ui.components.TagSelectorSection
 import com.example.ui.components.pressScale
 import com.example.ui.theme.LocalMScanColors
 import com.example.ui.theme.MScanRadii
@@ -105,6 +109,8 @@ private enum class EditorToolTab(val label: String) {
 fun ScanEditorScreen(
     pages: List<ScannedPageDraft>,
     selectedIndex: Int,
+    availableTags: List<String> = TagMetadata.DEFAULT_SUGGESTED_TAGS,
+    initialShowExportDialog: Boolean = false,
     exportProgress: ScanExportProgress?,
     onSelectPage: (Int) -> Unit,
     onUpdateConfig: (ScanEditConfig) -> Unit,
@@ -114,7 +120,7 @@ fun ScanEditorScreen(
     onImportMore: () -> Unit,
     onMovePage: (fromIdx: Int, toIdx: Int) -> Unit,
     onDeletePage: () -> Unit,
-    onExport: (title: String, format: DocumentFileType, pageSize: PdfPageSize, runAutoOcr: Boolean) -> Unit,
+    onExport: (title: String, format: DocumentFileType, pageSize: PdfPageSize, runAutoOcr: Boolean, tags: List<String>) -> Unit,
     onCancelExport: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -126,7 +132,7 @@ fun ScanEditorScreen(
     var activeTab by remember { mutableStateOf(EditorToolTab.CROP) }
     var compareOriginal by remember { mutableStateOf(false) }
     var dismissQualityBannerForId by remember(current.id) { mutableStateOf(false) }
-    var showExportDialog by remember { mutableStateOf(false) }
+    var showExportDialog by remember(initialShowExportDialog) { mutableStateOf(initialShowExportDialog) }
 
     // Per-page Undo / Redo stacks
     val undoStack = remember(current.id) { mutableStateListOf<ScanEditConfig>() }
@@ -647,14 +653,15 @@ fun ScanEditorScreen(
         }
     }
 
-    // Module 9: ExportHandler Dialog (PDF + Page Size, JPG, PNG, OCR, Progress + Cancel)
+    // Module 9: ExportHandler Dialog (PDF + Page Size, JPG, PNG, Tags, OCR, Progress + Cancel)
     if (showExportDialog || exportProgress != null) {
         ExportScanDialog(
             pageCount = pages.size,
+            availableTags = availableTags,
             exportProgress = exportProgress,
             onDismiss = { if (exportProgress == null) showExportDialog = false },
-            onExport = { title, format, pageSize, autoOcr ->
-                onExport(title, format, pageSize, autoOcr)
+            onExport = { title, format, pageSize, autoOcr, tags ->
+                onExport(title, format, pageSize, autoOcr, tags)
             },
             onCancelExport = {
                 onCancelExport()
@@ -847,19 +854,22 @@ private fun EditorSliderRow(
 @Composable
 private fun ExportScanDialog(
     pageCount: Int,
+    availableTags: List<String>,
     exportProgress: ScanExportProgress?,
     onDismiss: () -> Unit,
-    onExport: (title: String, format: DocumentFileType, pageSize: PdfPageSize, runAutoOcr: Boolean) -> Unit,
+    onExport: (title: String, format: DocumentFileType, pageSize: PdfPageSize, runAutoOcr: Boolean, tags: List<String>) -> Unit,
     onCancelExport: () -> Unit
 ) {
     val ext = LocalMScanColors.current
-    val defaultTitle = remember {
-        "MScan_${java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US).format(java.util.Date())}"
+    val defaultTitle = remember(pageCount) {
+        val prefix = if (pageCount > 1) "MScan_Batch" else "MScan"
+        "${prefix}_${java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US).format(java.util.Date())}"
     }
     var docTitle by remember { mutableStateOf(defaultTitle) }
     var format by remember { mutableStateOf(DocumentFileType.PDF) }
     var pageSize by remember { mutableStateOf(PdfPageSize.A4) }
     var runAutoOcr by remember { mutableStateOf(true) }
+    var selectedTags by remember { mutableStateOf<List<String>>(emptyList()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -890,7 +900,10 @@ private fun ExportScanDialog(
                     )
                 }
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     OutlinedTextField(
                         value = docTitle,
                         onValueChange = { docTitle = it },
@@ -951,6 +964,12 @@ private fun ExportScanDialog(
                         }
                     }
 
+                    TagSelectorSection(
+                        selectedTags = selectedTags,
+                        availableTags = availableTags,
+                        onTagsChanged = { selectedTags = it }
+                    )
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -981,7 +1000,8 @@ private fun ExportScanDialog(
                             docTitle.ifBlank { defaultTitle },
                             format,
                             pageSize,
-                            runAutoOcr
+                            runAutoOcr,
+                            selectedTags
                         )
                     },
                     shape = MScanRadii.PillShape,

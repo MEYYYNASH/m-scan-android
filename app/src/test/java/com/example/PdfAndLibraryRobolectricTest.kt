@@ -133,7 +133,8 @@ class PdfAndLibraryRobolectricTest {
             folderDao = db.folderDao(),
             searchHistoryDao = db.searchHistoryDao(),
             storageManager = storage,
-            ocrHistoryDao = db.ocrHistoryDao()
+            ocrHistoryDao = db.ocrHistoryDao(),
+            documentTagDao = db.documentTagDao()
         )
         val scanFile = File(context.cacheDir, "receipt_scan.jpg").apply {
             val bmp = Bitmap.createBitmap(120, 160, Bitmap.Config.ARGB_8888)
@@ -149,7 +150,8 @@ class PdfAndLibraryRobolectricTest {
             ocrText = "Total: $42.50",
             ocrLanguage = "en",
             isScanned = true,
-            ocrEngineName = "ML Kit On-Device"
+            ocrEngineName = "ML Kit On-Device",
+            tags = listOf("Receipt", "Work")
         )
 
         // Add a second Khmer + English OCR extraction
@@ -164,6 +166,13 @@ class PdfAndLibraryRobolectricTest {
         val scanned = repo.scannedDocuments.first()
         assertEquals(1, scanned.size)
         assertEquals("សរុប: $42.50 (Khmer AI)", scanned.first().ocrText)
+        assertEquals(listOf("Receipt", "Work"), scanned.first().tagList)
+
+        val tagMatches = repo.searchDocuments("Receipt").first()
+        assertEquals(1, tagMatches.size)
+        repo.updateDocumentTags(docId, listOf("Personal", "Tax 2026"))
+        assertTrue(repo.searchDocuments("Tax 2026").first().isNotEmpty())
+        assertTrue(repo.activeDistinctTags.first().containsAll(listOf("Personal", "Tax 2026")))
 
         val history = db.ocrHistoryDao().observeHistoryForDocument(docId).first()
         assertEquals(2, history.size)
@@ -179,9 +188,10 @@ class PdfAndLibraryRobolectricTest {
         assertEquals(2, recent.size)
         assertTrue(recent.all { it.documentName == "Receipt_Scan.jpg" && it.isScanned })
 
-        // Deleting parent document cascades to ocr_history
+        // Deleting parent document cascades to ocr_history and document_tags
         repo.permanentlyDelete(docId)
         assertTrue(db.ocrHistoryDao().observeHistoryForDocument(docId).first().isEmpty())
+        assertTrue(db.documentTagDao().getTagsForDocument(docId).isEmpty())
     }
 
     @Test

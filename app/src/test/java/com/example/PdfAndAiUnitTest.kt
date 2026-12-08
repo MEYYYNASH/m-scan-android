@@ -4,6 +4,7 @@ import com.example.core.ai.LocalPlaceholderAiRepository
 import com.example.core.database.DocumentEntity
 import com.example.core.database.DocumentFileType
 import com.example.core.database.OcrHistoryEntity
+import com.example.core.database.TagMetadata
 import com.example.core.pdf.PdfEngine
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -93,5 +94,32 @@ class PdfAndAiUnitTest {
         val page4 = com.example.core.ai.AiProgressMath.pageProgress(3, 4, base = 0.12f, maxCap = 0.92f)
         assertEquals(0.32f, page1, 0.001f)
         assertEquals(0.92f, page4, 0.001f)
+    }
+
+    @Test
+    fun `TagMetadata normalizes, deduplicates case-insensitively, toggles, and filters documents`() {
+        assertEquals("Work", TagMetadata.normalizeTag("  #Work  "))
+        assertEquals("Tax 2026", TagMetadata.normalizeTag("  Tax   2026 , "))
+        assertEquals("", TagMetadata.normalizeTag("   #   "))
+
+        val added = TagMetadata.addCustomTag(listOf("Work"), "receipt, WORK, Personal, #Invoice")
+        assertEquals(listOf("Work", "receipt", "Personal", "Invoice"), added)
+
+        val formatted = TagMetadata.formatTags(added)
+        assertEquals("Work, receipt, Personal, Invoice", formatted)
+        assertEquals(added, TagMetadata.parseTags(formatted))
+
+        val toggledOff = TagMetadata.toggleTag(added, "RECEIPT")
+        assertEquals(listOf("Work", "Personal", "Invoice"), toggledOff)
+
+        val doc = DocumentEntity(
+            name = "Q4_Receipt.pdf",
+            filePath = "/files/Q4_Receipt.pdf",
+            tags = formatted
+        )
+        assertEquals(4, doc.tagList.size)
+        assertTrue(TagMetadata.matchesTag(doc.tags, null))
+        assertTrue(TagMetadata.matchesTag(doc.tags, "Receipt"))
+        assertFalse(TagMetadata.matchesTag(doc.tags, "Medical"))
     }
 }

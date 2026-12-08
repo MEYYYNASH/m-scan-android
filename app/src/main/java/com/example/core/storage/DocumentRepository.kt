@@ -4,6 +4,8 @@ import android.net.Uri
 import com.example.core.database.DocumentDao
 import com.example.core.database.DocumentEntity
 import com.example.core.database.DocumentFileType
+import com.example.core.database.DocumentTagDao
+import com.example.core.database.DocumentTagEntity
 import com.example.core.database.FolderDao
 import com.example.core.database.FolderEntity
 import com.example.core.database.FolderWithStats
@@ -12,6 +14,7 @@ import com.example.core.database.OcrHistoryEntity
 import com.example.core.database.OcrHistoryWithDocument
 import com.example.core.database.SearchHistoryDao
 import com.example.core.database.SearchHistoryEntity
+import com.example.core.database.TagMetadata
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import java.io.File
@@ -21,7 +24,8 @@ class DocumentRepository(
     private val folderDao: FolderDao,
     private val searchHistoryDao: SearchHistoryDao,
     val storageManager: DocumentStorageManager,
-    private val ocrHistoryDao: OcrHistoryDao? = null
+    private val ocrHistoryDao: OcrHistoryDao? = null,
+    private val documentTagDao: DocumentTagDao? = null
 ) {
     val activeDocuments: Flow<List<DocumentEntity>> = documentDao.observeActiveDocuments()
     val scannedDocuments: Flow<List<DocumentEntity>> = documentDao.observeScannedDocuments()
@@ -36,6 +40,8 @@ class DocumentRepository(
     val recentSearches: Flow<List<SearchHistoryEntity>> = searchHistoryDao.observeRecentSearches()
     val recentOcrHistory: Flow<List<OcrHistoryWithDocument>> =
         ocrHistoryDao?.observeRecentOcrHistory(60) ?: flowOf(emptyList())
+    val activeDistinctTags: Flow<List<String>> =
+        documentTagDao?.observeActiveDistinctTags() ?: flowOf(emptyList())
 
     suspend fun ensureDefaultFolders() {
         if (folderDao.countFolders() == 0) {
@@ -80,7 +86,8 @@ class DocumentRepository(
         ocrText: String = "",
         ocrLanguage: String = "en",
         isScanned: Boolean = false,
-        ocrEngineName: String? = null
+        ocrEngineName: String? = null,
+        tags: List<String> = emptyList()
     ): Long {
         val thumb = storageManager.generateThumbnail(file, fileType)
         val displayName = if (name.endsWith(".${fileType.extension}", ignoreCase = true)) {
@@ -89,6 +96,8 @@ class DocumentRepository(
             "$name.${fileType.extension}"
         }
         val normalizedPages = pageCount.coerceAtLeast(1)
+        val cleanTags = TagMetadata.normalizeTagList(tags)
+        val tagsCsv = TagMetadata.formatTags(cleanTags)
         val entity = DocumentEntity(
             name = displayName,
             filePath = file.absolutePath,
@@ -100,9 +109,11 @@ class DocumentRepository(
             folderId = folderId,
             ocrText = ocrText,
             ocrLanguage = ocrLanguage,
+            tags = tagsCsv,
             isScanned = isScanned
         )
         val docId = documentDao.insertDocument(entity)
+        syncTagEntities(docId, cleanTags)
         if (ocrText.isNotBlank()) {
             ocrHistoryDao?.insertHistory(
                 OcrHistoryEntity(
@@ -118,8 +129,14 @@ class DocumentRepository(
         return docId
     }
 
-    suspend fun importDocument(uri: Uri, folderId: Long? = null): DocumentEntity {
+    suspend fun importDocument(
+        uri: Uri,
+        folderId: Long? = null,
+        tags: List<String> = emptyList()
+    ): DocumentEntity {
         val imported = storageManager.importUri(uri)
+        val cleanTags = TagMetadata.normalizeTagList(tags)
+        val tagsCsv = TagMetadata.formatTags(cleanTags)
         val id = documentDao.insertDocument(
             DocumentEntity(
                 name = imported.displayName,
@@ -130,9 +147,11 @@ class DocumentRepository(
                 fileSizeBytes = imported.sizeBytes,
                 pageCount = imported.pageCount.coerceAtLeast(1),
                 folderId = folderId,
+                tags = tagsCsv,
                 isScanned = false
             )
         )
+        syncTagEntities(id, cleanTags)
         return documentDao.getDocumentById(id)!!
     }
 
@@ -143,6 +162,27 @@ class DocumentRepository(
         val ext = doc.typeEnum.extension
         val finalName = if (cleaned.endsWith(".$ext", ignoreCase = true)) cleaned else "$cleaned.$ext"
         documentDao.renameDocument(id, finalName)
+    }
+
+    suspend fun updateDocumentTags(id: Long, tags: List<String>) {
+        val cleanTags = TagMetadata.normalizeTagList(tags)
+        val tagsCsv = TagMetadata.formatTags(cleanTags)
+        documentDao.updateTags(id, tagsCsv)
+        syncTagEntities(id, cleanTags)
+    }
+
+    private suspend fun syncTagEntities(documentId: Long, normalizedTags: List<String>) {
+        val dao = documentTagDao ?: return
+        val now = System.currentTimeMillis()
+        val entities = normalizedTags.mapIndexed { idx, display ->
+            DocumentTagEntity(
+                documentId = documentId,
+                normalizedTag = TagMetadata.normalizedKey(display),
+                displayTag = display,
+                createdAt = now + idx
+            )
+        }
+        dao.replaceTagsForDocument(documentId, entities)
     }
 
     suspend fun toggleFavorite(id: Long, favorite: Boolean) {
@@ -167,7 +207,8 @@ class DocumentRepository(
             folderId = doc.folderId,
             ocrText = doc.ocrText,
             ocrLanguage = doc.ocrLanguage,
-            isScanned = doc.isScanned
+            isScanned = doc.isScanned,
+            tags = doc.tagList
         )
     }
 

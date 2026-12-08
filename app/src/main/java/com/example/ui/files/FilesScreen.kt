@@ -60,9 +60,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.core.database.DocumentEntity
 import com.example.core.database.DocumentFileType
+import com.example.core.database.TagMetadata
 import com.example.core.storage.DocumentStorageManager
 import com.example.ui.MScanAppViewModel
 import com.example.ui.components.DocumentItemCard
+import com.example.ui.components.GlassEditTagsDialog
 import com.example.ui.components.GlassEmptyState
 import com.example.ui.components.GlassErrorCard
 import com.example.ui.components.GlassFileMenuPopover
@@ -100,6 +102,7 @@ fun FilesScreen(
     val recentOcrHistory by viewModel.recentOcrHistory.collectAsStateWithLifecycle()
     val trashedDocs by viewModel.deletedDocuments.collectAsStateWithLifecycle()
     val folders by viewModel.foldersWithStats.collectAsStateWithLifecycle()
+    val availableTags by viewModel.availableTags.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isLibraryLoaded by viewModel.isLibraryLoaded.collectAsStateWithLifecycle()
     val lastError by viewModel.lastError.collectAsStateWithLifecycle()
@@ -120,6 +123,7 @@ fun FilesScreen(
         }
     }
     var typeFilter by remember { mutableStateOf<DocumentFileType?>(null) }
+    var selectedTagFilter by remember { mutableStateOf<String?>(null) }
     var sortOption by remember { mutableStateOf(SortOption.DATE_DESC) }
     var isGridView by remember { mutableStateOf(false) }
     var sortMenuOpen by remember { mutableStateOf(false) }
@@ -131,6 +135,7 @@ fun FilesScreen(
     var renameDoc by remember { mutableStateOf<DocumentEntity?>(null) }
     var renameInput by remember { mutableStateOf("") }
     var moveDocIds by remember { mutableStateOf<List<Long>?>(null) }
+    var editTagsDoc by remember { mutableStateOf<DocumentEntity?>(null) }
 
     val safImportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
@@ -154,6 +159,11 @@ fun FilesScreen(
         }
     }
 
+    val libraryTagsForFilter = remember(activeDocs, availableTags) {
+        val docTags = activeDocs.flatMap { it.tagList }
+        TagMetadata.normalizeTagList(docTags + availableTags)
+    }
+
     val displayedDocs = remember(
         activeDocs,
         scannedDocs,
@@ -162,14 +172,19 @@ fun FilesScreen(
         showScansOnly,
         selectedFolderId,
         typeFilter,
+        selectedTagFilter,
         sortOption
     ) {
         val base = when {
             showTrash -> trashedDocs
-            showScansOnly -> scannedDocs.filter { typeFilter == null || it.typeEnum == typeFilter }
+            showScansOnly -> scannedDocs.filter { doc ->
+                (typeFilter == null || doc.typeEnum == typeFilter) &&
+                    TagMetadata.matchesTag(doc.tags, selectedTagFilter)
+            }
             else -> activeDocs.filter { doc ->
                 (selectedFolderId == null || doc.folderId == selectedFolderId) &&
-                    (typeFilter == null || doc.typeEnum == typeFilter)
+                    (typeFilter == null || doc.typeEnum == typeFilter) &&
+                    TagMetadata.matchesTag(doc.tags, selectedTagFilter)
             }
         }
         when (sortOption) {
@@ -488,6 +503,35 @@ fun FilesScreen(
                     }
                 }
             }
+
+            Spacer(Modifier.height(6.dp))
+
+            // Metadata tag filter pills
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.testTag("files_tag_filter_row")
+            ) {
+                item(key = "tag_all") {
+                    LibraryFilterChip(
+                        label = "All tags",
+                        selected = selectedTagFilter == null,
+                        onClick = { selectedTagFilter = null }
+                    )
+                }
+                items(libraryTagsForFilter, key = { "tag_filter_${TagMetadata.normalizedKey(it)}" }) { tag ->
+                    val tagCount = activeDocs.count { TagMetadata.matchesTag(it.tags, tag) }
+                    val chipLabel = if (tagCount > 0) "#$tag ($tagCount)" else "#$tag"
+                    val isSelected = selectedTagFilter.equals(tag, ignoreCase = true)
+                    LibraryFilterChip(
+                        label = chipLabel,
+                        selected = isSelected,
+                        onClick = {
+                            selectedTagFilter = if (isSelected) null else tag
+                        }
+                    )
+                }
+            }
         }
 
         Spacer(Modifier.height(10.dp))
@@ -695,6 +739,7 @@ fun FilesScreen(
                         },
                         onFavoriteClick = { viewModel.toggleFavorite(doc) },
                         onRenameClick = { renameDoc = doc; renameInput = doc.name.substringBeforeLast('.') },
+                        onEditTagsClick = { editTagsDoc = doc },
                         onShareClick = {
                             val file = File(doc.filePath)
                             if (file.exists()) {
@@ -732,6 +777,7 @@ fun FilesScreen(
                         },
                         onFavoriteClick = { viewModel.toggleFavorite(doc) },
                         onRenameClick = { renameDoc = doc; renameInput = doc.name.substringBeforeLast('.') },
+                        onEditTagsClick = { editTagsDoc = doc },
                         onShareClick = {
                             val file = File(doc.filePath)
                             if (file.exists()) {
@@ -861,6 +907,19 @@ fun FilesScreen(
             }
         )
     }
+
+    editTagsDoc?.let { doc ->
+        GlassEditTagsDialog(
+            documentName = doc.name,
+            initialTags = doc.tagList,
+            availableTags = availableTags,
+            onDismiss = { editTagsDoc = null },
+            onSaveTags = { updatedTags ->
+                viewModel.updateDocumentTags(doc.id, updatedTags)
+                editTagsDoc = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -901,6 +960,7 @@ private fun GlassGridDocumentCard(
     onClick: () -> Unit,
     onFavoriteClick: () -> Unit,
     onRenameClick: () -> Unit,
+    onEditTagsClick: () -> Unit,
     onShareClick: () -> Unit,
     onOcrClick: () -> Unit,
     onAiClick: () -> Unit,
@@ -1002,6 +1062,38 @@ private fun GlassGridDocumentCard(
                 overflow = TextOverflow.Ellipsis
             )
 
+            val docTags = document.tagList
+            if (docTags.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    docTags.take(2).forEach { tag ->
+                        Surface(
+                            shape = MScanRadii.PillShape,
+                            color = ext.glassEdge
+                        ) {
+                            Text(
+                                text = "#$tag",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                    if (docTags.size > 2) {
+                        Text(
+                            text = "+${docTags.size - 2}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
@@ -1036,6 +1128,7 @@ private fun GlassGridDocumentCard(
                             onExtractOcr = { menuExpanded = false; onOcrClick() },
                             onAiSummary = { menuExpanded = false; onAiClick() },
                             onRename = { menuExpanded = false; onRenameClick() },
+                            onEditTags = { menuExpanded = false; onEditTagsClick() },
                             onMoveToFolder = { menuExpanded = false; onMoveClick() },
                             onDuplicate = { menuExpanded = false; onDuplicateClick() },
                             onShare = { menuExpanded = false; onShareClick() },

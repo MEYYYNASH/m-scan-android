@@ -47,9 +47,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.database.DocumentEntity
 import com.example.core.database.DocumentFileType
+import com.example.core.database.TagMetadata
 import com.example.ui.MScanAppViewModel
 import com.example.ui.components.DocumentItemCard
+import com.example.ui.components.GlassEditTagsDialog
 import com.example.ui.components.GlassEmptyState
 import com.example.ui.components.GlassErrorCard
 import com.example.ui.components.GlassOfflineBanner
@@ -71,6 +74,8 @@ fun SearchScreen(
 ) {
     val query by viewModel.searchQuery.collectAsStateWithLifecycle()
     val rawResults by viewModel.searchResults.collectAsStateWithLifecycle()
+    val activeDocs by viewModel.activeDocuments.collectAsStateWithLifecycle()
+    val availableTags by viewModel.availableTags.collectAsStateWithLifecycle()
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isLibraryLoaded by viewModel.isLibraryLoaded.collectAsStateWithLifecycle()
@@ -79,9 +84,19 @@ fun SearchScreen(
     val context = LocalContext.current
 
     var typeFilter by remember { mutableStateOf<DocumentFileType?>(null) }
+    var tagFilter by remember { mutableStateOf<String?>(null) }
+    var editTagsTarget by remember { mutableStateOf<DocumentEntity?>(null) }
 
-    val filteredResults = remember(rawResults, typeFilter) {
-        if (typeFilter == null) rawResults else rawResults.filter { it.typeEnum == typeFilter }
+    val searchTags = remember(activeDocs, availableTags) {
+        TagMetadata.normalizeTagList(activeDocs.flatMap { it.tagList } + availableTags)
+    }
+
+    val filteredResults = remember(rawResults, activeDocs, query, typeFilter, tagFilter) {
+        val base = if (query.isBlank() && tagFilter != null) activeDocs else rawResults
+        base.filter { doc ->
+            (typeFilter == null || doc.typeEnum == typeFilter) &&
+                TagMetadata.matchesTag(doc.tags, tagFilter)
+        }
     }
 
     Column(
@@ -118,7 +133,7 @@ fun SearchScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "File names, folders and text found by OCR",
+                        text = "File names, tags, folders and OCR text",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -226,6 +241,31 @@ fun SearchScreen(
             }
         }
 
+        Spacer(Modifier.height(8.dp))
+
+        // Tag filter pills
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.testTag("search_tag_filter_row")
+        ) {
+            item(key = "stag_all") {
+                SearchFilterTile(
+                    label = "All tags",
+                    selected = tagFilter == null,
+                    onClick = { tagFilter = null }
+                )
+            }
+            items(searchTags, key = { "stag_${TagMetadata.normalizedKey(it)}" }) { tag ->
+                val isSelected = tagFilter.equals(tag, ignoreCase = true)
+                SearchFilterTile(
+                    label = "#$tag",
+                    selected = isSelected,
+                    onClick = { tagFilter = if (isSelected) null else tag }
+                )
+            }
+        }
+
         Spacer(Modifier.height(12.dp))
 
         if (!isLibraryLoaded) {
@@ -236,7 +276,7 @@ fun SearchScreen(
             ) {
                 items(3) { GlassSkeletonCard() }
             }
-        } else if (query.isBlank()) {
+        } else if (query.isBlank() && tagFilter == null) {
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 118.dp),
@@ -346,6 +386,7 @@ fun SearchScreen(
                     onAction = {
                         viewModel.setSearchQuery("")
                         typeFilter = null
+                        tagFilter = null
                     }
                 )
             }
@@ -356,8 +397,12 @@ fun SearchScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item(key = "result_count") {
+                    val scopeLabel = buildString {
+                        if (query.isNotBlank()) append(" for \"$query\"")
+                        if (!tagFilter.isNullOrBlank()) append(" in #$tagFilter")
+                    }
                     Text(
-                        text = "${filteredResults.size} ${if (filteredResults.size == 1) "result" else "results"} for \"$query\"",
+                        text = "${filteredResults.size} ${if (filteredResults.size == 1) "result" else "results"}$scopeLabel",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -375,6 +420,7 @@ fun SearchScreen(
                             },
                             onFavoriteClick = { viewModel.toggleFavorite(doc) },
                             onRenameClick = { onOpenDocument(doc.id) },
+                            onEditTagsClick = { editTagsTarget = doc },
                             onShareClick = {
                                 val file = File(doc.filePath)
                                 if (file.exists()) {
@@ -389,7 +435,7 @@ fun SearchScreen(
                         )
 
                         // Highlighted OCR text snippet
-                        val matchIdx = doc.ocrText.indexOf(query, ignoreCase = true)
+                        val matchIdx = if (query.isNotBlank()) doc.ocrText.indexOf(query, ignoreCase = true) else -1
                         if (matchIdx >= 0) {
                             val start = (matchIdx - 32).coerceAtLeast(0)
                             val end = (matchIdx + query.length + 72).coerceAtMost(doc.ocrText.length)
@@ -445,6 +491,19 @@ fun SearchScreen(
                 }
             }
         }
+    }
+
+    editTagsTarget?.let { target ->
+        GlassEditTagsDialog(
+            documentName = target.name,
+            initialTags = target.tagList,
+            availableTags = availableTags,
+            onDismiss = { editTagsTarget = null },
+            onSaveTags = { updatedTags ->
+                viewModel.updateDocumentTags(target.id, updatedTags)
+                editTagsTarget = null
+            }
+        )
     }
 }
 

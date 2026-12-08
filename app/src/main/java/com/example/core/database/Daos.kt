@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -72,12 +73,15 @@ interface DocumentDao {
 
     @Query(
         """
-        SELECT d.* FROM documents d
+        SELECT DISTINCT d.* FROM documents d
         LEFT JOIN folders f ON d.folderId = f.id
+        LEFT JOIN document_tags t ON t.documentId = d.id
         WHERE d.isDeleted = 0
           AND (
             d.name LIKE '%' || :query || '%'
             OR d.ocrText LIKE '%' || :query || '%'
+            OR d.tags LIKE '%' || :query || '%'
+            OR COALESCE(t.displayTag, '') LIKE '%' || :query || '%'
             OR COALESCE(f.name, '') LIKE '%' || :query || '%'
           )
         ORDER BY d.updatedAt DESC
@@ -125,6 +129,9 @@ interface DocumentDao {
         updatedAt: Long = System.currentTimeMillis()
     )
 
+    @Query("UPDATE documents SET tags = :tagsCsv, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateTags(id: Long, tagsCsv: String, updatedAt: Long = System.currentTimeMillis())
+
     @Query("UPDATE documents SET isDeleted = 1, deletedAt = :deletedAt WHERE id = :id")
     suspend fun softDelete(id: Long, deletedAt: Long = System.currentTimeMillis())
 
@@ -133,6 +140,37 @@ interface DocumentDao {
 
     @Query("DELETE FROM documents WHERE id = :id")
     suspend fun permanentlyDelete(id: Long)
+}
+
+@Dao
+interface DocumentTagDao {
+    @Query(
+        """
+        SELECT DISTINCT dt.displayTag
+        FROM document_tags dt
+        INNER JOIN documents d ON d.id = dt.documentId
+        WHERE d.isDeleted = 0
+        ORDER BY dt.displayTag COLLATE NOCASE ASC
+        """
+    )
+    fun observeActiveDistinctTags(): Flow<List<String>>
+
+    @Query("SELECT * FROM document_tags WHERE documentId = :documentId ORDER BY createdAt ASC")
+    suspend fun getTagsForDocument(documentId: Long): List<DocumentTagEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTags(tags: List<DocumentTagEntity>)
+
+    @Query("DELETE FROM document_tags WHERE documentId = :documentId")
+    suspend fun deleteTagsForDocument(documentId: Long)
+
+    @Transaction
+    suspend fun replaceTagsForDocument(documentId: Long, tags: List<DocumentTagEntity>) {
+        deleteTagsForDocument(documentId)
+        if (tags.isNotEmpty()) {
+            insertTags(tags)
+        }
+    }
 }
 
 @Dao

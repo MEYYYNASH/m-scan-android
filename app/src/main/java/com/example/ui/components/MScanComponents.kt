@@ -17,6 +17,8 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +30,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -38,6 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,6 +71,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -78,6 +84,7 @@ import com.example.R
 import com.example.core.database.DocumentEntity
 import com.example.core.database.DocumentFileType
 import com.example.core.database.FolderWithStats
+import com.example.core.database.TagMetadata
 import com.example.core.storage.DocumentStorageManager
 import com.example.core.updater.ResolvedReleaseUpdate
 import com.example.core.updater.UpdateUiState
@@ -285,6 +292,7 @@ fun DocumentItemCard(
     onClick: () -> Unit,
     onFavoriteClick: () -> Unit,
     onRenameClick: () -> Unit,
+    onEditTagsClick: (() -> Unit)? = null,
     onShareClick: () -> Unit,
     onOcrClick: () -> Unit,
     onAiClick: () -> Unit,
@@ -410,6 +418,48 @@ fun DocumentItemCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                val docTags = document.tagList
+                if (docTags.isNotEmpty()) {
+                    Spacer(Modifier.height(5.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        docTags.take(3).forEach { tag ->
+                            Surface(
+                                shape = MScanRadii.PillShape,
+                                color = ext.glassEdge
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = MScanIcons.Tag,
+                                        contentDescription = null,
+                                        tint = ext.actionAccent,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                    Text(
+                                        text = tag,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        if (docTags.size > 3) {
+                            Text(
+                                text = "+${docTags.size - 3}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             }
 
             IconButton(
@@ -450,6 +500,7 @@ fun DocumentItemCard(
                         onExtractOcr = { menuExpanded = false; onOcrClick() },
                         onAiSummary = { menuExpanded = false; onAiClick() },
                         onRename = { menuExpanded = false; onRenameClick() },
+                        onEditTags = onEditTagsClick?.let { cb -> { menuExpanded = false; cb() } },
                         onMoveToFolder = { menuExpanded = false; onMoveClick() },
                         onDuplicate = { menuExpanded = false; onDuplicateClick() },
                         onShare = { menuExpanded = false; onShareClick() },
@@ -470,6 +521,7 @@ fun GlassFileMenuPopover(
     onExtractOcr: () -> Unit,
     onAiSummary: () -> Unit,
     onRename: () -> Unit,
+    onEditTags: (() -> Unit)? = null,
     onMoveToFolder: () -> Unit,
     onDuplicate: () -> Unit,
     onShare: () -> Unit,
@@ -516,6 +568,9 @@ fun GlassFileMenuPopover(
                 FileMenuRow(MScanIcons.Sparkle, "AI summary and Ask AI", onClick = onAiSummary)
                 HorizontalDivider(color = ext.glassBorder, modifier = Modifier.padding(vertical = 4.dp, horizontal = 14.dp))
                 FileMenuRow(MScanIcons.Edit, "Rename", onClick = onRename)
+                if (onEditTags != null) {
+                    FileMenuRow(MScanIcons.Tag, "Edit tags", onClick = onEditTags)
+                }
                 FileMenuRow(MScanIcons.Library, "Move to folder", onClick = onMoveToFolder)
                 FileMenuRow(MScanIcons.Duplicate, "Duplicate", onClick = onDuplicate)
                 FileMenuRow(MScanIcons.Share, "Share", onClick = onShare)
@@ -1126,3 +1181,210 @@ fun SignaturePadDialog(
         }
     }
 }
+
+/**
+ * Reusable metadata tag picker supporting quick presets, existing library tags,
+ * and custom user-typed tags.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TagSelectorSection(
+    selectedTags: List<String>,
+    availableTags: List<String>,
+    onTagsChanged: (List<String>) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalMScanColors.current
+    var customTagInput by remember { mutableStateOf("") }
+    val allCandidateTags = remember(availableTags, selectedTags) {
+        TagMetadata.normalizeTagList(selectedTags + availableTags)
+    }
+
+    fun submitCustomTag() {
+        val updated = TagMetadata.addCustomTag(selectedTags, customTagInput)
+        if (updated != selectedTags) {
+            onTagsChanged(updated)
+        }
+        customTagInput = ""
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Metadata tags", style = MaterialTheme.typography.labelLarge)
+            if (selectedTags.isNotEmpty()) {
+                Text(
+                    text = "${selectedTags.size} selected",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ext.actionAccent
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = customTagInput,
+                onValueChange = { customTagInput = it },
+                placeholder = { Text("Add tag (e.g. Work, Receipt)") },
+                singleLine = true,
+                shape = MScanRadii.SmallShape,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submitCustomTag() }),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("custom_tag_input")
+            )
+            Button(
+                onClick = { submitCustomTag() },
+                enabled = TagMetadata.normalizeTag(customTagInput).isNotEmpty(),
+                shape = MScanRadii.PillShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ext.selectedTint,
+                    contentColor = ext.onSelectedTint
+                ),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("add_custom_tag_button")
+            ) {
+                Text("Add")
+            }
+        }
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            allCandidateTags.forEach { tag ->
+                val isSelected = selectedTags.any { it.equals(tag, ignoreCase = true) }
+                Row(
+                    modifier = Modifier
+                        .clip(MScanRadii.PillShape)
+                        .background(if (isSelected) ext.selectedTint else ext.glassSurface)
+                        .border(
+                            width = 1.dp,
+                            color = if (isSelected) ext.selectedTint else ext.glassBorder,
+                            shape = MScanRadii.PillShape
+                        )
+                        .clickable { onTagsChanged(TagMetadata.toggleTag(selectedTags, tag)) }
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                        .testTag("tag_chip_${TagMetadata.normalizedKey(tag)}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isSelected) MScanIcons.Check else MScanIcons.Tag,
+                        contentDescription = null,
+                        tint = if (isSelected) ext.onSelectedTint else ext.actionAccent,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = tag,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isSelected) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Dialog for editing searchable metadata tags on any existing document.
+ */
+@Composable
+fun GlassEditTagsDialog(
+    documentName: String,
+    initialTags: List<String>,
+    availableTags: List<String>,
+    onDismiss: () -> Unit,
+    onSaveTags: (List<String>) -> Unit
+) {
+    val ext = LocalMScanColors.current
+    var currentTags by remember(initialTags) {
+        mutableStateOf(TagMetadata.normalizeTagList(initialTags))
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        GlassSurface(
+            shape = MScanRadii.CardShape,
+            strong = true,
+            shadowElevation = 20.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Document tags", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = documentName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                        Icon(MScanIcons.Close, contentDescription = "Close", modifier = Modifier.size(20.dp))
+                    }
+                }
+
+                TagSelectorSection(
+                    selectedTags = currentTags,
+                    availableTags = availableTags,
+                    onTagsChanged = { currentTags = it }
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = MScanRadii.PillShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) {
+                        Text("Cancel")
+                    }
+                    Button(
+                        onClick = { onSaveTags(currentTags) },
+                        shape = MScanRadii.PillShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ext.actionAccent,
+                            contentColor = ext.onActionAccent
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("save_document_tags_button")
+                    ) {
+                        Text("Save tags")
+                    }
+                }
+            }
+        }
+    }
+}
+

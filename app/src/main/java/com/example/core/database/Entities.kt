@@ -63,6 +63,7 @@ data class DocumentEntity(
     val folderId: Long? = null,
     val ocrText: String = "",
     val ocrLanguage: String = "en",
+    val tags: String = "",
     val isFavorite: Boolean = false,
     val isScanned: Boolean = false,
     val isDeleted: Boolean = false,
@@ -72,7 +73,33 @@ data class DocumentEntity(
 ) {
     val typeEnum: DocumentFileType
         get() = runCatching { DocumentFileType.valueOf(fileType) }.getOrDefault(DocumentFileType.OTHER)
+
+    val tagList: List<String>
+        get() = TagMetadata.parseTags(tags)
 }
+
+@Entity(
+    tableName = "document_tags",
+    primaryKeys = ["documentId", "normalizedTag"],
+    foreignKeys = [
+        ForeignKey(
+            entity = DocumentEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["documentId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["normalizedTag"]),
+        Index(value = ["documentId"])
+    ]
+)
+data class DocumentTagEntity(
+    val documentId: Long,
+    val normalizedTag: String,
+    val displayTag: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
 
 @Entity(
     tableName = "ocr_history",
