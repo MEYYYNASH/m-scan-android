@@ -128,59 +128,64 @@ fun ProfileSettingsScreen(
             }
         }
 
-        // 1. Profile glass card with document, page, and storage counts
+        // 1. Lime-to-glass gradient .profile hero card matching HTML with 64dp logo & 3-col glass2 stats
         item(key = "profile_header") {
-            StaggeredReveal(index = 0) {
-                GlassSurface(
-                    shape = MScanRadii.CardShape,
-                    strong = true,
-                    shadowElevation = 10.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(20.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_mscan_icon),
-                                contentDescription = "M-Scan logo",
-                                modifier = Modifier
-                                    .size(52.dp)
-                                    .clip(MScanRadii.SmallShape)
+            val profileGradient = androidx.compose.ui.graphics.Brush.linearGradient(
+                colors = listOf(
+                    ext.selectedTint,
+                    ext.glassSurface
+                )
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MScanRadii.HeroShape)
+                    .background(profileGradient)
+                    .border(1.dp, ext.glassBorder, MScanRadii.HeroShape)
+            ) {
+                Column(modifier = Modifier.padding(20.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_mscan_icon),
+                            contentDescription = "M-Scan logo",
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = prefs.userName,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = prefs.userName,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "M-Scan v${viewModel.installedVersionName} • by Mey Astra",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            IconButton(
-                                onClick = { showEditNameDialog = true },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = MScanIcons.Edit,
-                                    contentDescription = "Edit display name",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
+                            Text(
+                                text = "M-Scan v${viewModel.installedVersionName}, by Mey Astra",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-
-                        Spacer(Modifier.height(16.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        IconButton(
+                            onClick = { showEditNameDialog = true },
+                            modifier = Modifier.size(48.dp)
                         ) {
-                            ProfileStatTile("Documents", "$totalDocs", Modifier.weight(1f))
-                            ProfileStatTile("Pages", "$totalPages", Modifier.weight(1f))
-                            ProfileStatTile("Storage", DocumentStorageManager.formatBytes(totalBytes), Modifier.weight(1f))
+                            Icon(
+                                imageVector = MScanIcons.Edit,
+                                contentDescription = "Edit display name",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ProfileStatTile("Documents", "$totalDocs", Modifier.weight(1f))
+                        ProfileStatTile("Pages", "$totalPages", Modifier.weight(1f))
+                        ProfileStatTile("Storage", DocumentStorageManager.formatBytes(totalBytes), Modifier.weight(1f))
                     }
                 }
             }
@@ -323,10 +328,10 @@ fun ProfileSettingsScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
-                                    .clip(MScanRadii.SmallShape)
+                                    .height(44.dp)
+                                    .clip(MScanRadii.PillShape)
                                     .background(if (selected) ext.selectedTint else ext.glassSurface)
-                                    .border(1.dp, if (selected) ext.selectedTint else ext.glassBorder, MScanRadii.SmallShape)
+                                    .border(1.dp, if (selected) Color.Transparent else ext.glassEdge, MScanRadii.PillShape)
                                     .pressScale { viewModel.setThemeMode(mode) }
                                     .testTag("theme_chip_${mode.name.lowercase()}"),
                                 contentAlignment = Alignment.Center
@@ -601,10 +606,10 @@ fun ProfileSettingsScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
-                                    .clip(MScanRadii.SmallShape)
+                                    .height(44.dp)
+                                    .clip(MScanRadii.PillShape)
                                     .background(if (selected) ext.selectedTint else ext.glassSurface)
-                                    .border(1.dp, if (selected) ext.selectedTint else ext.glassBorder, MScanRadii.SmallShape)
+                                    .border(1.dp, if (selected) Color.Transparent else ext.glassEdge, MScanRadii.PillShape)
                                     .pressScale { viewModel.setScanQuality(preset) },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -633,10 +638,10 @@ fun ProfileSettingsScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
-                                    .clip(MScanRadii.SmallShape)
+                                    .height(44.dp)
+                                    .clip(MScanRadii.PillShape)
                                     .background(if (selected) ext.selectedTint else ext.glassSurface)
-                                    .border(1.dp, if (selected) ext.selectedTint else ext.glassBorder, MScanRadii.SmallShape)
+                                    .border(1.dp, if (selected) Color.Transparent else ext.glassEdge, MScanRadii.PillShape)
                                     .pressScale { viewModel.setPdfQuality(preset) },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -652,19 +657,19 @@ fun ProfileSettingsScreen(
                     Spacer(Modifier.height(12.dp))
                     GlassSettingToggleRow(
                         title = "Auto capture",
-                        subtitle = "Capture automatically when edges hold steady",
+                        subtitle = "Capture when edges stay steady",
                         checked = prefs.autoCaptureEnabled,
                         onCheckedChange = { viewModel.setAutoCapture(it) }
                     )
                     GlassSettingToggleRow(
                         title = "Auto enhancement",
-                        subtitle = "Boost contrast on newly scanned pages",
+                        subtitle = "Boost contrast on new scans",
                         checked = prefs.autoEnhanceEnabled,
                         onCheckedChange = { viewModel.setAutoEnhance(it) }
                     )
                     GlassSettingToggleRow(
-                        title = "Notifications",
-                        subtitle = "Show status updates in the top island",
+                        title = "Activity notifications",
+                        subtitle = "Library and update notices on Home",
                         checked = prefs.notificationsEnabled,
                         onCheckedChange = { viewModel.setNotificationsEnabled(it) }
                     )
@@ -854,26 +859,24 @@ private fun ProfileStatTile(
     value: String,
     modifier: Modifier = Modifier
 ) {
-    GlassSurface(
-        shape = MScanRadii.SmallShape,
-        shadowElevation = 2.dp,
+    val ext = LocalMScanColors.current
+    Column(
         modifier = modifier
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+            .background(ext.glassSurfaceStrong)
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -884,8 +887,8 @@ private fun GlassSettingsCard(
 ) {
     GlassSurface(
         shape = MScanRadii.CardShape,
-        strong = true,
-        shadowElevation = 8.dp,
+        strong = false,
+        shadowElevation = 10.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(18.dp)) {

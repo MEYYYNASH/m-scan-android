@@ -32,8 +32,12 @@ enum class ThemeMode {
 object MScanRadii {
     val Small = 16.dp
     val Card = 26.dp
+    val Hero = 30.dp
+    val Island = 36.dp
     val SmallShape = RoundedCornerShape(16.dp)
     val CardShape = RoundedCornerShape(26.dp)
+    val HeroShape = RoundedCornerShape(30.dp)
+    val IslandShape = RoundedCornerShape(36.dp)
     val PillShape = CircleShape
 }
 
@@ -47,35 +51,35 @@ object MScanSpacing {
 }
 
 object MScanMotion {
-    const val TabExitDurationMs = 80
-    const val TabEnterDurationMs = 230
-    const val TabEnterDelayMs = 45
-    const val TabDurationMs = 230
-    const val DetailDurationMs = 320
-    const val DetailPopDurationMs = 280
-    const val RevealDurationMs = 180
+    const val TabExitDurationMs = 140
+    const val TabEnterDurationMs = 340
+    const val TabEnterDelayMs = 0
+    const val TabDurationMs = 340
+    const val DetailDurationMs = 380
+    const val DetailPopDurationMs = 320
+    const val RevealDurationMs = 240
     const val RevealStaggerMs = 0
     const val IslandAutoCollapseMs = 2600L
-    const val PressScale = 0.965f
+    const val PressScale = 0.96f
 
     fun <T> islandSpring() = spring<T>(
-        dampingRatio = 0.78f,
-        stiffness = Spring.StiffnessMediumLow
+        dampingRatio = 0.72f,
+        stiffness = 360f
     )
 
     fun <T> menuSpring() = spring<T>(
-        dampingRatio = 0.82f,
-        stiffness = Spring.StiffnessMedium
+        dampingRatio = 0.74f,
+        stiffness = 420f
     )
 
     fun <T> toggleSpring() = spring<T>(
-        dampingRatio = 0.72f,
-        stiffness = Spring.StiffnessMedium
+        dampingRatio = 0.62f,
+        stiffness = 420f
     )
 
     fun <T> popSpring() = spring<T>(
-        dampingRatio = 0.62f,
-        stiffness = Spring.StiffnessMedium
+        dampingRatio = 0.52f,
+        stiffness = 460f
     )
 }
 
@@ -89,10 +93,12 @@ data class MScanExtendedColors(
     val glassSurface: Color,
     val glassSurfaceStrong: Color,
     val glassBorder: Color,
+    val glassEdge: Color,
     val glassTopHighlight: Color,
     val glassShadow: Color,
     val orbPrimary: Color,
     val orbSecondary: Color,
+    val orbTertiary: Color,
     val verifiedGreen: Color,
     val warningAmber: Color,
     val navIslandSurface: Color,
@@ -102,12 +108,23 @@ data class MScanExtendedColors(
     val skeletonHighlight: Color,
     // Compatibility aliases
     val limeAccent: Color = selectedTint,
-    val limeSoftHeader: Color = selectedTint.copy(alpha = if (isDark) 0.22f else 0.52f),
+    val limeSoftHeader: Color = selectedTint.copy(alpha = if (isDark) 0.42f else 0.78f),
     val onLimeAccent: Color = onSelectedTint,
     val orangeHero: Color = actionAccent,
     val onOrangeHero: Color = onActionAccent,
     val cardSubtleSurface: Color = glassSurface
 )
+
+private fun blendColors(base: Color, target: Color, ratio: Float): Color {
+    val t = ratio.coerceIn(0f, 1f)
+    val inv = 1f - t
+    return Color(
+        red = base.red * inv + target.red * t,
+        green = base.green * inv + target.green * t,
+        blue = base.blue * inv + target.blue * t,
+        alpha = 1f
+    )
+}
 
 private fun buildExtendedColors(
     darkTheme: Boolean,
@@ -115,52 +132,65 @@ private fun buildExtendedColors(
     selected: Color
 ): MScanExtendedColors {
     val onAction = accessibleContentColor(action)
-    val onSelected = accessibleContentColor(selected)
+    val darkSelectedTint = blendColors(Color(0xFF191D16), selected, 0.24f)
+    val resolvedSelected = if (darkTheme) darkSelectedTint else selected
+    val onSelected = if (darkTheme) Color(0xFFF2F1EC) else accessibleContentColor(selected)
+
     return if (!darkTheme) {
+        val warmOrb1 = blendColors(action, Color(0xFFFFD4A8), 0.38f)
+        val warmOrb2 = blendColors(selected, Color(0xFFD5EB8E), 0.25f)
+        val warmOrb3 = blendColors(action, Color(0xFFFFE5CC), 0.62f)
         MScanExtendedColors(
             isDark = false,
             actionAccent = action,
             onActionAccent = onAction,
-            selectedTint = selected,
+            selectedTint = resolvedSelected,
             onSelectedTint = onSelected,
-            // Crisp luminous ceramic white surfaces with refined hairline border (zero muddy gray fog)
-            glassSurface = Color(0xFAFFFFFF),
-            glassSurfaceStrong = Color(0xFFFFFFFF),
-            glassBorder = Color(0xFFE7E5DD),
-            glassTopHighlight = Color(0xFFFFFFFF),
-            glassShadow = Color(0x0E111314),
-            orbPrimary = action.copy(alpha = 0.11f),
-            orbSecondary = selected.copy(alpha = 0.34f),
+            // Authentic frosted glass matching HTML --glass (.55-.64) & --glass2 (.78-.86) with >=4.5:1 ink contrast
+            glassSurface = Color(0x9EFFFFFF),
+            glassSurfaceStrong = Color(0xDBFFFFFF),
+            glassBorder = Color(0xB8FFFFFF),
+            glassEdge = Color(0x141B1D1F),
+            glassTopHighlight = Color(0xCCFFFFFF),
+            glassShadow = Color(0x1C3C280A),
+            orbPrimary = warmOrb1.copy(alpha = 0.56f),
+            orbSecondary = warmOrb2.copy(alpha = 0.62f),
+            orbTertiary = warmOrb3.copy(alpha = 0.52f),
             verifiedGreen = MScanVerifiedLight,
             warningAmber = MScanWarningLight,
-            navIslandSurface = Color(0xFAFFFFFF),
-            navIslandBorder = Color(0xFFE2E0D8),
-            navInactiveIcon = Color(0xFF5D6268),
-            skeletonBase = Color(0xFFECEBE4),
-            skeletonHighlight = Color(0xFFF6F5F0)
+            navIslandSurface = Color(0xB3FFFFFF),
+            navIslandBorder = Color(0xC8FFFFFF),
+            navInactiveIcon = Color(0xFF6C6F6B),
+            skeletonBase = Color(0xFFE8E6DD),
+            skeletonHighlight = Color(0xFFF4F3EC)
         )
     } else {
+        val darkOrb1 = blendColors(action, Color(0xFFFFB26B), 0.30f)
+        val darkOrb2 = blendColors(selected, Color(0xFFD5EB8E), 0.25f)
+        val darkOrb3 = blendColors(action, Color(0xFFFFD9B8), 0.45f)
         MScanExtendedColors(
             isDark = true,
             actionAccent = action,
             onActionAccent = onAction,
-            selectedTint = selected,
+            selectedTint = resolvedSelected,
             onSelectedTint = onSelected,
-            // Crisp elevated obsidian surfaces with subtle specular top edge
-            glassSurface = Color(0xF5191C20),
-            glassSurfaceStrong = Color(0xFF1F2328),
-            glassBorder = Color(0xFF2C3138),
-            glassTopHighlight = Color(0x18FFFFFF),
-            glassShadow = Color(0x52000000),
-            orbPrimary = action.copy(alpha = 0.12f),
-            orbSecondary = selected.copy(alpha = 0.09f),
+            // Translucent dark obsidian glass matching HTML dark --glass & --glass2
+            glassSurface = Color(0x99282B2A),
+            glassSurfaceStrong = Color(0xCC3C403E),
+            glassBorder = Color(0x21FFFFFF),
+            glassEdge = Color(0x17FFFFFF),
+            glassTopHighlight = Color(0x24FFFFFF),
+            glassShadow = Color(0x66000000),
+            orbPrimary = darkOrb1.copy(alpha = 0.22f),
+            orbSecondary = darkOrb2.copy(alpha = 0.18f),
+            orbTertiary = darkOrb3.copy(alpha = 0.18f),
             verifiedGreen = MScanVerifiedDark,
             warningAmber = MScanWarningDark,
-            navIslandSurface = Color(0xF71B1F24),
-            navIslandBorder = Color(0xFF30363E),
-            navInactiveIcon = Color(0xFF9EA5AC),
-            skeletonBase = Color(0xFF23282E),
-            skeletonHighlight = Color(0xFF2E343C)
+            navIslandSurface = Color(0xAD282B2A),
+            navIslandBorder = Color(0x24FFFFFF),
+            navInactiveIcon = Color(0xFF9A9D98),
+            skeletonBase = Color(0xFF252829),
+            skeletonHighlight = Color(0xFF323638)
         )
     }
 }

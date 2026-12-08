@@ -62,6 +62,12 @@ class GeminiUserKeyAiRepository(
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
+    @Volatile
+    private var cachedModelName: String? = null
+
+    @Volatile
+    private var cachedKeyHash: Int = 0
+
     override val isLiveAiEnabled: Boolean
         get() = keyStore.hasApiKey()
 
@@ -134,7 +140,13 @@ class GeminiUserKeyAiRepository(
 
     private suspend fun callGemini(apiKey: String, promptText: String): String =
         withContext(Dispatchers.IO) {
-            val payload = JSONObject().apply {
+            val keyHash = apiKey.hashCode()
+            if (cachedKeyHash != keyHash) {
+                cachedModelName = null
+                cachedKeyHash = keyHash
+            }
+
+            val payloadStr = JSONObject().apply {
                 put(
                     "contents",
                     JSONArray().put(
@@ -146,48 +158,180 @@ class GeminiUserKeyAiRepository(
                         }
                     )
                 )
+            }.toString()
+
+            val attempted = LinkedHashSet<String>()
+            val initialModel = cachedModelName ?: discoverAvailableModels(apiKey).firstOrNull()
+                ?: FALLBACK_CANDIDATES.first()
+
+            val firstAttempt = executeGenerateContent(apiKey, initialModel, payloadStr)
+            attempted += initialModel
+            when (firstAttempt) {
+                is AttemptResult.Success -> {
+                    cachedModelName = initialModel
+                    return@withContext firstAttempt.text
+                }
+                is AttemptResult.FatalError -> throw IOException(firstAttempt.message)
+                is AttemptResult.ModelUnavailable -> {
+                    cachedModelName = null
+                }
             }
 
-            val request = Request.Builder()
-                .url(GEMINI_ENDPOINT)
-                .header("x-goog-api-key", apiKey)
-                .header("Content-Type", "application/json")
-                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-                .build()
+            // Discover active generateContent models enabled for this exact API key, then fall back to curated list
+            val candidates = LinkedHashSet<String>().apply {
+                addAll(discoverAvailableModels(apiKey))
+                addAll(FALLBACK_CANDIDATES)
+                removeAll(attempted)
+            }
 
-            client.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val serverMsg = runCatching {
-                        JSONObject(body).optJSONObject("error")?.optString("message")
-                    }.getOrNull()
-                    val friendly = when (response.code) {
-                        400, 401, 403 -> "Invalid or unauthorized API key token. Check your key in Settings."
-                        429 -> "API quota or rate limit reached. Wait a moment and try again."
-                        else -> serverMsg?.takeIf { it.isNotBlank() }
-                            ?: "AI service returned HTTP ${response.code}."
+            var lastError = (firstAttempt as AttemptResult.ModelUnavailable).message
+            for (model in candidates) {
+                when (val attempt = executeGenerateContent(apiKey, model, payloadStr)) {
+                    is AttemptResult.Success -> {
+                        cachedModelName = model
+                        return@withContext attempt.text
                     }
-                    throw IOException(friendly)
+                    is AttemptResult.FatalError -> throw IOException(attempt.message)
+                    is AttemptResult.ModelUnavailable -> lastError = attempt.message
                 }
+            }
 
-                val root = JSONObject(body)
-                val candidates = root.optJSONArray("candidates")
-                val first = candidates?.optJSONObject(0)
-                val parts = first?.optJSONObject("content")?.optJSONArray("parts")
-                val text = buildString {
-                    if (parts != null) {
-                        for (i in 0 until parts.length()) {
-                            append(parts.optJSONObject(i)?.optString("text").orEmpty())
-                        }
+            throw IOException(lastError)
+        }
+
+    private sealed interface AttemptResult {
+        data class Success(val text: String) : AttemptResult
+        data class ModelUnavailable(val message: String) : AttemptResult
+        data class FatalError(val message: String) : AttemptResult
+    }
+
+    private fun executeGenerateContent(
+        apiKey: String,
+        modelName: String,
+        payloadJson: String
+    ): AttemptResult {
+        val cleanModel = modelName.removePrefix("models/")
+        val url = "$GEMINI_BASE_URL/models/$cleanModel:generateContent"
+        val request = Request.Builder()
+            .url(url)
+            .header("x-goog-api-key", apiKey)
+            .header("Content-Type", "application/json")
+            .post(payloadJson.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        return client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val serverMsg = runCatching {
+                    JSONObject(body).optJSONObject("error")?.optString("message")
+                }.getOrNull().orEmpty()
+                val lower = serverMsg.lowercase()
+                val isModelIssue = response.code == 404 ||
+                    "no longer available" in lower ||
+                    "not found" in lower ||
+                    "deprecated" in lower ||
+                    "not supported for generatecontent" in lower ||
+                    "unsupported model" in lower
+                if (isModelIssue) {
+                    return@use AttemptResult.ModelUnavailable(
+                        serverMsg.ifBlank { "Model $cleanModel is unavailable for this API key." }
+                    )
+                }
+                val friendly = when (response.code) {
+                    401, 403 -> "Invalid or unauthorized API key token. Check your key in Settings."
+                    400 -> if ("api key" in lower) {
+                        "Invalid API key token. Check your key in Settings."
+                    } else {
+                        serverMsg.ifBlank { "AI request was rejected (HTTP 400)." }
                     }
-                }.trim()
-
-                if (text.isEmpty()) {
-                    throw IOException("AI returned an empty response. Try rephrasing your question.")
+                    429 -> "API quota or rate limit reached. Wait a moment and try again."
+                    else -> serverMsg.ifBlank { "AI service returned HTTP ${response.code}." }
                 }
-                text
+                return@use AttemptResult.FatalError(friendly)
+            }
+
+            val root = JSONObject(body)
+            val candidates = root.optJSONArray("candidates")
+            val first = candidates?.optJSONObject(0)
+            val parts = first?.optJSONObject("content")?.optJSONArray("parts")
+            val text = buildString {
+                if (parts != null) {
+                    for (i in 0 until parts.length()) {
+                        append(parts.optJSONObject(i)?.optString("text").orEmpty())
+                    }
+                }
+            }.trim()
+
+            if (text.isEmpty()) {
+                AttemptResult.FatalError("AI returned an empty response. Try rephrasing your question.")
+            } else {
+                AttemptResult.Success(text)
             }
         }
+    }
+
+    private fun discoverAvailableModels(apiKey: String): List<String> = runCatching {
+        val request = Request.Builder()
+            .url("$GEMINI_BASE_URL/models?pageSize=100")
+            .header("x-goog-api-key", apiKey)
+            .get()
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return emptyList()
+            val root = JSONObject(response.body?.string().orEmpty())
+            val models = root.optJSONArray("models") ?: return emptyList()
+            val usable = mutableListOf<String>()
+            for (i in 0 until models.length()) {
+                val obj = models.optJSONObject(i) ?: continue
+                val rawName = obj.optString("name").removePrefix("models/")
+                if (!rawName.startsWith("gemini-")) continue
+                val lower = rawName.lowercase()
+                if (
+                    "embedding" in lower ||
+                    "imagen" in lower ||
+                    "veo" in lower ||
+                    "tts" in lower ||
+                    "audio" in lower ||
+                    "robotics" in lower ||
+                    "computer-use" in lower ||
+                    "image" in lower ||
+                    "aqa" in lower
+                ) continue
+
+                val methods = obj.optJSONArray("supportedGenerationMethods") ?: continue
+                var supportsGenerate = false
+                for (m in 0 until methods.length()) {
+                    if (methods.optString(m) == "generateContent") {
+                        supportsGenerate = true
+                        break
+                    }
+                }
+                if (supportsGenerate) usable += rawName
+            }
+
+            usable.sortedWith(compareByDescending<String> { modelPriorityScore(it) })
+        }
+    }.getOrDefault(emptyList())
+
+    private fun modelPriorityScore(modelName: String): Int {
+        val lower = modelName.lowercase()
+        var score = 0
+        // Prefer latest flash models for snappy document Q&A
+        if ("flash" in lower) score += 100
+        if ("lite" in lower) score += 15
+        if ("pro" in lower) score += 40
+        // Prefer newer major/minor generations
+        val versionMatch = Regex("""gemini-(\d+)(?:\.(\d+))?""").find(lower)
+        val major = versionMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
+        val minor = versionMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+        score += major * 30 + minor * 5
+        // Prefer stable over preview/exp when same generation
+        if ("preview" in lower) score -= 6
+        if ("exp" in lower) score -= 12
+        if ("latest" in lower) score += 10
+        return score
+    }
 
     private fun parseSummaryJson(raw: String, documentName: String, cleanText: String): DocumentAiSummary {
         val trimmed = raw.trim()
@@ -235,8 +379,14 @@ class GeminiUserKeyAiRepository(
     }
 
     companion object {
-        private const val GEMINI_ENDPOINT =
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+        private const val GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+        private val FALLBACK_CANDIDATES = listOf(
+            "gemini-2.5-flash-lite",
+            "gemini-3-flash-preview",
+            "gemini-2.0-flash",
+            "gemini-flash-latest",
+            "gemini-2.5-flash"
+        )
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }

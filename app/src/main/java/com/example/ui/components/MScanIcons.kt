@@ -945,4 +945,32 @@ object MScanIcons {
             }
         }
     }
+
+    val Bell: ImageVector by lazy {
+        strokeIcon("Bell") {
+            strokePath {
+                moveTo(6f, 17f)
+                verticalLineTo(11f)
+                arcTo(6f, 6f, 0f, false, true, 18f, 11f)
+                verticalLineTo(17f)
+                lineTo(20f, 19f)
+                horizontalLineTo(4f)
+                close()
+                moveTo(10f, 21f)
+                horizontalLineTo(14f)
+            }
+        }
+    }
+
+    val Info: ImageVector by lazy {
+        strokeIcon("Info") {
+            strokePath {
+                moveTo(12f, 3f)
+                arcTo(9f, 9f, 0f, true, true, 11.99f, 3f)
+                moveTo(12f, 11f)
+                verticalLineTo(16.8f)
+            }
+            filledDot(12f, 7.6f, 1.1f)
+        }
+    }
 }

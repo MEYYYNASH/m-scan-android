@@ -146,305 +146,252 @@ fun HomeScreen(
             }
         }
 
-        // 1. Brand & greeting header
+        // 1. Greeting & library storage header + circular glass bell button (NO top dynamic island)
         item(key = "home_greeting") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_mscan_icon),
-                    contentDescription = "M-Scan logo",
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(MScanRadii.SmallShape)
-                )
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Hello, ${prefs.userName}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "M-Scan",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier
-                        .height(42.dp)
-                        .clip(MScanRadii.PillShape)
-                        .background(ext.selectedTint)
-                        .pressScale(onClick = onOpenScanner)
-                        .padding(horizontal = 14.dp)
-                        .testTag("home_quick_scan_pill"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = MScanIcons.Scan,
-                        contentDescription = "Scan",
-                        tint = ext.onSelectedTint,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Text(
-                        text = "Scan",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = ext.onSelectedTint
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Hello, ${prefs.userName}",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = "Library ${DocumentStorageManager.formatBytes(storage.appUsedBytes)}, storage ${storage.deviceUsedPercent}%",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    GlassSurface(
+                        shape = MScanRadii.PillShape,
+                        strong = false,
+                        shadowElevation = 8.dp,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .pressScale {
+                                viewModel.postStatusMessage(
+                                    if (documents.isEmpty()) "You are all caught up"
+                                    else "${documents.size} ${if (documents.size == 1) "file" else "files"} safely stored on device"
+                                )
+                            }
+                            .testTag("home_notifications_button")
+                    ) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = MScanIcons.Bell,
+                                contentDescription = "Activity status",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
                 }
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    text = "How can I help\nyou today?",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
             }
         }
 
         // 2. Glass pill search field
         item(key = "home_search") {
-            StaggeredReveal(index = 1) {
-                GlassSurface(
-                    shape = MScanRadii.PillShape,
-                    strong = true,
-                    shadowElevation = 8.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .pressScale(onClick = onOpenSearch)
-                        .testTag("home_search_bar")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = MScanIcons.Search,
-                            contentDescription = "Search",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = "Search files, folders, or OCR text",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Surface(
-                            shape = MScanRadii.SmallShape,
-                            color = ext.selectedTint
-                        ) {
-                            Text(
-                                text = "Find",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ext.onSelectedTint,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 3. Folder card for Project Files and My Scans
-        item(key = "home_folders") {
-            StaggeredReveal(index = 2) {
-                GlassFolderSummaryCard(
-                    folders = folders,
-                    onFolderClick = { folder -> onOpenFiles(folder.id) },
-                    onCreateFolderClick = { showCreateFolderDialog = true }
-                )
-            }
-        }
-
-        // 4. Ask AI — the ONLY outlined card on Home
-        item(key = "home_ask_ai") {
-            StaggeredReveal(index = 3) {
-                GlassSurface(
-                    shape = MScanRadii.CardShape,
-                    strong = true,
-                    borderColor = ext.actionAccent,
-                    borderWidth = 1.5.dp,
-                    shadowElevation = 8.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pressScale { onOpenAi(documents.firstOrNull()?.id) }
-                        .testTag("home_ask_ai_card")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(MScanRadii.SmallShape)
-                                .background(ext.actionAccent.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = MScanIcons.Sparkle,
-                                contentDescription = "Ask AI",
-                                tint = ext.actionAccent,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Ask AI",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Summarize files and ask questions",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Icon(
-                            imageVector = MScanIcons.ArrowUpRight,
-                            contentDescription = "Open Ask AI",
-                            tint = ext.actionAccent,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // 5. Edit and Convert glass tiles
-        item(key = "home_edit_convert") {
-            StaggeredReveal(index = 4) {
+            GlassSurface(
+                shape = MScanRadii.PillShape,
+                strong = false,
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .pressScale(onClick = onOpenSearch)
+                    .testTag("home_search_bar")
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    GlassActionTile(
-                        title = "Edit",
-                        subtitle = "Sign, rotate, split",
-                        icon = MScanIcons.Edit,
-                        onClick = { onOpenPdfStudio("edit") },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("home_edit_card")
+                    Icon(
+                        imageVector = MScanIcons.Search,
+                        contentDescription = "Search",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(21.dp)
                     )
-                    GlassActionTile(
-                        title = "Convert",
-                        subtitle = "Images, PDF, text",
-                        icon = MScanIcons.Convert,
-                        onClick = { onOpenPdfStudio("convert") },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("home_convert_card")
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "Search files, OCR text, folders",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
 
-        // 6. Document tools carousel
-        item(key = "home_tools") {
-            StaggeredReveal(index = 5) {
-                Column {
-                    Text(
-                        text = "Document tools",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(documentTools, key = { it.tag }) { tool ->
-                            GlassSurface(
-                                shape = MScanRadii.CardShape,
-                                shadowElevation = 6.dp,
-                                modifier = Modifier
-                                    .width(136.dp)
-                                    .pressScale(onClick = tool.onClick)
-                                    .testTag(tool.tag)
-                            ) {
-                                Column(modifier = Modifier.padding(14.dp)) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(MScanRadii.SmallShape)
-                                            .background(ext.selectedTint),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = tool.icon,
-                                            contentDescription = tool.title,
-                                            tint = ext.onSelectedTint,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.height(10.dp))
-                                    Text(
-                                        text = tool.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = tool.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
+        // 3. Orange gradient hero folder card for Project Files and My Scans
+        item(key = "home_folders") {
+            GlassFolderSummaryCard(
+                folders = folders,
+                onFolderClick = { folder -> onOpenFiles(folder.id) },
+                onCreateFolderClick = { showCreateFolderDialog = true }
+            )
+        }
+
+        // 4. Ask AI — the ONLY orange-outlined glass card on Home
+        item(key = "home_ask_ai") {
+            GlassSurface(
+                shape = MScanRadii.CardShape,
+                strong = false,
+                borderColor = ext.actionAccent.copy(alpha = 0.55f),
+                borderWidth = 1.2.dp,
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pressScale { onOpenAi(documents.firstOrNull()?.id) }
+                    .testTag("home_ask_ai_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(15.dp))
+                            .background(ext.actionAccent),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = MScanIcons.Sparkle,
+                            contentDescription = "Ask AI",
+                            tint = ext.onActionAccent,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Ask AI",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Summarize, extract dates and notes",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
         }
 
-        // 7. Recent files section
-        item(key = "home_recent_header") {
+        // 5. Edit and Convert glass tiles (.grid .tile)
+        item(key = "home_edit_convert") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "Recent files",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground
+                GlassActionTile(
+                    title = "Edit",
+                    subtitle = "Sign, rotate, split",
+                    icon = MScanIcons.Edit,
+                    onClick = { onOpenPdfStudio("edit") },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("home_edit_card")
                 )
-                TextButton(
-                    onClick = { onOpenFiles(null) },
-                    modifier = Modifier.height(48.dp)
-                ) {
-                    Text(
-                        text = "See all",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = ext.actionAccent
-                    )
-                }
+                GlassActionTile(
+                    title = "Convert",
+                    subtitle = "Images, PDF, OCR",
+                    icon = MScanIcons.Convert,
+                    onClick = { onOpenPdfStudio("convert") },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("home_convert_card")
+                )
             }
         }
 
+        // 6. Empty library invitation right below Edit/Convert (matches HTML) OR Recent files
         if (!isLibraryLoaded) {
-            items(3, key = { "home_skel_$it" }) {
+            items(2, key = { "home_skel_$it" }) {
                 GlassSkeletonCard()
             }
         } else if (documents.isEmpty()) {
             item(key = "home_empty") {
-                GlassEmptyState(
-                    icon = MScanIcons.Scan,
-                    title = "Ready for your first scan",
-                    subtitle = "Capture paper pages with auto edge detection, or import PDFs and images to build your private library.",
-                    actionLabel = "Start scanning",
-                    onAction = onOpenScanner
-                )
+                GlassSurface(
+                    shape = MScanRadii.CardShape,
+                    strong = false,
+                    shadowElevation = 10.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pressScale(onClick = onOpenScanner)
+                        .testTag("home_empty_scan_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = MScanIcons.Scan,
+                            contentDescription = "Scan",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = "Your library is empty",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Scan a page or import a PDF to get started.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         } else {
+            item(key = "home_recent_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Recent files",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    TextButton(
+                        onClick = { onOpenFiles(null) },
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text(
+                            text = "See all",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = ext.actionAccent
+                        )
+                    }
+                }
+            }
             items(documents.take(6), key = { it.id }) { doc ->
                 DocumentItemCard(
                     document = doc,
@@ -467,6 +414,62 @@ fun HomeScreen(
                     onDuplicateClick = { viewModel.duplicateDocument(doc.id) },
                     onDeleteClick = { viewModel.moveToTrash(listOf(doc.id)) }
                 )
+            }
+        }
+
+        // 7. Document tools carousel
+        item(key = "home_tools") {
+            Column {
+                Text(
+                    text = "Document tools",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(documentTools, key = { it.tag }) { tool ->
+                        GlassSurface(
+                            shape = MScanRadii.CardShape,
+                            shadowElevation = 8.dp,
+                            modifier = Modifier
+                                .width(136.dp)
+                                .pressScale(onClick = tool.onClick)
+                                .testTag(tool.tag)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(MScanRadii.SmallShape)
+                                        .background(ext.selectedTint),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = tool.icon,
+                                        contentDescription = tool.title,
+                                        tint = ext.onSelectedTint,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = tool.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = tool.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -627,33 +630,26 @@ private fun GlassActionTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val ext = LocalMScanColors.current
     GlassSurface(
-        shape = MScanRadii.CardShape,
-        shadowElevation = 6.dp,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+        strong = false,
+        shadowElevation = 10.dp,
         modifier = modifier.pressScale(onClick = onClick)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(MScanRadii.SmallShape)
-                    .background(ext.selectedTint),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = ext.onSelectedTint,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-            Spacer(Modifier.height(14.dp))
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(Modifier.height(22.dp))
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,

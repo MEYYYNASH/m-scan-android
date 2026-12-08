@@ -40,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -88,6 +89,7 @@ private enum class SortOption(val label: String) {
 fun FilesScreen(
     viewModel: MScanAppViewModel,
     initialFolderId: Long? = null,
+    folderSelectionNonce: Int = 0,
     onOpenScanner: () -> Unit,
     onOpenDocument: (Long) -> Unit,
     onOpenOcr: (Long) -> Unit,
@@ -102,8 +104,15 @@ fun FilesScreen(
     val ext = LocalMScanColors.current
     val context = LocalContext.current
 
-    var selectedFolderId by remember(initialFolderId) { mutableStateOf(initialFolderId) }
+    var selectedFolderId by remember { mutableStateOf(initialFolderId) }
     var showTrash by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialFolderId, folderSelectionNonce) {
+        if (folderSelectionNonce > 0) {
+            selectedFolderId = initialFolderId
+            showTrash = false
+        }
+    }
     var typeFilter by remember { mutableStateOf<DocumentFileType?>(null) }
     var sortOption by remember { mutableStateOf(SortOption.DATE_DESC) }
     var isGridView by remember { mutableStateOf(false) }
@@ -192,13 +201,13 @@ fun FilesScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (showTrash) "Trash" else "Library",
+                        text = if (showTrash) "Trash" else "My Library",
                         style = MaterialTheme.typography.headlineLarge,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "${displayedDocs.size} ${if (displayedDocs.size == 1) "file" else "files"}",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "${displayedDocs.size} ${if (displayedDocs.size == 1) "item" else "items"}",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -710,16 +719,16 @@ private fun LibraryFilterChip(
     val ext = LocalMScanColors.current
     Box(
         modifier = Modifier
-            .height(48.dp)
-            .clip(MScanRadii.SmallShape)
+            .height(44.dp)
+            .clip(MScanRadii.PillShape)
             .background(if (selected) ext.selectedTint else ext.glassSurface)
             .border(
                 width = 1.dp,
-                color = if (selected) ext.selectedTint else ext.glassBorder,
-                shape = MScanRadii.SmallShape
+                color = if (selected) Color.Transparent else ext.glassBorder,
+                shape = MScanRadii.PillShape
             )
             .pressScale(onClick = onClick)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(

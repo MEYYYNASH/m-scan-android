@@ -84,34 +84,55 @@ fun MScanGlassBackdrop(
             val w = size.width
             val h = size.height
 
-            // Subtle airy header glow (keeps mid/lower canvas bright and crisp)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        ext.orbSecondary,
-                        ext.orbSecondary.copy(alpha = ext.orbSecondary.alpha * 0.35f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.14f, h * 0.04f),
-                    radius = w * 0.64f
-                ),
-                radius = w * 0.64f,
-                center = Offset(w * 0.14f, h * 0.04f)
-            )
-
-            // Soft upper-right warm accent halo
+            // .b1 — Warm luminous orange halo top-right
+            val b1Center = Offset(w * 0.94f, h * 0.05f)
+            val b1Radius = w * 0.68f
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         ext.orbPrimary,
-                        ext.orbPrimary.copy(alpha = ext.orbPrimary.alpha * 0.25f),
+                        ext.orbPrimary.copy(alpha = ext.orbPrimary.alpha * 0.48f),
                         Color.Transparent
                     ),
-                    center = Offset(w * 0.92f, h * 0.16f),
-                    radius = w * 0.56f
+                    center = b1Center,
+                    radius = b1Radius
                 ),
-                radius = w * 0.56f,
-                center = Offset(w * 0.92f, h * 0.16f)
+                radius = b1Radius,
+                center = b1Center
+            )
+
+            // .b2 — Soft pastel lime light mid-left (~38% height)
+            val b2Center = Offset(w * -0.08f, h * 0.42f)
+            val b2Radius = w * 0.66f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        ext.orbSecondary,
+                        ext.orbSecondary.copy(alpha = ext.orbSecondary.alpha * 0.45f),
+                        Color.Transparent
+                    ),
+                    center = b2Center,
+                    radius = b2Radius
+                ),
+                radius = b2Radius,
+                center = b2Center
+            )
+
+            // .b3 — Warm peach light bottom-right
+            val b3Center = Offset(w * 0.88f, h * 0.95f)
+            val b3Radius = w * 0.58f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        ext.orbTertiary,
+                        ext.orbTertiary.copy(alpha = ext.orbTertiary.alpha * 0.42f),
+                        Color.Transparent
+                    ),
+                    center = b3Center,
+                    radius = b3Radius
+                ),
+                radius = b3Radius,
+                center = b3Center
             )
         }
         content()
@@ -119,11 +140,11 @@ fun MScanGlassBackdrop(
 }
 
 /**
- * Reusable M-Scan glass container:
- * - Translucent surface tint maintaining >= 4.5:1 text contrast
- * - 1dp crisp light edge
- * - Faint inner top specular highlight
- * - Soft ambient shadow
+ * Reusable M-Scan glass container matching the HTML .glass specification:
+ * - Translucent frosted surface letting ambient orange/lime light breathe through
+ * - Crisp 1dp light edge (--line)
+ * - Subtle inner top specular highlight (inset 0 1px 0)
+ * - Soft warm ambient shadow
  */
 @Composable
 fun GlassSurface(
@@ -133,7 +154,7 @@ fun GlassSurface(
     fillColor: Color? = null,
     borderColor: Color? = null,
     borderWidth: Dp = 1.dp,
-    shadowElevation: Dp = 10.dp,
+    shadowElevation: Dp = 12.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     val ext = LocalMScanColors.current
@@ -153,19 +174,17 @@ fun GlassSurface(
             .background(resolvedFill)
             .drawWithContent {
                 drawContent()
-                if (ext.isDark) {
-                    val highlightHeight = (size.height * 0.18f).coerceIn(8.dp.toPx(), 20.dp.toPx())
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                ext.glassTopHighlight,
-                                Color.Transparent
-                            ),
-                            startY = 0f,
-                            endY = highlightHeight
-                        )
+                val highlightHeight = (size.height * 0.16f).coerceIn(6.dp.toPx(), 18.dp.toPx())
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            ext.glassTopHighlight.copy(alpha = if (ext.isDark) 0.14f else 0.36f),
+                            Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = highlightHeight
                     )
-                }
+                )
             }
             .border(BorderStroke(borderWidth, resolvedBorder), shape),
         content = content
@@ -201,7 +220,7 @@ fun Modifier.pressScale(
 }
 
 /**
- * Springy pill switch with accessible 48dp minimum touch target.
+ * Springy pill switch matching HTML .sw (50x30 track, 24dp bouncy thumb) with accessible 48dp touch target.
  */
 @Composable
 fun MScanSpringSwitch(
@@ -213,7 +232,7 @@ fun MScanSpringSwitch(
     val ext = LocalMScanColors.current
     val reducedMotion = LocalReducedMotion.current
     val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 22.dp else 2.dp,
+        targetValue = if (checked) 23.dp else 3.dp,
         animationSpec = if (reducedMotion) tween(0) else MScanMotion.toggleSpring(),
         label = "switch_thumb"
     )
@@ -230,20 +249,20 @@ fun MScanSpringSwitch(
     ) {
         Box(
             modifier = Modifier
-                .size(width = 48.dp, height = 28.dp)
+                .size(width = 50.dp, height = 30.dp)
                 .clip(CircleShape)
                 .background(
                     if (checked) ext.actionAccent
-                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = if (ext.isDark) 0.16f else 0.10f)
                 )
-                .border(1.dp, ext.glassBorder, CircleShape)
+                .border(1.dp, ext.glassEdge, CircleShape)
         ) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .offset(x = thumbOffset)
                     .size(24.dp)
-                    .shadow(3.dp, CircleShape)
+                    .shadow(4.dp, CircleShape)
                     .clip(CircleShape)
                     .background(Color.White)
             )

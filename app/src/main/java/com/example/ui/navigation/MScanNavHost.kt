@@ -1,12 +1,13 @@
 package com.example.ui.navigation
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -24,16 +25,22 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavBackStackEntry
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -59,14 +66,15 @@ import com.example.ui.scanner.ScannerScreen
 import com.example.ui.search.SearchScreen
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MScanMotion
+import kotlinx.coroutines.launch
 
 object MScanRoutes {
+    const val MAIN_TABS = "main_tabs"
     const val ONBOARDING = "onboarding"
     const val HOME = "home"
     const val SEARCH = "search"
     const val SCANNER = "scanner"
     const val FILES = "files"
-    const val FILES_WITH_FOLDER = "files?folderId={folderId}"
     const val PROFILE = "profile"
     const val READER = "reader/{documentId}"
     const val OCR = "ocr?documentId={documentId}"
@@ -74,20 +82,20 @@ object MScanRoutes {
     const val PDF_STUDIO = "pdf_studio?mode={mode}&documentId={documentId}"
 
     fun reader(docId: Long) = "reader/$docId"
-    fun files(folderId: Long? = null) = if (folderId != null) "files?folderId=$folderId" else FILES
     fun ocr(docId: Long? = null) = if (docId != null) "ocr?documentId=$docId" else "ocr"
     fun assistant(docId: Long? = null) = if (docId != null) "assistant?documentId=$docId" else "assistant"
     fun pdfStudio(mode: String = "create", docId: Long? = null) =
         if (docId != null) "pdf_studio?mode=$mode&documentId=$docId" else "pdf_studio?mode=$mode"
 }
 
-private fun tabIndexForRoute(route: String?): Int? = when {
-    route == MScanRoutes.HOME -> 0
-    route == MScanRoutes.SEARCH -> 1
-    route?.startsWith(MScanRoutes.FILES) == true -> 2
-    route == MScanRoutes.PROFILE -> 3
-    else -> null
-}
+private val TabTabsOrder = listOf(
+    BottomNavTab.HOME,
+    BottomNavTab.SEARCH,
+    BottomNavTab.FILES,
+    BottomNavTab.PROFILE
+)
+
+private fun tabOrdinal(tab: BottomNavTab): Int = TabTabsOrder.indexOf(tab).coerceAtLeast(0)
 
 @Composable
 fun MScanRootApp(viewModel: MScanAppViewModel) {
@@ -103,8 +111,55 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val reducedMotion = LocalReducedMotion.current
-    val tabSlidePx = remember(density) { with(density) { 22.dp.roundToPx() } }
-    val emphasizedDecelerate = remember { CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f) }
+    val coroutineScope = rememberCoroutineScope()
+
+    val tabSlidePx = remember(density) { with(density) { 40.dp.toPx() } }
+    val tabEaseOut = remember { CubicBezierEasing(0.2f, 0.8f, 0.2f, 1.0f) }
+    val pageEaseOut = remember { CubicBezierEasing(0.2f, 0.9f, 0.2f, 1.0f) }
+
+    // Kept-alive 4-tab deck state (eliminates NavHost popUpTo Home bug & tab recomposition stutter)
+    var activeTabName by rememberSaveable { mutableStateOf(BottomNavTab.HOME.name) }
+    val activeTab = remember(activeTabName) {
+        runCatching { BottomNavTab.valueOf(activeTabName) }.getOrDefault(BottomNavTab.HOME)
+    }
+    var previousTab by remember { mutableStateOf(activeTab) }
+    var tabDirection by remember { mutableIntStateOf(1) }
+    val transitionProgress = remember { Animatable(1f) }
+
+    // Pre-selected folder when jumping from Home -> Folder row
+    var filesFolderId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var filesFolderNonce by rememberSaveable { mutableIntStateOf(0) }
+
+    fun selectTab(target: BottomNavTab, folderId: Long? = null, applyFolder: Boolean = false) {
+        if (applyFolder) {
+            filesFolderId = folderId
+            filesFolderNonce += 1
+        }
+        // Always ensure we are on MAIN_TABS if invoked from a detail route
+        if (navController.currentDestination?.route != MScanRoutes.MAIN_TABS) {
+            navController.popBackStack(MScanRoutes.MAIN_TABS, inclusive = false)
+        }
+        if (target == activeTab) return
+        val fromIdx = tabOrdinal(activeTab)
+        val toIdx = tabOrdinal(target)
+        previousTab = activeTab
+        tabDirection = if (toIdx >= fromIdx) 1 else -1
+        activeTabName = target.name
+        coroutineScope.launch {
+            if (reducedMotion) {
+                transitionProgress.snapTo(1f)
+            } else {
+                transitionProgress.snapTo(0f)
+                transitionProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = MScanMotion.TabDurationMs,
+                        easing = tabEaseOut
+                    )
+                )
+            }
+        }
+    }
 
     // Global bottom-island import launchers
     val pdfImportLauncher = rememberLauncherForActivityResult(
@@ -132,114 +187,48 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
-    val normalizedTabRoute = when {
-        currentRoute == MScanRoutes.HOME -> BottomNavTab.HOME.route
-        currentRoute == MScanRoutes.SEARCH -> BottomNavTab.SEARCH.route
-        currentRoute?.startsWith(MScanRoutes.FILES) == true -> BottomNavTab.FILES.route
-        currentRoute == MScanRoutes.PROFILE -> BottomNavTab.PROFILE.route
-        else -> null
-    }
-    val isTopLevelTab = normalizedTabRoute != null
+    val isTopLevelTab = currentRoute == MScanRoutes.MAIN_TABS || currentRoute == null
     val isScanner = currentRoute == MScanRoutes.SCANNER
 
-    fun AnimatedContentTransitionScope<NavBackStackEntry>.tabEnter(): EnterTransition {
-        if (reducedMotion) return fadeIn(tween(80))
-        val fromIdx = tabIndexForRoute(initialState.destination.route)
-        val toIdx = tabIndexForRoute(targetState.destination.route)
-        if (fromIdx != null && toIdx != null) {
-            val dir = if (toIdx >= fromIdx) 1 else -1
-            return slideInHorizontally(
-                animationSpec = tween(
-                    durationMillis = MScanMotion.TabEnterDurationMs,
-                    delayMillis = MScanMotion.TabEnterDelayMs,
-                    easing = emphasizedDecelerate
-                ),
-                initialOffsetX = { dir * tabSlidePx }
-            ) + scaleIn(
-                animationSpec = tween(
-                    durationMillis = MScanMotion.TabEnterDurationMs,
-                    delayMillis = MScanMotion.TabEnterDelayMs,
-                    easing = emphasizedDecelerate
-                ),
-                initialScale = 0.975f
-            ) + fadeIn(
-                animationSpec = tween(
-                    durationMillis = MScanMotion.TabEnterDurationMs,
-                    delayMillis = MScanMotion.TabEnterDelayMs,
-                    easing = emphasizedDecelerate
-                )
-            )
-        }
-        // Returning from a detail screen: smooth parallax glide back from slight depth
-        return slideInHorizontally(
-            animationSpec = tween(MScanMotion.DetailPopDurationMs, easing = emphasizedDecelerate),
-            initialOffsetX = { -it / 5 }
-        ) + scaleIn(
-            animationSpec = tween(MScanMotion.DetailPopDurationMs, easing = emphasizedDecelerate),
-            initialScale = 0.95f
-        ) + fadeIn(
-            animationSpec = tween(200, easing = emphasizedDecelerate),
-            initialAlpha = 0.72f
-        )
-    }
-
-    fun AnimatedContentTransitionScope<NavBackStackEntry>.tabExit(): ExitTransition {
-        if (reducedMotion) return fadeOut(tween(80))
-        val fromIdx = tabIndexForRoute(initialState.destination.route)
-        val toIdx = tabIndexForRoute(targetState.destination.route)
-        if (fromIdx != null && toIdx != null) {
-            return scaleOut(
-                animationSpec = tween(MScanMotion.TabExitDurationMs),
-                targetScale = 0.985f
-            ) + fadeOut(tween(MScanMotion.TabExitDurationMs))
-        }
-        // Covered by a detail screen: smooth parallax recede
-        return slideOutHorizontally(
-            animationSpec = tween(MScanMotion.DetailDurationMs, easing = emphasizedDecelerate),
-            targetOffsetX = { -it / 5 }
-        ) + scaleOut(
-            animationSpec = tween(MScanMotion.DetailDurationMs, easing = emphasizedDecelerate),
-            targetScale = 0.95f
-        ) + fadeOut(
-            animationSpec = tween(220),
-            targetAlpha = 0.72f
-        )
+    // Pressing system Back on Search / Library / Profile smoothly returns to Home
+    BackHandler(enabled = isTopLevelTab && activeTab != BottomNavTab.HOME) {
+        selectTab(BottomNavTab.HOME)
     }
 
     fun detailEnter(): EnterTransition {
         if (reducedMotion) return fadeIn(tween(80))
         return slideInHorizontally(
-            animationSpec = tween(MScanMotion.DetailDurationMs, easing = emphasizedDecelerate),
+            animationSpec = tween(MScanMotion.DetailDurationMs, easing = pageEaseOut),
             initialOffsetX = { it }
-        ) + fadeIn(tween(160, easing = emphasizedDecelerate))
+        ) + fadeIn(tween(180, easing = pageEaseOut))
     }
 
     fun detailCoveredExit(): ExitTransition {
         if (reducedMotion) return fadeOut(tween(80))
         return slideOutHorizontally(
-            animationSpec = tween(MScanMotion.DetailDurationMs, easing = emphasizedDecelerate),
+            animationSpec = tween(MScanMotion.DetailDurationMs, easing = pageEaseOut),
             targetOffsetX = { -it / 5 }
         ) + scaleOut(
-            animationSpec = tween(MScanMotion.DetailDurationMs, easing = emphasizedDecelerate),
-            targetScale = 0.95f
-        ) + fadeOut(tween(220), targetAlpha = 0.72f)
+            animationSpec = tween(MScanMotion.DetailDurationMs, easing = pageEaseOut),
+            targetScale = 0.96f
+        ) + fadeOut(tween(220), targetAlpha = 0.78f)
     }
 
     fun detailUncoveredPopEnter(): EnterTransition {
         if (reducedMotion) return fadeIn(tween(80))
         return slideInHorizontally(
-            animationSpec = tween(MScanMotion.DetailPopDurationMs, easing = emphasizedDecelerate),
+            animationSpec = tween(MScanMotion.DetailPopDurationMs, easing = pageEaseOut),
             initialOffsetX = { -it / 5 }
         ) + scaleIn(
-            animationSpec = tween(MScanMotion.DetailPopDurationMs, easing = emphasizedDecelerate),
-            initialScale = 0.95f
-        ) + fadeIn(tween(200, easing = emphasizedDecelerate), initialAlpha = 0.72f)
+            animationSpec = tween(MScanMotion.DetailPopDurationMs, easing = pageEaseOut),
+            initialScale = 0.96f
+        ) + fadeIn(tween(220, easing = pageEaseOut), initialAlpha = 0.78f)
     }
 
     fun detailPopExit(): ExitTransition {
         if (reducedMotion) return fadeOut(tween(80))
         return slideOutHorizontally(
-            animationSpec = tween(MScanMotion.DetailPopDurationMs, easing = emphasizedDecelerate),
+            animationSpec = tween(MScanMotion.DetailPopDurationMs, easing = pageEaseOut),
             targetOffsetX = { it }
         ) + fadeOut(tween(220))
     }
@@ -253,50 +242,86 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
             Box(modifier = Modifier.fillMaxSize()) {
                 NavHost(
                     navController = navController,
-                    startDestination = MScanRoutes.HOME
+                    startDestination = MScanRoutes.MAIN_TABS
                 ) {
                     composable(
-                        route = MScanRoutes.HOME,
-                        enterTransition = { tabEnter() },
-                        exitTransition = { tabExit() },
-                        popEnterTransition = { tabEnter() },
-                        popExitTransition = { tabExit() }
+                        route = MScanRoutes.MAIN_TABS,
+                        enterTransition = { detailUncoveredPopEnter() },
+                        exitTransition = { detailCoveredExit() },
+                        popEnterTransition = { detailUncoveredPopEnter() },
+                        popExitTransition = { detailCoveredExit() }
                     ) {
-                        HomeScreen(
-                            viewModel = viewModel,
-                            onOpenScanner = { navController.navigate(MScanRoutes.SCANNER) },
-                            onOpenSearch = {
-                                navController.navigate(MScanRoutes.SEARCH) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            onOpenFiles = { folderId ->
-                                navController.navigate(MScanRoutes.files(folderId)) {
-                                    launchSingleTop = true
-                                }
-                            },
-                            onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) },
-                            onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
-                            onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) },
-                            onOpenPdfStudio = { mode -> navController.navigate(MScanRoutes.pdfStudio(mode)) }
-                        )
-                    }
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            val progress = transitionProgress.value
 
-                    composable(
-                        route = MScanRoutes.SEARCH,
-                        enterTransition = { tabEnter() },
-                        exitTransition = { tabExit() },
-                        popEnterTransition = { tabEnter() },
-                        popExitTransition = { tabExit() }
-                    ) {
-                        SearchScreen(
-                            viewModel = viewModel,
-                            onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) },
-                            onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
-                            onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) }
-                        )
+                            TabDeckLayer(
+                                tab = BottomNavTab.HOME,
+                                activeTab = activeTab,
+                                previousTab = previousTab,
+                                progress = progress,
+                                direction = tabDirection,
+                                slidePx = tabSlidePx
+                            ) {
+                                HomeScreen(
+                                    viewModel = viewModel,
+                                    onOpenScanner = { navController.navigate(MScanRoutes.SCANNER) },
+                                    onOpenSearch = { selectTab(BottomNavTab.SEARCH) },
+                                    onOpenFiles = { folderId ->
+                                        selectTab(BottomNavTab.FILES, folderId = folderId, applyFolder = true)
+                                    },
+                                    onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) },
+                                    onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
+                                    onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) },
+                                    onOpenPdfStudio = { mode -> navController.navigate(MScanRoutes.pdfStudio(mode)) }
+                                )
+                            }
+
+                            TabDeckLayer(
+                                tab = BottomNavTab.SEARCH,
+                                activeTab = activeTab,
+                                previousTab = previousTab,
+                                progress = progress,
+                                direction = tabDirection,
+                                slidePx = tabSlidePx
+                            ) {
+                                SearchScreen(
+                                    viewModel = viewModel,
+                                    onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) },
+                                    onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
+                                    onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) }
+                                )
+                            }
+
+                            TabDeckLayer(
+                                tab = BottomNavTab.FILES,
+                                activeTab = activeTab,
+                                previousTab = previousTab,
+                                progress = progress,
+                                direction = tabDirection,
+                                slidePx = tabSlidePx
+                            ) {
+                                FilesScreen(
+                                    viewModel = viewModel,
+                                    initialFolderId = filesFolderId,
+                                    folderSelectionNonce = filesFolderNonce,
+                                    onOpenScanner = { navController.navigate(MScanRoutes.SCANNER) },
+                                    onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) },
+                                    onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
+                                    onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) }
+                                )
+                            }
+
+                            TabDeckLayer(
+                                tab = BottomNavTab.PROFILE,
+                                activeTab = activeTab,
+                                previousTab = previousTab,
+                                progress = progress,
+                                direction = tabDirection,
+                                slidePx = tabSlidePx
+                            ) {
+                                ProfileSettingsScreen(viewModel = viewModel)
+                            }
+                        }
                     }
 
                     composable(
@@ -317,45 +342,11 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                     }
 
                     composable(
-                        route = MScanRoutes.FILES_WITH_FOLDER,
-                        arguments = listOf(
-                            navArgument("folderId") {
-                                type = NavType.LongType
-                                defaultValue = -1L
-                            }
-                        ),
-                        enterTransition = { tabEnter() },
-                        exitTransition = { tabExit() },
-                        popEnterTransition = { tabEnter() },
-                        popExitTransition = { tabExit() }
-                    ) { entry ->
-                        val fid = entry.arguments?.getLong("folderId")?.takeIf { it > 0L }
-                        FilesScreen(
-                            viewModel = viewModel,
-                            initialFolderId = fid,
-                            onOpenScanner = { navController.navigate(MScanRoutes.SCANNER) },
-                            onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) },
-                            onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
-                            onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) }
-                        )
-                    }
-
-                    composable(
-                        route = MScanRoutes.PROFILE,
-                        enterTransition = { tabEnter() },
-                        exitTransition = { tabExit() },
-                        popEnterTransition = { tabEnter() },
-                        popExitTransition = { tabExit() }
-                    ) {
-                        ProfileSettingsScreen(viewModel = viewModel)
-                    }
-
-                    composable(
                         route = MScanRoutes.READER,
                         arguments = listOf(navArgument("documentId") { type = NavType.LongType }),
                         enterTransition = { detailEnter() },
-                        exitTransition = { fadeOut(tween(200)) },
-                        popEnterTransition = { fadeIn(tween(200)) },
+                        exitTransition = { detailCoveredExit() },
+                        popEnterTransition = { detailUncoveredPopEnter() },
                         popExitTransition = { detailPopExit() }
                     ) { entry ->
                         val docId = entry.arguments?.getLong("documentId") ?: return@composable
@@ -378,8 +369,8 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                             }
                         ),
                         enterTransition = { detailEnter() },
-                        exitTransition = { fadeOut(tween(200)) },
-                        popEnterTransition = { fadeIn(tween(200)) },
+                        exitTransition = { detailCoveredExit() },
+                        popEnterTransition = { detailUncoveredPopEnter() },
                         popExitTransition = { detailPopExit() }
                     ) { entry ->
                         val docId = entry.arguments?.getLong("documentId")?.takeIf { it > 0L }
@@ -399,8 +390,8 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                             }
                         ),
                         enterTransition = { detailEnter() },
-                        exitTransition = { fadeOut(tween(200)) },
-                        popEnterTransition = { fadeIn(tween(200)) },
+                        exitTransition = { detailCoveredExit() },
+                        popEnterTransition = { detailUncoveredPopEnter() },
                         popExitTransition = { detailPopExit() }
                     ) { entry ->
                         val docId = entry.arguments?.getLong("documentId")?.takeIf { it > 0L }
@@ -410,11 +401,7 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                             onBack = { navController.popBackStack() },
                             onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
                             onOpenSettings = {
-                                navController.navigate(MScanRoutes.PROFILE) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
+                                selectTab(BottomNavTab.PROFILE)
                             }
                         )
                     }
@@ -432,8 +419,8 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                             }
                         ),
                         enterTransition = { detailEnter() },
-                        exitTransition = { fadeOut(tween(200)) },
-                        popEnterTransition = { fadeIn(tween(200)) },
+                        exitTransition = { detailCoveredExit() },
+                        popEnterTransition = { detailUncoveredPopEnter() },
                         popExitTransition = { detailPopExit() }
                     ) { entry ->
                         val mode = entry.arguments?.getString("mode") ?: "create"
@@ -448,7 +435,7 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                     }
                 }
 
-                // Transient status toast (zero permanent footprint; appears only during active status events)
+                // Zero-footprint transient status toast (NO permanent top dynamic island)
                 if (!isScanner) {
                     MScanStatusToast(
                         state = topIsland,
@@ -458,18 +445,15 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                     )
                 }
 
-                // Floating bottom pill dock navigation
+                // Unified floating glass bottom island navigation
                 MScanBottomIsland(
                     visible = isTopLevelTab,
-                    currentRoute = normalizedTabRoute,
+                    currentRoute = activeTab.route,
                     onTabSelected = { tab ->
-                        val targetRoute = if (tab == BottomNavTab.FILES) MScanRoutes.files() else tab.route
-                        navController.navigate(targetRoute) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
-                            }
-                            launchSingleTop = true
-                            restoreState = true
+                        if (tab == BottomNavTab.FILES) {
+                            selectTab(BottomNavTab.FILES, folderId = null, applyFolder = false)
+                        } else {
+                            selectTab(tab)
                         }
                     },
                     onActionScan = { navController.navigate(MScanRoutes.SCANNER) },
@@ -516,5 +500,59 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
             },
             onDismiss = { viewModel.dismissUpdateDialog() }
         )
+    }
+}
+
+/**
+ * GPU-composited kept-alive tab layer matching HTML .screen directional slide + scale + fade.
+ * Inactive tabs are unplaced via layout(0, 0) once the transition ends — zero draw cost,
+ * zero touch interception, zero recomposition jank, instant Frame-1 mount.
+ */
+@Composable
+private fun TabDeckLayer(
+    tab: BottomNavTab,
+    activeTab: BottomNavTab,
+    previousTab: BottomNavTab,
+    progress: Float,
+    direction: Int,
+    slidePx: Float,
+    content: @Composable () -> Unit
+) {
+    val isActive = tab == activeTab
+    val isLeaving = !isActive && tab == previousTab && progress < 0.995f
+    val visible = isActive || isLeaving
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(if (isActive) 1f else 0f)
+            .layout { measurable, constraints ->
+                if (!visible) {
+                    layout(0, 0) {}
+                } else {
+                    val placeable = measurable.measure(constraints)
+                    layout(placeable.width, placeable.height) {
+                        placeable.place(0, 0)
+                    }
+                }
+            }
+            .graphicsLayer {
+                if (isActive) {
+                    val remaining = 1f - progress
+                    translationX = direction * slidePx * remaining
+                    val s = 0.97f + 0.03f * progress
+                    scaleX = s
+                    scaleY = s
+                    alpha = ((progress - 0.10f) / 0.90f).coerceIn(0f, 1f)
+                } else if (isLeaving) {
+                    translationX = -direction * slidePx * progress
+                    val s = 1f - 0.03f * progress
+                    scaleX = s
+                    scaleY = s
+                    alpha = (1f - progress * 2.1f).coerceIn(0f, 1f)
+                }
+            }
+    ) {
+        content()
     }
 }

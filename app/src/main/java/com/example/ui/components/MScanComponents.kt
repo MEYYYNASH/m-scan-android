@@ -124,7 +124,7 @@ fun MScanLogoPill(modifier: Modifier = Modifier) {
 }
 
 /**
- * Signature elevated accent folder hero card for Project Files and My Scans on Home.
+ * Signature 135° orange gradient hero folder card (.hero) for Project Files and My Scans on Home.
  */
 @Composable
 fun GlassFolderSummaryCard(
@@ -135,61 +135,58 @@ fun GlassFolderSummaryCard(
 ) {
     val ext = LocalMScanColors.current
     val heroFg = ext.onActionAccent
-    val heroSubtleFg = heroFg.copy(alpha = 0.78f)
-    val heroPillBg = heroFg.copy(alpha = 0.16f)
-    val heroDivider = heroFg.copy(alpha = 0.18f)
+    val heroSubtleFg = heroFg.copy(alpha = 0.85f)
+    val heroChipBg = heroFg.copy(alpha = 0.26f)
+    val heroDivider = heroFg.copy(alpha = 0.30f)
+    val heroEnd = Color(
+        red = (ext.actionAccent.red + 0.08f).coerceAtMost(1f),
+        green = (ext.actionAccent.green + 0.16f).coerceAtMost(1f),
+        blue = (ext.actionAccent.blue + 0.16f).coerceAtMost(1f),
+        alpha = 0.88f
+    )
+    val heroGradient = androidx.compose.ui.graphics.Brush.linearGradient(
+        colors = listOf(ext.actionAccent.copy(alpha = 0.94f), heroEnd)
+    )
 
-    GlassSurface(
-        modifier = modifier.fillMaxWidth(),
-        shape = MScanRadii.CardShape,
-        strong = true,
-        fillColor = ext.actionAccent,
-        borderColor = heroFg.copy(alpha = 0.2f),
-        shadowElevation = 14.dp
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color.Transparent)
+            .clip(MScanRadii.HeroShape)
+            .background(heroGradient)
+            .border(1.dp, Color.White.copy(alpha = 0.40f), MScanRadii.HeroShape)
     ) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Folders",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = heroFg
-                )
+        Column(modifier = Modifier.padding(20.dp)) {
+            if (folders.isEmpty()) {
                 Row(
-                    modifier = Modifier
-                        .clip(MScanRadii.PillShape)
-                        .background(heroPillBg)
-                        .pressScale(onClick = onCreateFolderClick)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .testTag("home_add_folder_button"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = MScanIcons.Plus,
-                        contentDescription = "New folder",
-                        tint = heroFg,
-                        modifier = Modifier.size(15.dp)
-                    )
                     Text(
-                        text = "New folder",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "Folders",
+                        style = MaterialTheme.typography.titleMedium,
                         color = heroFg
                     )
+                    Row(
+                        modifier = Modifier
+                            .clip(MScanRadii.PillShape)
+                            .background(heroChipBg)
+                            .pressScale(onClick = onCreateFolderClick)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("home_add_folder_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(MScanIcons.Plus, "New folder", tint = heroFg, modifier = Modifier.size(15.dp))
+                        Text("New", style = MaterialTheme.typography.labelMedium, color = heroFg)
+                    }
                 }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            if (folders.isEmpty()) {
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = "No folders yet. Create one to organize Project Files and My Scans.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = heroSubtleFg,
-                    modifier = Modifier.padding(vertical = 8.dp)
+                    color = heroSubtleFg
                 )
             } else {
                 val orderedFolders = remember(folders) {
@@ -205,7 +202,7 @@ fun GlassFolderSummaryCard(
                     if (idx > 0) {
                         HorizontalDivider(
                             color = heroDivider,
-                            modifier = Modifier.padding(vertical = 6.dp)
+                            modifier = Modifier.padding(vertical = 10.dp)
                         )
                     }
                     Row(
@@ -213,14 +210,14 @@ fun GlassFolderSummaryCard(
                             .fillMaxWidth()
                             .clip(MScanRadii.SmallShape)
                             .pressScale { onFolderClick(folder) }
-                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
-                                .clip(MScanRadii.SmallShape)
-                                .background(heroPillBg),
+                                .size(42.dp)
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                                .background(heroChipBg),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -234,7 +231,7 @@ fun GlassFolderSummaryCard(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = folder.name,
-                                style = MaterialTheme.typography.titleSmall,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                                 color = heroFg,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -247,9 +244,28 @@ fun GlassFolderSummaryCard(
                         }
                         Text(
                             text = DocumentStorageManager.formatBytes(folder.totalSizeBytes),
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                             color = heroFg
                         )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(MScanRadii.PillShape)
+                            .background(heroChipBg)
+                            .pressScale(onClick = onCreateFolderClick)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("home_add_folder_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(MScanIcons.Plus, "New folder", tint = heroFg, modifier = Modifier.size(14.dp))
+                        Text("New folder", style = MaterialTheme.typography.labelMedium, color = heroFg)
                     }
                 }
             }
@@ -258,7 +274,8 @@ fun GlassFolderSummaryCard(
 }
 
 /**
- * Glass file card with type icon, name, type badge, size, date, star, and spring glass file menu popover.
+ * Glass file card matching HTML .file.glass with 56dp icon box, lime pill type badge,
+ * animated spring-popping star button, and spring glass file menu popover.
  */
 @Composable
 fun DocumentItemCard(
@@ -277,7 +294,22 @@ fun DocumentItemCard(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalMScanColors.current
+    val reducedMotion = LocalReducedMotion.current
     var menuExpanded by remember { mutableStateOf(false) }
+    val starScale = remember { Animatable(1f) }
+    var lastFavState by remember { mutableStateOf(document.isFavorite) }
+
+    LaunchedEffect(document.isFavorite) {
+        if (document.isFavorite != lastFavState) {
+            lastFavState = document.isFavorite
+            if (document.isFavorite && !reducedMotion) {
+                starScale.snapTo(0.82f)
+                starScale.animateTo(1.32f, tween(130))
+                starScale.animateTo(1f, MScanMotion.popSpring())
+            }
+        }
+    }
+
     val dateStr = remember(document.updatedAt) {
         SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(document.updatedAt))
     }
@@ -288,23 +320,23 @@ fun DocumentItemCard(
             .pressScale(onClick = onClick)
             .testTag("doc_card_${document.id}"),
         shape = MScanRadii.CardShape,
-        fillColor = if (isSelected) ext.selectedTint.copy(alpha = if (ext.isDark) 0.25f else 0.72f) else null,
+        fillColor = if (isSelected) ext.selectedTint.copy(alpha = if (ext.isDark) 0.45f else 0.78f) else null,
         borderColor = if (isSelected) ext.actionAccent else null,
         borderWidth = if (isSelected) 1.5.dp else 1.dp,
-        shadowElevation = 6.dp
+        shadowElevation = 10.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(start = 10.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // File type icon / preview thumbnail
+            // 56dp rounded file type icon / thumbnail (.fic)
             Box(
                 modifier = Modifier
-                    .size(50.dp)
-                    .clip(MScanRadii.SmallShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .size(56.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+                    .background(ext.glassEdge),
                 contentAlignment = Alignment.Center
             ) {
                 val thumbFile = document.thumbnailPath?.let { File(it) }?.takeIf { it.exists() }
@@ -324,14 +356,14 @@ fun DocumentItemCard(
                         },
                         contentDescription = document.typeEnum.label,
                         tint = ext.actionAccent,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(23.dp)
                     )
                 }
                 if (selectionMode) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(3.dp)
+                            .padding(4.dp)
                             .size(18.dp)
                             .clip(CircleShape)
                             .background(if (isSelected) ext.actionAccent else Color.Black.copy(alpha = 0.45f)),
@@ -344,12 +376,12 @@ fun DocumentItemCard(
                 }
             }
 
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(14.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = document.name,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -357,21 +389,21 @@ fun DocumentItemCard(
                 Spacer(Modifier.height(4.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
-                        shape = MScanRadii.SmallShape,
+                        shape = MScanRadii.PillShape,
                         color = ext.selectedTint
                     ) {
                         Text(
                             text = document.typeEnum.label,
                             style = MaterialTheme.typography.labelSmall,
                             color = ext.onSelectedTint,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
                         )
                     }
                     Text(
-                        text = "${DocumentStorageManager.formatBytes(document.fileSizeBytes)} • $dateStr",
+                        text = "${DocumentStorageManager.formatBytes(document.fileSizeBytes)}, $dateStr",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -388,7 +420,12 @@ fun DocumentItemCard(
                     imageVector = if (document.isFavorite) MScanIcons.StarFilled else MScanIcons.StarOutline,
                     contentDescription = if (document.isFavorite) "Remove star" else "Star file",
                     tint = if (document.isFavorite) ext.actionAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier
+                        .size(21.dp)
+                        .graphicsLayer {
+                            scaleX = starScale.value
+                            scaleY = starScale.value
+                        }
                 )
             }
 
@@ -403,7 +440,7 @@ fun DocumentItemCard(
                         imageVector = MScanIcons.MoreVertical,
                         contentDescription = "File menu",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                 }
 

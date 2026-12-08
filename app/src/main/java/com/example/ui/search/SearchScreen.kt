@@ -118,8 +118,8 @@ fun SearchScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Find files by title, folder, or OCR text",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "File names, folders and text found by OCR",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -131,8 +131,8 @@ fun SearchScreen(
             StaggeredReveal(index = 1) {
                 GlassSurface(
                     shape = MScanRadii.PillShape,
-                    strong = true,
-                    shadowElevation = 8.dp,
+                    strong = false,
+                    shadowElevation = 10.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
@@ -246,9 +246,9 @@ fun SearchScreen(
                     StaggeredReveal(index = 2) {
                         Column {
                             Text(
-                                text = "Suggested searches",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onBackground
+                                text = "Try searching for",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(Modifier.height(10.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -457,13 +457,13 @@ private fun SearchFilterTile(
     val ext = LocalMScanColors.current
     Box(
         modifier = Modifier
-            .height(48.dp)
-            .clip(MScanRadii.SmallShape)
+            .height(44.dp)
+            .clip(MScanRadii.PillShape)
             .background(if (selected) ext.selectedTint else ext.glassSurface)
             .border(
                 width = 1.dp,
-                color = if (selected) ext.selectedTint else ext.glassBorder,
-                shape = MScanRadii.SmallShape
+                color = if (selected) Color.Transparent else ext.glassBorder,
+                shape = MScanRadii.PillShape
             )
             .pressScale(onClick = onClick)
             .padding(horizontal = 16.dp),

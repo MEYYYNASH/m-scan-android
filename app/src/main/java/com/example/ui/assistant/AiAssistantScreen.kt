@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -26,14 +27,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,10 +47,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,7 +68,6 @@ import com.example.ui.components.GlassOfflineBanner
 import com.example.ui.components.GlassSkeletonCard
 import com.example.ui.components.GlassSurface
 import com.example.ui.components.MScanIcons
-import com.example.ui.components.StaggeredReveal
 import com.example.ui.components.pressScale
 import com.example.ui.theme.LocalMScanColors
 import com.example.ui.theme.LocalReducedMotion
@@ -97,110 +104,142 @@ fun AiAssistantScreen(
         selectedDoc?.let { viewModel.analyzeDocumentWithAi(it) }
     }
 
+    val headerGradient = Brush.verticalGradient(
+        colors = listOf(
+            ext.selectedTint.copy(alpha = if (ext.isDark) 0.56f else 0.88f),
+            Color.Transparent
+        )
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Transparent)
-            .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
-            .padding(top = 10.dp)
     ) {
-        // Header with back button and file icon
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.size(48.dp)
-            ) {
-                Icon(
-                    imageVector = MScanIcons.ArrowBack,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(MScanRadii.SmallShape)
-                    .background(ext.selectedTint),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = when (selectedDoc?.typeEnum) {
-                        DocumentFileType.PDF -> MScanIcons.Pdf
-                        DocumentFileType.JPG, DocumentFileType.PNG -> MScanIcons.Image
-                        else -> MScanIcons.Document
-                    },
-                    contentDescription = "Document icon",
-                    tint = ext.onSelectedTint,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Ask AI",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = selectedDoc?.name ?: "No document selected",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Notice when offline or missing API key
+            // HTML .aihead lime-to-transparent header with circular glass back button & 84dp icon tile
+            item(key = "ai_hero_header") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(headerGradient)
+                        .statusBarsPadding()
+                        .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        GlassSurface(
+                            shape = MScanRadii.PillShape,
+                            strong = false,
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .pressScale(onClick = onBack)
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = MScanIcons.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = "AI Document Assistant",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    GlassSurface(
+                        shape = RoundedCornerShape(28.dp),
+                        strong = true,
+                        shadowElevation = 12.dp,
+                        modifier = Modifier.size(84.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = when (selectedDoc?.typeEnum) {
+                                    DocumentFileType.PDF -> MScanIcons.Pdf
+                                    DocumentFileType.JPG, DocumentFileType.PNG -> MScanIcons.Image
+                                    DocumentFileType.TXT -> MScanIcons.Notes
+                                    DocumentFileType.OTHER -> MScanIcons.Document
+                                    null -> MScanIcons.Sparkle
+                                },
+                                contentDescription = "Document icon",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = selectedDoc?.name ?: "No document selected",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Notice banner when offline or missing API key (.notice)
             if (!isOnline) {
                 item(key = "ai_offline_notice") {
-                    GlassOfflineBanner(
-                        message = "Running offline. Showing local on-device summary only."
-                    )
+                    Box(modifier = Modifier.padding(horizontal = 18.dp)) {
+                        GlassOfflineBanner(
+                            message = "Running offline. Showing local on-device summary only."
+                        )
+                    }
                 }
             } else if (!hasApiKey) {
                 item(key = "ai_key_notice") {
-                    GlassSurface(
-                        shape = MScanRadii.CardShape,
-                        borderColor = ext.actionAccent.copy(alpha = 0.55f),
-                        shadowElevation = 4.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.padding(horizontal = 18.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(ext.actionAccent.copy(alpha = 0.12f))
+                                .border(1.dp, ext.actionAccent.copy(alpha = 0.40f), RoundedCornerShape(22.dp))
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                                 Icon(
-                                    imageVector = MScanIcons.Key,
-                                    contentDescription = "API key required",
+                                    imageVector = MScanIcons.Info,
+                                    contentDescription = "Info",
                                     tint = ext.actionAccent,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(21.dp)
                                 )
-                                Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "Running offline summary mode",
-                                    style = MaterialTheme.typography.titleSmall,
+                                    text = "Preview mode: add your personal Gemini API key token in Settings for live answers. A local analysis is shown below.",
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = "Add your personal Gemini API key token in Settings to enable live AI summaries and chat.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.height(10.dp))
                             Button(
                                 onClick = onOpenSettings,
                                 shape = MScanRadii.PillShape,
@@ -209,7 +248,7 @@ fun AiAssistantScreen(
                                     contentColor = ext.onActionAccent
                                 ),
                                 modifier = Modifier
-                                    .height(48.dp)
+                                    .height(44.dp)
                                     .testTag("ai_open_settings_key_btn")
                             ) {
                                 Text("Add API key in settings", style = MaterialTheme.typography.labelLarge)
@@ -220,23 +259,26 @@ fun AiAssistantScreen(
             }
 
             // Document switcher
-            if (activeDocs.isNotEmpty()) {
+            if (activeDocs.size > 1) {
                 item(key = "ai_doc_switcher") {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         items(activeDocs, key = { it.id }) { doc ->
                             val selected = doc.id == selectedDocId
                             Box(
                                 modifier = Modifier
-                                    .height(48.dp)
-                                    .clip(MScanRadii.SmallShape)
+                                    .height(44.dp)
+                                    .clip(MScanRadii.PillShape)
                                     .background(if (selected) ext.selectedTint else ext.glassSurface)
                                     .border(
                                         1.dp,
-                                        if (selected) ext.selectedTint else ext.glassBorder,
-                                        MScanRadii.SmallShape
+                                        if (selected) Color.Transparent else ext.glassBorder,
+                                        MScanRadii.PillShape
                                     )
                                     .pressScale { selectedDocId = doc.id }
-                                    .padding(horizontal = 14.dp),
+                                    .padding(horizontal = 16.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -254,18 +296,20 @@ fun AiAssistantScreen(
 
             if (aiState.error != null) {
                 item(key = "ai_error") {
-                    GlassErrorCard(
-                        title = "AI request failed",
-                        message = aiState.error ?: "Unable to reach Gemini.",
-                        fixLabel = "Open settings",
-                        onFix = onOpenSettings
-                    )
+                    Box(modifier = Modifier.padding(horizontal = 18.dp)) {
+                        GlassErrorCard(
+                            title = "AI request failed",
+                            message = aiState.error ?: "Unable to reach Gemini.",
+                            fixLabel = "Open settings",
+                            onFix = onOpenSettings
+                        )
+                    }
                 }
             }
 
-            // Main AI summary card with Type, Keywords, Notes tiles + Export & Run OCR buttons
+            // Main AI summary glass card (.glass.card + .tiles + dark Export + orange-outlined Run OCR)
             item(key = "ai_summary_card") {
-                StaggeredReveal(index = 0) {
+                Box(modifier = Modifier.padding(horizontal = 18.dp)) {
                     if (selectedDoc == null) {
                         GlassEmptyState(
                             icon = MScanIcons.Sparkle,
@@ -281,33 +325,18 @@ fun AiAssistantScreen(
                         val summary = aiState.summary
                         GlassSurface(
                             shape = MScanRadii.CardShape,
-                            strong = true,
-                            shadowElevation = 10.dp,
+                            strong = false,
+                            shadowElevation = 12.dp,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.padding(20.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "AI summary",
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Surface(
-                                        shape = MScanRadii.SmallShape,
-                                        color = ext.selectedTint
-                                    ) {
-                                        Text(
-                                            text = if (canUseLiveAi) "Live" else "Local",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = ext.onSelectedTint,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
+                            Column(modifier = Modifier.padding(18.dp)) {
+                                Text(
+                                    text = "AI summary",
+                                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
 
                                 if (summary != null) {
                                     Spacer(Modifier.height(14.dp))
@@ -316,7 +345,7 @@ fun AiAssistantScreen(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         SummaryTile(
-                                            icon = MScanIcons.Document,
+                                            icon = MScanIcons.Profile,
                                             title = "Type",
                                             value = summary.documentType,
                                             modifier = Modifier.weight(1f)
@@ -332,64 +361,63 @@ fun AiAssistantScreen(
                                     Spacer(Modifier.height(10.dp))
 
                                     SummaryTile(
-                                        icon = MScanIcons.Notes,
+                                        icon = MScanIcons.Edit,
                                         title = "Notes",
-                                        value = summary.notes,
+                                        value = summary.summaryParagraph.ifBlank { summary.notes },
                                         modifier = Modifier.fillMaxWidth()
                                     )
 
-                                    Spacer(Modifier.height(12.dp))
-                                    Text(
-                                        text = summary.summaryParagraph,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Spacer(Modifier.height(14.dp))
 
-                                    Spacer(Modifier.height(16.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    // Dark primary pill button matching HTML "Export summary notes"
+                                    Button(
+                                        onClick = {
+                                            val exportBody = buildString {
+                                                appendLine("Document: ${selectedDoc.name}")
+                                                appendLine("Type: ${summary.documentType}")
+                                                appendLine("Keywords: ${summary.keywords.joinToString(", ")}")
+                                                appendLine()
+                                                appendLine(summary.summaryParagraph)
+                                                appendLine()
+                                                appendLine("Notes: ${summary.notes}")
+                                            }
+                                            viewModel.exportOcrAsTxt(
+                                                "${selectedDoc.name.substringBeforeLast('.')}_summary",
+                                                exportBody
+                                            )
+                                        },
+                                        shape = MScanRadii.PillShape,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.onBackground,
+                                            contentColor = MaterialTheme.colorScheme.background
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(52.dp)
+                                            .testTag("ai_export_summary_btn")
                                     ) {
-                                        Button(
-                                            onClick = {
-                                                val exportBody = buildString {
-                                                    appendLine("Document: ${selectedDoc.name}")
-                                                    appendLine("Type: ${summary.documentType}")
-                                                    appendLine("Keywords: ${summary.keywords.joinToString(", ")}")
-                                                    appendLine()
-                                                    appendLine(summary.summaryParagraph)
-                                                    appendLine()
-                                                    appendLine("Notes: ${summary.notes}")
-                                                }
-                                                viewModel.exportOcrAsTxt(
-                                                    "${selectedDoc.name.substringBeforeLast('.')}_summary",
-                                                    exportBody
-                                                )
-                                            },
+                                        Icon(MScanIcons.ImportFile, null, modifier = Modifier.size(19.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Export summary notes", style = MaterialTheme.typography.labelLarge)
+                                    }
+
+                                    if (selectedDoc.typeEnum != DocumentFileType.TXT) {
+                                        Spacer(Modifier.height(10.dp))
+                                        OutlinedButton(
+                                            onClick = { onOpenOcr(selectedDoc.id) },
                                             shape = MScanRadii.PillShape,
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = ext.actionAccent,
-                                                contentColor = ext.onActionAccent
+                                            border = BorderStroke(1.5.dp, ext.actionAccent),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                contentColor = ext.actionAccent
                                             ),
                                             modifier = Modifier
-                                                .weight(1f)
-                                                .height(48.dp)
-                                                .testTag("ai_export_summary_btn")
+                                                .fillMaxWidth()
+                                                .height(52.dp)
+                                                .testTag("ai_run_ocr_btn")
                                         ) {
-                                            Text("Export", style = MaterialTheme.typography.labelLarge)
-                                        }
-
-                                        if (selectedDoc.typeEnum != DocumentFileType.TXT) {
-                                            OutlinedButton(
-                                                onClick = { onOpenOcr(selectedDoc.id) },
-                                                shape = MScanRadii.PillShape,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(48.dp)
-                                                    .testTag("ai_run_ocr_btn")
-                                            ) {
-                                                Text("Run OCR", style = MaterialTheme.typography.labelLarge)
-                                            }
+                                            Icon(MScanIcons.OcrText, null, modifier = Modifier.size(19.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Run OCR for better analysis", style = MaterialTheme.typography.labelLarge)
                                         }
                                     }
                                 }
@@ -399,41 +427,45 @@ fun AiAssistantScreen(
                 }
             }
 
-            // Swipeable question chips
+            // Swipeable question chips (.chips)
             if (selectedDoc != null) {
                 item(key = "ai_chips") {
                     Column {
                         Text(
-                            text = "Suggested questions",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onBackground
+                            text = "Ask about this document",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 18.dp)
                         )
                         Spacer(Modifier.height(8.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 18.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             items(
                                 listOf(
                                     "What is this document about?",
-                                    "List key dates and totals",
-                                    "Summarize the main points",
+                                    "List the important dates.",
+                                    "Summarize the key points.",
                                     "What action items appear here?"
                                 )
                             ) { prompt ->
                                 Box(
                                     modifier = Modifier
-                                        .height(48.dp)
-                                        .clip(MScanRadii.SmallShape)
+                                        .height(44.dp)
+                                        .clip(MScanRadii.PillShape)
                                         .background(ext.glassSurface)
-                                        .border(1.dp, ext.glassBorder, MScanRadii.SmallShape)
+                                        .border(1.dp, ext.glassBorder, MScanRadii.PillShape)
                                         .alpha(if (canUseLiveAi) 1f else 0.45f)
                                         .pressScale(enabled = canUseLiveAi && !aiState.isAnswering) {
                                             viewModel.askAiAboutDocument(selectedDoc, prompt)
                                         }
-                                        .padding(horizontal = 14.dp),
+                                        .padding(horizontal = 16.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = prompt,
-                                        style = MaterialTheme.typography.labelMedium,
+                                        style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
@@ -442,41 +474,50 @@ fun AiAssistantScreen(
                     }
                 }
 
-                // Chat bubbles
+                // Chat bubbles (.msg.me / .msg.bot)
                 items(aiState.chatMessages, key = { it.id }) { msg ->
+                    val bubbleShape = if (msg.isUser) {
+                        RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 8.dp)
+                    } else {
+                        RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 8.dp, bottomEnd = 22.dp)
+                    }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp),
                         horizontalArrangement = if (msg.isUser) Arrangement.End else Arrangement.Start
                     ) {
                         GlassSurface(
-                            shape = MScanRadii.CardShape,
+                            shape = bubbleShape,
                             strong = !msg.isUser,
-                            fillColor = if (msg.isUser) ext.actionAccent else null,
-                            borderColor = if (msg.isUser) ext.actionAccent else null,
-                            shadowElevation = 4.dp,
-                            modifier = Modifier.fillMaxWidth(0.86f)
+                            fillColor = if (msg.isUser) ext.actionAccent else ext.glassSurfaceStrong,
+                            borderColor = if (msg.isUser) Color.Transparent else ext.glassBorder,
+                            shadowElevation = 6.dp,
+                            modifier = Modifier.fillMaxWidth(0.84f)
                         ) {
                             Text(
                                 text = msg.text,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = if (msg.isUser) ext.onActionAccent else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(14.dp)
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                             )
                         }
                     }
                 }
 
-                // Typing indicator bubble while answering
+                // Typing indicator bubble while answering (.msg.bot.dots)
                 if (aiState.isAnswering) {
                     item(key = "ai_typing") {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp),
                             horizontalArrangement = Arrangement.Start
                         ) {
                             GlassSurface(
-                                shape = MScanRadii.CardShape,
+                                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 8.dp, bottomEnd = 22.dp),
                                 strong = true,
-                                shadowElevation = 4.dp
+                                shadowElevation = 6.dp
                             ) {
                                 TypingIndicatorDots(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp))
                             }
@@ -486,47 +527,46 @@ fun AiAssistantScreen(
             }
         }
 
-        // Glass input bar — disabled with clear explanation whenever live AI is unavailable
+        // Orange-bordered floating glass input bar (.ask.glass)
         if (selectedDoc != null) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (liveAiDisabledReason != null) {
-                    GlassSurface(
-                        shape = MScanRadii.SmallShape,
-                        shadowElevation = 2.dp,
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MScanRadii.SmallShape)
+                            .background(ext.glassSurface)
+                            .border(1.dp, ext.glassBorder, MScanRadii.SmallShape)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = if (!isOnline) MScanIcons.WifiOff else MScanIcons.Lock,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = liveAiDisabledReason,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                        Icon(
+                            imageVector = if (!isOnline) MScanIcons.WifiOff else MScanIcons.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = liveAiDisabledReason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
 
                 GlassSurface(
-                    shape = MScanRadii.PillShape,
-                    strong = true,
-                    shadowElevation = 10.dp,
+                    shape = MScanRadii.IslandShape,
+                    strong = false,
+                    borderColor = ext.actionAccent.copy(alpha = 0.50f),
+                    borderWidth = 1.2.dp,
+                    shadowElevation = 14.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .alpha(if (canUseLiveAi) 1f else 0.58f)
@@ -534,21 +574,21 @@ fun AiAssistantScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                            .padding(start = 20.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp),
+                                .height(46.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {
                             if (questionInput.isEmpty()) {
                                 Text(
                                     text = if (canUseLiveAi) {
-                                        "Ask about ${selectedDoc.name}"
+                                        "Ask a question about ${selectedDoc.name}"
                                     } else {
-                                        "Chat disabled until live AI is connected"
+                                        "Add Gemini API key in Settings to chat"
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -565,17 +605,36 @@ fun AiAssistantScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 ),
                                 cursorBrush = SolidColor(ext.actionAccent),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(
+                                    onSend = {
+                                        if (canUseLiveAi && !aiState.isAnswering && questionInput.isNotBlank()) {
+                                            viewModel.askAiAboutDocument(selectedDoc, questionInput)
+                                            questionInput = ""
+                                        }
+                                    }
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("ai_chat_input_field")
                             )
                         }
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(8.dp))
                         val canSend = canUseLiveAi && !aiState.isAnswering && questionInput.isNotBlank()
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
-                                .clip(MScanRadii.PillShape)
+                                .size(46.dp)
+                                .then(
+                                    if (canSend) {
+                                        Modifier.shadow(
+                                            elevation = 10.dp,
+                                            shape = CircleShape,
+                                            ambientColor = ext.actionAccent.copy(alpha = 0.45f),
+                                            spotColor = ext.actionAccent.copy(alpha = 0.45f)
+                                        )
+                                    } else Modifier
+                                )
+                                .clip(CircleShape)
                                 .background(
                                     if (canSend) ext.actionAccent
                                     else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
@@ -608,33 +667,31 @@ private fun SummaryTile(
     value: String,
     modifier: Modifier = Modifier
 ) {
-    GlassSurface(
-        shape = MScanRadii.SmallShape,
-        shadowElevation = 2.dp,
+    val ext = LocalMScanColors.current
+    Column(
         modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(ext.glassEdge)
+            .padding(14.dp)
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -654,36 +711,40 @@ private fun TypingIndicatorDots(modifier: Modifier = Modifier) {
     }
 
     val transition = rememberInfiniteTransition(label = "typing_dots")
-    val a1 by transition.animateFloat(
-        initialValue = 0.25f,
+    val d1 by transition.animateFloat(
+        initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(520), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(460), RepeatMode.Reverse),
         label = "d1"
     )
-    val a2 by transition.animateFloat(
-        initialValue = 0.25f,
+    val d2 by transition.animateFloat(
+        initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(520, delayMillis = 160), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(460, delayMillis = 150), RepeatMode.Reverse),
         label = "d2"
     )
-    val a3 by transition.animateFloat(
-        initialValue = 0.25f,
+    val d3 by transition.animateFloat(
+        initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(520, delayMillis = 320), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(460, delayMillis = 300), RepeatMode.Reverse),
         label = "d3"
     )
 
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        listOf(a1, a2, a3).forEach { alpha ->
+        listOf(d1, d2, d3).forEach { t ->
             Box(
                 modifier = Modifier
                     .size(7.dp)
+                    .graphicsLayer {
+                        translationY = -t * 10f
+                        alpha = 1f - t * 0.5f
+                    }
                     .clip(CircleShape)
-                    .background(ext.actionAccent.copy(alpha = alpha))
+                    .background(ext.navInactiveIcon)
             )
         }
     }

@@ -255,16 +255,26 @@ fun PdfReaderScreen(
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.size(48.dp)
+                    GlassSurface(
+                        shape = MScanRadii.PillShape,
+                        strong = false,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .padding(start = 6.dp, end = 8.dp)
+                            .size(44.dp)
+                            .pressScale(onClick = onBack)
                     ) {
-                        Icon(
-                            imageVector = MScanIcons.ArrowBack,
-                            contentDescription = "Back",
-                            tint = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.size(21.dp)
-                        )
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = MScanIcons.ArrowBack,
+                                contentDescription = "Back",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -750,11 +760,11 @@ fun PdfReaderScreen(
             }
         }
 
-        // Spacious 3-action floating pill bottom dock: OCR (hidden for TXT files), Ask AI, Export — zero truncation on any screen width
+        // Floating glass bottom dock matching HTML .dock (32dp radius, vertical icon-above-label orange actions)
         AnimatedVisibility(
             visible = !isFullScreen && !isTypingEditMode && doc != null,
             enter = if (reducedMotion) fadeIn(tween(80)) else slideInVertically(
-                animationSpec = tween(240, easing = ViewerEasing),
+                animationSpec = tween(260, easing = ViewerEasing),
                 initialOffsetY = { it + 32 }
             ) + fadeIn(tween(180)),
             exit = if (reducedMotion) fadeOut(tween(80)) else slideOutVertically(
@@ -763,27 +773,27 @@ fun PdfReaderScreen(
             ) + fadeOut(tween(140)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = 14.dp, vertical = 14.dp)
         ) {
             val d = doc ?: return@AnimatedVisibility
             GlassSurface(
-                shape = MScanRadii.PillShape,
-                strong = true,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(32.dp),
+                strong = false,
                 fillColor = ext.navIslandSurface,
                 borderColor = ext.navIslandBorder,
                 shadowElevation = 18.dp,
                 modifier = Modifier
-                    .widthIn(max = 400.dp)
+                    .widthIn(max = 410.dp)
                     .fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Hide OCR automatically for files that are already text; offer Edit text instead
+                    // Hide OCR automatically for files that are already text; offer Edit instead
                     if (!isTextFile) {
                         ViewerDockAction(
                             icon = MScanIcons.OcrText,
@@ -809,9 +819,8 @@ fun PdfReaderScreen(
                         icon = MScanIcons.Sparkle,
                         label = "Ask AI",
                         tag = "reader_ai_btn",
-                        highlighted = true,
                         onClick = { onOpenAi(d.id) },
-                        modifier = Modifier.weight(1.15f)
+                        modifier = Modifier.weight(1f)
                     )
 
                     ViewerDockAction(
@@ -832,33 +841,30 @@ private fun ViewerDockAction(
     icon: ImageVector,
     label: String,
     tag: String,
-    highlighted: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalMScanColors.current
-    Row(
+    Column(
         modifier = modifier
-            .height(48.dp)
-            .clip(MScanRadii.PillShape)
-            .background(if (highlighted) ext.actionAccent else Color.Transparent)
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
             .pressScale(onClick = onClick)
-            .padding(horizontal = 10.dp)
+            .padding(vertical = 10.dp, horizontal = 4.dp)
             .testTag(tag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (highlighted) ext.onActionAccent else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(18.dp)
+            tint = ext.actionAccent,
+            modifier = Modifier.size(22.dp)
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (highlighted) ext.onActionAccent else MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.labelMedium,
+            color = ext.actionAccent,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis
