@@ -31,22 +31,72 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "::error::Android SDK directory not found at $SDK_ROOT"
+            exit 1
+          fi
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Installing Android command-line tools..."
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "${RUNNER_TEMP}/cmdline-tools.zip"
+            unzip -q -o "${RUNNER_TEMP}/cmdline-tools.zip" -d "${RUNNER_TEMP}/cmdline-tools-extract"
+            rm -rf "$SDK_ROOT/cmdline-tools/latest"
+            mv "${RUNNER_TEMP}/cmdline-tools-extract/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            rm -rf "${RUNNER_TEMP}/cmdline-tools.zip" "${RUNNER_TEMP}/cmdline-tools-extract"
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          chmod +x "$SDKMANAGER"
+          echo "Using sdkmanager: $SDKMANAGER"
+
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platform-tools" \
+            "platforms;android-36" \
+            "platforms;android-36.1" \
+            "build-tools;36.0.0"
+          SDK_STATUS=$?
+          set -o pipefail
+          if [ "$SDK_STATUS" -ne 0 ]; then
+            echo "::error::sdkmanager failed with exit code $SDK_STATUS"
+            exit "$SDK_STATUS"
+          fi
+
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
 
       - name: Configure Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
 
-      - name: Ensure Gradle wrapper is executable
+      - name: Resolve Gradle command
+        shell: bash
         run: |
-          if [ -f ./gradlew ]; then
+          if [ -f ./gradlew ] && [ -f ./gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x ./gradlew
+            echo "GRADLE_CMD=./gradlew" >> "$GITHUB_ENV"
+            echo "Using Gradle wrapper: ./gradlew"
+          else
+            echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
+            echo "Gradle wrapper files not found; falling back to system gradle"
           fi
 
       - name: Prepare CI debug keystore for unit tests and preview builds
@@ -125,7 +175,7 @@ jobs:
 
       - name: Run unit tests
         run: |
-          ./gradlew :app:testDebugUnitTest \
+          "${GRADLE_CMD}" :app:testDebugUnitTest \
             --tests "com.example.SemanticVersionTest" \
             --tests "com.example.GitHubReleaseParserTest" \
             --tests "com.example.ApkVerifierTest" \
@@ -145,7 +195,7 @@ jobs:
           chmod 600 "${RUNNER_TEMP}/mscan-release.jks"
 
           KEYSTORE_PATH="${RUNNER_TEMP}/mscan-release.jks" \
-            ./gradlew :app:assembleRelease --stacktrace
+            "${GRADLE_CMD}" :app:assembleRelease --stacktrace
 
           TAG="${{ steps.meta.outputs.tag }}"
           BUILD_TOOLS_DIR="$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)"
@@ -187,7 +237,7 @@ jobs:
         if: steps.meta.outputs.has_release_secrets != 'true'
         id: build_preview
         run: |
-          ./gradlew :app:assembleDebug --stacktrace
+          "${GRADLE_CMD}" :app:assembleDebug --stacktrace
 
           TAG="${{ steps.meta.outputs.release_tag }}"
           BUILD_TOOLS_DIR="$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)"
@@ -226,6 +276,7 @@ jobs:
           make_latest: ${{ steps.meta.outputs.is_prerelease != 'true' && 'true' || 'false' }}
           generate_release_notes: true
           fail_on_unmatched_files: true
+          overwrite_files: true
           files: |
             release-dist/*.apk
             release-dist/*-sha256.txt
