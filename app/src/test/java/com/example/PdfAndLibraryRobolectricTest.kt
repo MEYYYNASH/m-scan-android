@@ -290,4 +290,16 @@ class PdfAndLibraryRobolectricTest {
         imgFile.delete()
         outPdf.delete()
     }
+
+    @Test
+    fun `MScanAppViewModel marks isLibraryLoaded ready on cold start without activeDocuments UI collector`() {
+        val app = context.applicationContext as android.app.Application
+        val vm = com.example.ui.MScanAppViewModel(app)
+        val deadline = System.currentTimeMillis() + 5000L
+        while (!vm.isLibraryLoaded.value && System.currentTimeMillis() < deadline) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(25)
+        }
+        assertTrue(vm.isLibraryLoaded.value)
+    }
 }

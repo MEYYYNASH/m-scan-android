@@ -58,7 +58,6 @@ import com.example.ui.components.UpdateVerificationDialog
 import com.example.ui.files.FilesScreen
 import com.example.ui.home.HomeScreen
 import com.example.ui.ocr.OcrScreen
-import com.example.ui.onboarding.OnboardingScreen
 import com.example.ui.onboarding.SplashScreen
 import com.example.ui.pdf.PdfReaderScreen
 import com.example.ui.pdf.PdfStudioScreen
@@ -71,7 +70,6 @@ import kotlinx.coroutines.launch
 
 object MScanRoutes {
     const val MAIN_TABS = "main_tabs"
-    const val ONBOARDING = "onboarding"
     const val HOME = "home"
     const val SEARCH = "search"
     const val SCANNER = "scanner?photoImport={photoImport}"
@@ -189,11 +187,6 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
             isAppReady = isLibraryLoaded,
             onSplashFinished = { splashCompleted = true }
         )
-        return
-    }
-
-    if (!prefs.hasCompletedOnboarding) {
-        OnboardingScreen(onFinished = { viewModel.completeOnboarding() })
         return
     }
 

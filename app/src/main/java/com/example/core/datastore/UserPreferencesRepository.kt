@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -12,7 +13,9 @@ import com.example.BuildConfig
 import com.example.ui.theme.MScanThemePreset
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
 private val Context.mScanDataStore: DataStore<Preferences> by preferencesDataStore(name = "mscan_prefs")
 
@@ -61,7 +64,11 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check")
     }
 
-    val preferencesFlow: Flow<UserPreferences> = context.mScanDataStore.data.map { prefs ->
+    val preferencesFlow: Flow<UserPreferences> = context.mScanDataStore.data
+        .catch { err ->
+            if (err is IOException) emit(emptyPreferences()) else throw err
+        }
+        .map { prefs ->
         UserPreferences(
             hasCompletedOnboarding = prefs[Keys.ONBOARDING_DONE] ?: false,
             userName = prefs[Keys.USER_NAME] ?: "Mey Astra",

@@ -77,7 +77,7 @@ fun SplashScreen(
 ) {
     val ext = LocalMScanColors.current
     val reducedMotion = LocalReducedMotion.current
-    val latestReady by rememberUpdatedState(isAppReady)
+    val currentOnSplashFinished by rememberUpdatedState(onSplashFinished)
 
     val bgColor = if (ext.isDark) MScanInk else MScanPaper
     val strokeColor = if (ext.isDark) MScanPaper else MScanInk
@@ -159,9 +159,9 @@ fun SplashScreen(
         introFinished = true
     }
 
-    LaunchedEffect(introFinished, latestReady) {
-        if (introFinished && latestReady) {
-            onSplashFinished()
+    LaunchedEffect(introFinished, isAppReady) {
+        if (introFinished && isAppReady) {
+            currentOnSplashFinished()
         }
     }
 

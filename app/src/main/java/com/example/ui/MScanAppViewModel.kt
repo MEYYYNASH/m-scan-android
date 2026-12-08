@@ -196,7 +196,10 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     val maskedApiKey: StateFlow<String?> = _maskedApiKey.asStateFlow()
 
     private val _isLibraryLoaded = MutableStateFlow(false)
-    val isLibraryLoaded: StateFlow<Boolean> = _isLibraryLoaded.asStateFlow()
+    private val _isPreferencesLoaded = MutableStateFlow(false)
+    val isLibraryLoaded: StateFlow<Boolean> = combine(_isLibraryLoaded, _isPreferencesLoaded) { lib, prefsLoaded ->
+        lib && prefsLoaded
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     private val _topIsland = MutableStateFlow(TopIslandState())
     val topIsland: StateFlow<TopIslandState> = _topIsland.asStateFlow()
@@ -205,11 +208,12 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
     val preferences: StateFlow<UserPreferences> = preferencesRepository.preferencesFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferences())
+        .onEach { _isPreferencesLoaded.value = true }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
 
     val activeDocuments: StateFlow<List<DocumentEntity>> = repository.activeDocuments
         .onEach { _isLibraryLoaded.value = true }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val scannedDocuments: StateFlow<List<DocumentEntity>> = repository.scannedDocuments
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -330,7 +334,11 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
 
     init {
         viewModelScope.launch {
-            repository.ensureDefaultFolders()
+            try {
+                repository.ensureDefaultFolders()
+            } finally {
+                _isLibraryLoaded.value = true
+            }
         }
         UpdateCheckWorker.schedulePeriodicCheck(application)
         viewModelScope.launch {
@@ -388,11 +396,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         emitIsland(TopIslandKind.SAVED, msg)
     }
 
-    // --- Onboarding, Themes & API Key ---
-    fun completeOnboarding() {
-        viewModelScope.launch { preferencesRepository.setOnboardingCompleted(true) }
-    }
-
+    // --- Themes & API Key ---
     fun updateUserName(name: String) {
         viewModelScope.launch { preferencesRepository.setUserName(name) }
     }
