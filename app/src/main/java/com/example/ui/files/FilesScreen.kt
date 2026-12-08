@@ -4,11 +4,16 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,12 +31,15 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,10 +64,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.core.database.DocumentEntity
 import com.example.core.database.DocumentFileType
+import com.example.core.database.FolderWithStats
 import com.example.core.database.TagMetadata
 import com.example.core.storage.DocumentStorageManager
 import com.example.ui.MScanAppViewModel
@@ -75,6 +85,8 @@ import com.example.ui.components.MScanIcons
 import com.example.ui.components.StaggeredReveal
 import com.example.ui.components.pressScale
 import com.example.ui.theme.LocalMScanColors
+import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.MScanMotion
 import com.example.ui.theme.MScanRadii
 import java.io.File
 import java.text.SimpleDateFormat
@@ -130,6 +142,7 @@ fun FilesScreen(
     var selectionMode by remember { mutableStateOf(false) }
     val selectedIds = remember { mutableStateListOf<Long>() }
 
+    var showFilterSheet by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     var renameDoc by remember { mutableStateOf<DocumentEntity?>(null) }
@@ -408,14 +421,29 @@ fun FilesScreen(
             }
         }
 
-        // Folder filter pills: All files, Scans, OCR History, Project Files, My Scans, custom folders, Trash
+        val activeFilterCount = (if (selectedFolderId != null) 1 else 0) +
+            (if (typeFilter != null) 1 else 0) +
+            (if (selectedTagFilter != null) 1 else 0)
+
+        // Single calm scope bar: Filter trigger + clean segmented views (no 3-row pill clutter)
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            item(key = "folder_all") {
+            if (!showTrash && !showOcrHistory) {
+                item(key = "open_filters") {
+                    LibraryFilterChip(
+                        label = if (activeFilterCount > 0) "Filters · $activeFilterCount" else "Filter",
+                        selected = activeFilterCount > 0,
+                        onClick = { showFilterSheet = true },
+                        modifier = Modifier.testTag("files_filter_button")
+                    )
+                }
+            }
+            item(key = "scope_all") {
                 LibraryFilterChip(
-                    label = "All files",
+                    label = "All",
                     selected = !showTrash && !showScansOnly && !showOcrHistory && selectedFolderId == null,
                     onClick = {
                         showTrash = false
@@ -425,9 +453,10 @@ fun FilesScreen(
                     }
                 )
             }
-            item(key = "folder_scans") {
+            item(key = "scope_scans") {
+                val label = if (scannedDocs.isNotEmpty()) "Scans (${scannedDocs.size})" else "Scans"
                 LibraryFilterChip(
-                    label = "Scans (${scannedDocs.size})",
+                    label = label,
                     selected = showScansOnly,
                     onClick = {
                         showTrash = false
@@ -437,9 +466,10 @@ fun FilesScreen(
                     }
                 )
             }
-            item(key = "folder_ocr_history") {
+            item(key = "scope_ocr_history") {
+                val label = if (recentOcrHistory.isNotEmpty()) "OCR (${recentOcrHistory.size})" else "OCR"
                 LibraryFilterChip(
-                    label = "OCR History (${recentOcrHistory.size})",
+                    label = label,
                     selected = showOcrHistory,
                     onClick = {
                         showTrash = false
@@ -449,21 +479,10 @@ fun FilesScreen(
                     }
                 )
             }
-            items(orderedFolders, key = { it.id }) { folder ->
+            item(key = "scope_trash") {
+                val label = if (trashedDocs.isNotEmpty()) "Trash (${trashedDocs.size})" else "Trash"
                 LibraryFilterChip(
-                    label = "${folder.name} (${folder.documentCount})",
-                    selected = !showTrash && !showScansOnly && !showOcrHistory && selectedFolderId == folder.id,
-                    onClick = {
-                        showTrash = false
-                        showScansOnly = false
-                        showOcrHistory = false
-                        selectedFolderId = folder.id
-                    }
-                )
-            }
-            item(key = "folder_trash") {
-                LibraryFilterChip(
-                    label = "Trash (${trashedDocs.size})",
+                    label = label,
                     selected = showTrash,
                     onClick = {
                         showTrash = true
@@ -475,66 +494,57 @@ fun FilesScreen(
             }
         }
 
-        // Type filter pills
-        if (!showTrash && !showOcrHistory) {
+        // Compact active-filter summary strip shown ONLY when user narrows by folder, type, or tag
+        if (!showTrash && !showOcrHistory && activeFilterCount > 0) {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                item(key = "ft_all") {
-                    LibraryFilterChip(
-                        label = "All types",
-                        selected = typeFilter == null,
-                        onClick = { typeFilter = null }
-                    )
-                }
-                listOf(
-                    DocumentFileType.PDF,
-                    DocumentFileType.JPG,
-                    DocumentFileType.PNG,
-                    DocumentFileType.TXT
-                ).forEach { ft ->
-                    item(key = "ft_${ft.name}") {
+                selectedFolderId?.let { fId ->
+                    val folderName = orderedFolders.firstOrNull { it.id == fId }?.name ?: "Folder"
+                    item(key = "active_folder") {
                         LibraryFilterChip(
-                            label = ft.label,
-                            selected = typeFilter == ft,
-                            onClick = { typeFilter = if (typeFilter == ft) null else ft }
+                            label = "$folderName ×",
+                            selected = true,
+                            onClick = { selectedFolderId = null }
                         )
                     }
                 }
-            }
-
-            Spacer(Modifier.height(6.dp))
-
-            // Metadata tag filter pills
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.testTag("files_tag_filter_row")
-            ) {
-                item(key = "tag_all") {
-                    LibraryFilterChip(
-                        label = "All tags",
-                        selected = selectedTagFilter == null,
-                        onClick = { selectedTagFilter = null }
-                    )
+                typeFilter?.let { ft ->
+                    item(key = "active_type") {
+                        LibraryFilterChip(
+                            label = "${ft.label} ×",
+                            selected = true,
+                            onClick = { typeFilter = null }
+                        )
+                    }
                 }
-                items(libraryTagsForFilter, key = { "tag_filter_${TagMetadata.normalizedKey(it)}" }) { tag ->
-                    val tagCount = activeDocs.count { TagMetadata.matchesTag(it.tags, tag) }
-                    val chipLabel = if (tagCount > 0) "#$tag ($tagCount)" else "#$tag"
-                    val isSelected = selectedTagFilter.equals(tag, ignoreCase = true)
-                    LibraryFilterChip(
-                        label = chipLabel,
-                        selected = isSelected,
+                selectedTagFilter?.let { tag ->
+                    item(key = "active_tag") {
+                        LibraryFilterChip(
+                            label = "#$tag ×",
+                            selected = true,
+                            onClick = { selectedTagFilter = null }
+                        )
+                    }
+                }
+                item(key = "clear_all_filters") {
+                    TextButton(
                         onClick = {
-                            selectedTagFilter = if (isSelected) null else tag
-                        }
-                    )
+                            selectedFolderId = null
+                            typeFilter = null
+                            selectedTagFilter = null
+                        },
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text("Clear", color = ext.actionAccent, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
         if (!isLibraryLoaded) {
             LazyColumn(
@@ -765,7 +775,10 @@ fun FilesScreen(
                     val isSel = doc.id in selectedIds
                     DocumentItemCard(
                         document = doc,
-                        modifier = Modifier.animateItem(),
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = tween(MScanMotion.SaveItemDurationMs),
+                            placementSpec = tween(MScanMotion.SaveItemDurationMs)
+                        ),
                         isSelected = isSel,
                         selectionMode = selectionMode,
                         onClick = {
@@ -920,35 +933,195 @@ fun FilesScreen(
             }
         )
     }
+    if (showFilterSheet) {
+        LibraryFilterDialog(
+            folders = orderedFolders,
+            selectedFolderId = selectedFolderId,
+            typeFilter = typeFilter,
+            availableTags = libraryTagsForFilter,
+            selectedTagFilter = selectedTagFilter,
+            onSelectFolder = {
+                selectedFolderId = it
+                showTrash = false
+                showScansOnly = false
+                showOcrHistory = false
+            },
+            onSelectType = { typeFilter = it },
+            onSelectTag = { selectedTagFilter = it },
+            onClearAll = {
+                selectedFolderId = null
+                typeFilter = null
+                selectedTagFilter = null
+            },
+            onDismiss = { showFilterSheet = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LibraryFilterDialog(
+    folders: List<FolderWithStats>,
+    selectedFolderId: Long?,
+    typeFilter: DocumentFileType?,
+    availableTags: List<String>,
+    selectedTagFilter: String?,
+    onSelectFolder: (Long?) -> Unit,
+    onSelectType: (DocumentFileType?) -> Unit,
+    onSelectTag: (String?) -> Unit,
+    onClearAll: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val ext = LocalMScanColors.current
+    Dialog(onDismissRequest = onDismiss) {
+        GlassSurface(
+            shape = MScanRadii.CardShape,
+            strong = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("files_filter_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Filter library", style = MaterialTheme.typography.titleLarge)
+                    TextButton(
+                        onClick = onClearAll,
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text("Reset", color = ext.actionAccent)
+                    }
+                }
+
+                Text("Folders", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LibraryFilterChip(
+                        label = "All folders",
+                        selected = selectedFolderId == null,
+                        onClick = { onSelectFolder(null) }
+                    )
+                    folders.forEach { folder ->
+                        LibraryFilterChip(
+                            label = "${folder.name} (${folder.documentCount})",
+                            selected = selectedFolderId == folder.id,
+                            onClick = { onSelectFolder(folder.id) }
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = ext.glassBorder)
+
+                Text("File type", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LibraryFilterChip(
+                        label = "All types",
+                        selected = typeFilter == null,
+                        onClick = { onSelectType(null) }
+                    )
+                    listOf(
+                        DocumentFileType.PDF,
+                        DocumentFileType.JPG,
+                        DocumentFileType.PNG,
+                        DocumentFileType.TXT
+                    ).forEach { ft ->
+                        LibraryFilterChip(
+                            label = ft.label,
+                            selected = typeFilter == ft,
+                            onClick = { onSelectType(if (typeFilter == ft) null else ft) }
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = ext.glassBorder)
+
+                Text("Tags", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.testTag("files_tag_filter_row")
+                ) {
+                    LibraryFilterChip(
+                        label = "All tags",
+                        selected = selectedTagFilter == null,
+                        onClick = { onSelectTag(null) }
+                    )
+                    availableTags.forEach { tag ->
+                        val isSel = selectedTagFilter.equals(tag, ignoreCase = true)
+                        LibraryFilterChip(
+                            label = "#$tag",
+                            selected = isSel,
+                            onClick = { onSelectTag(if (isSel) null else tag) }
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = onDismiss,
+                    shape = MScanRadii.PillShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ext.actionAccent,
+                        contentColor = ext.onActionAccent
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Text("Done", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+    }
 }
 
 @Composable
 private fun LibraryFilterChip(
     label: String,
     selected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val ext = LocalMScanColors.current
     Box(
-        modifier = Modifier
-            .height(44.dp)
-            .clip(MScanRadii.PillShape)
-            .background(if (selected) ext.selectedTint else ext.glassSurface)
-            .border(
-                width = 1.dp,
-                color = if (selected) Color.Transparent else ext.glassBorder,
-                shape = MScanRadii.PillShape
-            )
-            .pressScale(onClick = onClick)
-            .padding(horizontal = 16.dp),
+        modifier = modifier
+            .height(48.dp)
+            .pressScale(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (selected) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1
-        )
+        Box(
+            modifier = Modifier
+                .height(38.dp)
+                .clip(MScanRadii.PillShape)
+                .background(if (selected) ext.selectedTint else ext.glassSurface)
+                .border(
+                    width = 1.dp,
+                    color = if (selected) ext.actionAccent.copy(alpha = 0.45f) else ext.glassBorder,
+                    shape = MScanRadii.PillShape
+                )
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+        }
     }
 }
 

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <!-- Signal orange rounded square app icon variant -->
+    <path
+        android:fillColor="#FF5A36"
+        android:pathData="M24,0 H96 A24,24 0 0,1 120,24 V96 A24,24 0 0,1 96,120 H24 A24,24 0 0,1 0,96 V24 A24,24 0 0,1 24,0 Z" />
+    <!-- Centered Ink document mark at ~64% size -->
+    <group
+        android:translateX="21.6"
+        android:translateY="21.6"
+        android:scaleX="0.64"
+        android:scaleY="0.64">
+        <path
+            android:fillColor="#111827"
+            android:pathData="M72,14 L94,36 H72 Z" />
+        <path
+            android:strokeColor="#111827"
+            android:strokeWidth="6.5"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M72,14 H30 V106 H94 V36 L72,14" />
+        <path
+            android:strokeColor="#111827"
+            android:strokeWidth="6.5"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M44,86 V58 M44,68 a9,9 0 0,1 18,0 V86 M62,68 a9,9 0 0,1 18,0 V86" />
+    </group>
+</vector>

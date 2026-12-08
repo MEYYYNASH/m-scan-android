@@ -51,34 +51,37 @@ object MScanSpacing {
 }
 
 object MScanMotion {
-    const val TabExitDurationMs = 110
-    const val TabEnterDurationMs = 240
+    const val TabExitDurationMs = 200
+    const val TabEnterDurationMs = 220
     const val TabEnterDelayMs = 0
-    const val TabDurationMs = 240
-    const val DetailDurationMs = 260
+    const val TabDurationMs = 220
+    const val DetailDurationMs = 240
     const val DetailPopDurationMs = 220
-    const val RevealDurationMs = 180
+    const val PressDurationMs = 120
+    const val CornerSnapDurationMs = 200
+    const val SaveItemDurationMs = 250
+    const val RevealDurationMs = 200
     const val RevealStaggerMs = 0
-    const val IslandAutoCollapseMs = 2600L
+    const val IslandAutoCollapseMs = 2400L
     const val PressScale = 0.96f
 
     fun <T> islandSpring() = spring<T>(
-        dampingRatio = 0.78f,
-        stiffness = 460f
+        dampingRatio = 0.88f,
+        stiffness = 480f
     )
 
     fun <T> menuSpring() = spring<T>(
-        dampingRatio = 0.80f,
+        dampingRatio = 0.88f,
         stiffness = 520f
     )
 
     fun <T> toggleSpring() = spring<T>(
-        dampingRatio = 0.68f,
+        dampingRatio = 0.82f,
         stiffness = 520f
     )
 
     fun <T> popSpring() = spring<T>(
-        dampingRatio = 0.58f,
+        dampingRatio = 0.78f,
         stiffness = 540f
     )
 }
@@ -108,7 +111,7 @@ data class MScanExtendedColors(
     val skeletonHighlight: Color,
     // Compatibility aliases
     val limeAccent: Color = selectedTint,
-    val limeSoftHeader: Color = selectedTint.copy(alpha = if (isDark) 0.42f else 0.78f),
+    val limeSoftHeader: Color = selectedTint.copy(alpha = if (isDark) 0.42f else 0.85f),
     val onLimeAccent: Color = onSelectedTint,
     val orangeHero: Color = actionAccent,
     val onOrangeHero: Color = onActionAccent,
@@ -132,71 +135,63 @@ private fun buildExtendedColors(
     selected: Color
 ): MScanExtendedColors {
     val onAction = accessibleContentColor(action)
-    val darkSelectedTint = blendColors(Color(0xFF191D16), selected, 0.24f)
+    val darkSelectedTint = blendColors(MScanSurfaceDark, action, 0.22f)
     val resolvedSelected = if (darkTheme) darkSelectedTint else selected
-    val onSelected = if (darkTheme) Color(0xFFF2F1EC) else accessibleContentColor(selected)
+    val onSelected = if (darkTheme) MScanPaper else accessibleContentColor(selected)
 
     return if (!darkTheme) {
-        val warmOrb1 = blendColors(action, Color(0xFFFFD4A8), 0.38f)
-        val warmOrb2 = blendColors(selected, Color(0xFFD5EB8E), 0.25f)
-        val warmOrb3 = blendColors(action, Color(0xFFFFE5CC), 0.62f)
         MScanExtendedColors(
             isDark = false,
             actionAccent = action,
             onActionAccent = onAction,
             selectedTint = resolvedSelected,
             onSelectedTint = onSelected,
-            // Authentic frosted glass matching HTML --glass (.55-.64) & --glass2 (.78-.86) with >=4.5:1 ink contrast
-            glassSurface = Color(0x9EFFFFFF),
-            glassSurfaceStrong = Color(0xDBFFFFFF),
-            glassBorder = Color(0xB8FFFFFF),
-            glassEdge = Color(0x141B1D1F),
-            glassTopHighlight = Color(0xCCFFFFFF),
-            glassShadow = Color(0x1C3C280A),
-            orbPrimary = warmOrb1.copy(alpha = 0.56f),
-            orbSecondary = warmOrb2.copy(alpha = 0.62f),
-            orbTertiary = warmOrb3.copy(alpha = 0.52f),
+            glassSurface = MScanSurfaceLight,
+            glassSurfaceStrong = MScanSurfaceLight,
+            glassBorder = MScanBorderLight,
+            glassEdge = MScanSurfaceVariantLight,
+            glassTopHighlight = MScanSurfaceLight,
+            glassShadow = Color(0x0D111827),
+            orbPrimary = Color.Transparent,
+            orbSecondary = Color.Transparent,
+            orbTertiary = Color.Transparent,
             verifiedGreen = MScanVerifiedLight,
             warningAmber = MScanWarningLight,
-            navIslandSurface = Color(0xB3FFFFFF),
-            navIslandBorder = Color(0xC8FFFFFF),
-            navInactiveIcon = Color(0xFF6C6F6B),
-            skeletonBase = Color(0xFFE8E6DD),
-            skeletonHighlight = Color(0xFFF4F3EC)
+            navIslandSurface = Color(0xFAFFFFFF),
+            navIslandBorder = MScanBorderLight,
+            navInactiveIcon = MScanMutedLight,
+            skeletonBase = Color(0xFFE2E8F0),
+            skeletonHighlight = Color(0xFFF1F5F9)
         )
     } else {
-        val darkOrb1 = blendColors(action, Color(0xFFFFB26B), 0.30f)
-        val darkOrb2 = blendColors(selected, Color(0xFFD5EB8E), 0.25f)
-        val darkOrb3 = blendColors(action, Color(0xFFFFD9B8), 0.45f)
         MScanExtendedColors(
             isDark = true,
             actionAccent = action,
             onActionAccent = onAction,
             selectedTint = resolvedSelected,
             onSelectedTint = onSelected,
-            // Translucent dark obsidian glass matching HTML dark --glass & --glass2
-            glassSurface = Color(0x99282B2A),
-            glassSurfaceStrong = Color(0xCC3C403E),
-            glassBorder = Color(0x21FFFFFF),
-            glassEdge = Color(0x17FFFFFF),
-            glassTopHighlight = Color(0x24FFFFFF),
-            glassShadow = Color(0x66000000),
-            orbPrimary = darkOrb1.copy(alpha = 0.22f),
-            orbSecondary = darkOrb2.copy(alpha = 0.18f),
-            orbTertiary = darkOrb3.copy(alpha = 0.18f),
+            glassSurface = MScanSurfaceDark,
+            glassSurfaceStrong = MScanSurfaceDark,
+            glassBorder = MScanBorderDark,
+            glassEdge = MScanSurfaceVariantDark,
+            glassTopHighlight = Color(0xFF283548),
+            glassShadow = Color(0x55000000),
+            orbPrimary = Color.Transparent,
+            orbSecondary = Color.Transparent,
+            orbTertiary = Color.Transparent,
             verifiedGreen = MScanVerifiedDark,
             warningAmber = MScanWarningDark,
-            navIslandSurface = Color(0xAD282B2A),
-            navIslandBorder = Color(0x24FFFFFF),
-            navInactiveIcon = Color(0xFF9A9D98),
-            skeletonBase = Color(0xFF252829),
-            skeletonHighlight = Color(0xFF323638)
+            navIslandSurface = Color(0xFA1E293B),
+            navIslandBorder = MScanBorderDark,
+            navInactiveIcon = MScanMutedDark,
+            skeletonBase = Color(0xFF1E293B),
+            skeletonHighlight = Color(0xFF334155)
         )
     }
 }
 
 val LocalMScanColors = staticCompositionLocalOf {
-    buildExtendedColors(darkTheme = false, action = MScanOrange, selected = MScanLime)
+    buildExtendedColors(darkTheme = false, action = MScanAccentOrange, selected = MScanLime)
 }
 
 val LocalReducedMotion = staticCompositionLocalOf { false }
@@ -234,7 +229,7 @@ fun MScanTheme(
     }
 
     val actionColor = if (themePreset == MScanThemePreset.CUSTOM) {
-        parseHexColor(customActionHex, MScanOrange)
+        parseHexColor(customActionHex, MScanAccentOrange)
     } else {
         themePreset.actionColor()
     }
@@ -252,43 +247,43 @@ fun MScanTheme(
         darkColorScheme(
             primary = actionColor,
             onPrimary = onAction,
-            primaryContainer = actionColor.copy(alpha = 0.22f),
-            onPrimaryContainer = MScanInkDark,
+            primaryContainer = actionColor.copy(alpha = 0.20f),
+            onPrimaryContainer = MScanPaper,
             secondary = selectedColor,
             onSecondary = onSelected,
-            secondaryContainer = selectedColor.copy(alpha = 0.22f),
-            onSecondaryContainer = MScanInkDark,
+            secondaryContainer = MScanSurfaceVariantDark,
+            onSecondaryContainer = MScanPaper,
             tertiary = selectedColor,
             onTertiary = onSelected,
             background = darkBg,
-            onBackground = MScanInkDark,
-            surface = Color(0xFF1A1D1F),
-            onSurface = MScanInkDark,
-            surfaceVariant = Color(0xFF24282B),
-            onSurfaceVariant = MScanInkSecondaryDark,
-            outline = Color(0xFF343A3E),
+            onBackground = MScanPaper,
+            surface = MScanSurfaceDark,
+            onSurface = MScanPaper,
+            surfaceVariant = MScanSurfaceVariantDark,
+            onSurfaceVariant = MScanMutedDark,
+            outline = MScanBorderDark,
             error = MScanErrorDark,
-            onError = MScanNearBlackDark
+            onError = MScanInk
         )
     } else {
         lightColorScheme(
             primary = actionColor,
             onPrimary = onAction,
             primaryContainer = actionColor.copy(alpha = 0.14f),
-            onPrimaryContainer = MScanInkLight,
+            onPrimaryContainer = MScanInk,
             secondary = selectedColor,
             onSecondary = onSelected,
-            secondaryContainer = selectedColor.copy(alpha = 0.72f),
-            onSecondaryContainer = MScanInkLight,
-            tertiary = MScanInkLight,
-            onTertiary = selectedColor,
+            secondaryContainer = selectedColor,
+            onSecondaryContainer = MScanInk,
+            tertiary = MScanInk,
+            onTertiary = MScanPaper,
             background = lightBg,
-            onBackground = MScanInkLight,
-            surface = Color(0xFFFFFFFF),
-            onSurface = MScanInkLight,
-            surfaceVariant = Color(0xFFECEBE4),
-            onSurfaceVariant = MScanInkSecondaryLight,
-            outline = Color(0xFFD9D8D0),
+            onBackground = MScanInk,
+            surface = MScanSurfaceLight,
+            onSurface = MScanInk,
+            surfaceVariant = MScanSurfaceVariantLight,
+            onSurfaceVariant = MScanMutedLight,
+            outline = MScanBorderLight,
             error = MScanErrorLight,
             onError = Color.White
         )

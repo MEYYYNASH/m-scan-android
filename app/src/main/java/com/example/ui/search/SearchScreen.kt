@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -211,62 +213,94 @@ fun SearchScreen(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
-        // File-type filter pills (All, PDF, JPG, PNG, TXT)
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp),
+        // Single calm compact filter bar (File Type dropdown + Metadata Tag dropdown + Clear)
+        var typeMenuOpen by remember { mutableStateOf(false) }
+        var tagMenuOpen by remember { mutableStateOf(false) }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            item(key = "type_all") {
+            Box {
                 SearchFilterTile(
-                    label = "All",
-                    selected = typeFilter == null,
-                    onClick = { typeFilter = null }
+                    label = typeFilter?.let { "Type: ${it.label} ▾" } ?: "All types ▾",
+                    selected = typeFilter != null,
+                    onClick = { typeMenuOpen = true }
                 )
-            }
-            listOf(
-                DocumentFileType.PDF,
-                DocumentFileType.JPG,
-                DocumentFileType.PNG,
-                DocumentFileType.TXT
-            ).forEach { ft ->
-                item(key = "type_${ft.name}") {
-                    SearchFilterTile(
-                        label = ft.label,
-                        selected = typeFilter == ft,
-                        onClick = { typeFilter = if (typeFilter == ft) null else ft }
+                DropdownMenu(
+                    expanded = typeMenuOpen,
+                    onDismissRequest = { typeMenuOpen = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("All types") },
+                        onClick = { typeFilter = null; typeMenuOpen = false }
                     )
+                    listOf(
+                        DocumentFileType.PDF,
+                        DocumentFileType.JPG,
+                        DocumentFileType.PNG,
+                        DocumentFileType.TXT
+                    ).forEach { ft ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = ft.label,
+                                    color = if (typeFilter == ft) ext.actionAccent else MaterialTheme.colorScheme.onSurface
+                                )
+                            },
+                            onClick = { typeFilter = ft; typeMenuOpen = false }
+                        )
+                    }
+                }
+            }
+
+            Box(modifier = Modifier.testTag("search_tag_filter_row")) {
+                SearchFilterTile(
+                    label = tagFilter?.let { "#$it ▾" } ?: "All tags ▾",
+                    selected = tagFilter != null,
+                    onClick = { tagMenuOpen = true }
+                )
+                DropdownMenu(
+                    expanded = tagMenuOpen,
+                    onDismissRequest = { tagMenuOpen = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("All tags") },
+                        onClick = { tagFilter = null; tagMenuOpen = false }
+                    )
+                    searchTags.forEach { tag ->
+                        val isSel = tagFilter.equals(tag, ignoreCase = true)
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "#$tag",
+                                    color = if (isSel) ext.actionAccent else MaterialTheme.colorScheme.onSurface
+                                )
+                            },
+                            onClick = { tagFilter = tag; tagMenuOpen = false }
+                        )
+                    }
+                }
+            }
+
+            if (typeFilter != null || tagFilter != null) {
+                TextButton(
+                    onClick = {
+                        typeFilter = null
+                        tagFilter = null
+                    },
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text("Reset", color = ext.actionAccent)
                 }
             }
         }
 
-        Spacer(Modifier.height(8.dp))
-
-        // Tag filter pills
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.testTag("search_tag_filter_row")
-        ) {
-            item(key = "stag_all") {
-                SearchFilterTile(
-                    label = "All tags",
-                    selected = tagFilter == null,
-                    onClick = { tagFilter = null }
-                )
-            }
-            items(searchTags, key = { "stag_${TagMetadata.normalizedKey(it)}" }) { tag ->
-                val isSelected = tagFilter.equals(tag, ignoreCase = true)
-                SearchFilterTile(
-                    label = "#$tag",
-                    selected = isSelected,
-                    onClick = { tagFilter = if (isSelected) null else tag }
-                )
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
         if (!isLibraryLoaded) {
             LazyColumn(
@@ -516,22 +550,28 @@ private fun SearchFilterTile(
     val ext = LocalMScanColors.current
     Box(
         modifier = Modifier
-            .height(44.dp)
-            .clip(MScanRadii.PillShape)
-            .background(if (selected) ext.selectedTint else ext.glassSurface)
-            .border(
-                width = 1.dp,
-                color = if (selected) Color.Transparent else ext.glassBorder,
-                shape = MScanRadii.PillShape
-            )
-            .pressScale(onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .height(48.dp)
+            .pressScale(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (selected) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface
-        )
+        Box(
+            modifier = Modifier
+                .height(38.dp)
+                .clip(MScanRadii.PillShape)
+                .background(if (selected) ext.selectedTint else ext.glassSurface)
+                .border(
+                    width = 1.dp,
+                    color = if (selected) ext.actionAccent.copy(alpha = 0.45f) else ext.glassBorder,
+                    shape = MScanRadii.PillShape
+                )
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface
+            )
+        }
     }
 }

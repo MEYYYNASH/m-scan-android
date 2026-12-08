@@ -145,13 +145,7 @@ fun ProfileSettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_mscan_icon),
-                            contentDescription = "M-Scan logo",
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
-                        )
+                        com.example.ui.components.MScanAppBadge(size = 60.dp)
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -160,7 +154,7 @@ fun ProfileSettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "M-Scan v${viewModel.installedVersionName}, by Mey Astra",
+                                text = "m-scan v${viewModel.installedVersionName}, by Mey Astra",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

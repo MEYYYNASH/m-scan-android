@@ -5,32 +5,44 @@ import androidx.compose.ui.graphics.luminance
 import kotlin.math.max
 import kotlin.math.min
 
-// M-Scan Core Glass Brand Tokens
-val MScanOrange = Color(0xFFFF7A1A)
-val MScanOrangeDeep = Color(0xFFD95B00)
-val MScanLime = Color(0xFFE4F1B4)
-val MScanLimeDark = Color(0xFFCDE283)
+// m-scan Core Editorial Brand Tokens
+val MScanInk = Color(0xFF111827)
+val MScanPaper = Color(0xFFF8FAFC)
+val MScanAccentOrange = Color(0xFFFF5A36)
+val MScanMutedLight = Color(0xFF475569)
+val MScanMutedDark = Color(0xFF94A3B8)
 
-// Light & Dark Base Canvas Tokens
-val MScanCreamLight = Color(0xFFF6F5EF)
-val MScanNearBlackDark = Color(0xFF111314)
+// Crisp Hairline Borders & Elevated Surfaces
+val MScanSurfaceLight = Color(0xFFFFFFFF)
+val MScanSurfaceVariantLight = Color(0xFFF1F5F9)
+val MScanBorderLight = Color(0xFFE2E8F0)
 
-// High-Contrast Text Tokens (>= 4.5:1 on glass surfaces)
-val MScanInkLight = Color(0xFF17191A)
-val MScanInkSecondaryLight = Color(0xFF4F5459)
-val MScanInkDark = Color(0xFFF4F5F2)
-val MScanInkSecondaryDark = Color(0xFFB3B8BC)
+val MScanSurfaceDark = Color(0xFF1E293B)
+val MScanSurfaceVariantDark = Color(0xFF293548)
+val MScanBorderDark = Color(0xFF334155)
 
-// Semantic Status Colors
-val MScanVerifiedLight = Color(0xFF0F8A5F)
-val MScanVerifiedDark = Color(0xFF4ADE80)
-val MScanErrorLight = Color(0xFFCC2B2B)
-val MScanErrorDark = Color(0xFFFF6B6B)
+// Compatibility aliases preserving downstream references while enforcing clean Ink/Paper/Orange palette
+val MScanOrange = MScanAccentOrange
+val MScanOrangeDeep = Color(0xFFD93F1E)
+val MScanLime = Color(0xFFFFEDE8)
+val MScanLimeDark = Color(0xFFFFD8CF)
+val MScanCreamLight = MScanPaper
+val MScanNearBlackDark = MScanInk
+val MScanInkLight = MScanInk
+val MScanInkSecondaryLight = MScanMutedLight
+val MScanInkDark = MScanPaper
+val MScanInkSecondaryDark = MScanMutedDark
+
+// Semantic Status Colors (>= 4.5:1 accessible)
+val MScanVerifiedLight = Color(0xFF0F766E)
+val MScanVerifiedDark = Color(0xFF34D399)
+val MScanErrorLight = Color(0xFFDC2626)
+val MScanErrorDark = Color(0xFFF87171)
 val MScanWarningLight = Color(0xFFB45309)
 val MScanWarningDark = Color(0xFFFBBF24)
 
 /**
- * Five curated M-Scan themes plus full Custom color theme support.
+ * Curated m-scan themes plus Custom color theme support.
  */
 enum class MScanThemePreset(
     val displayName: String,
@@ -41,58 +53,58 @@ enum class MScanThemePreset(
     val darkBgHex: String
 ) {
     CITRUS_GLASS(
-        displayName = "Citrus glass",
-        subtitle = "Signature orange & lime",
-        actionHex = "#FF7A1A",
-        selectedHex = "#E4F1B4",
-        lightBgHex = "#F6F5EF",
-        darkBgHex = "#111314"
+        displayName = "m-scan Editorial",
+        subtitle = "Ink, paper & signal orange",
+        actionHex = "#FF5A36",
+        selectedHex = "#FFEDE8",
+        lightBgHex = "#F8FAFC",
+        darkBgHex = "#111827"
     ),
     EMBER_SAGE(
-        displayName = "Ember sage",
-        subtitle = "Terracotta & soft sage",
-        actionHex = "#E4572E",
-        selectedHex = "#D8EDD5",
-        lightBgHex = "#F7F4EE",
-        darkBgHex = "#131412"
+        displayName = "Warm Folio",
+        subtitle = "Signal orange & stone",
+        actionHex = "#EA580C",
+        selectedHex = "#FFEDD5",
+        lightBgHex = "#F8FAFC",
+        darkBgHex = "#111827"
     ),
     AMBER_PINE(
-        displayName = "Amber pine",
-        subtitle = "Warm amber & pine mist",
-        actionHex = "#D97706",
-        selectedHex = "#D4ECE5",
-        lightBgHex = "#F4F6F1",
-        darkBgHex = "#101414"
+        displayName = "Slate Sage",
+        subtitle = "Deep teal & slate paper",
+        actionHex = "#0F766E",
+        selectedHex = "#CCFBF1",
+        lightBgHex = "#F8FAFC",
+        darkBgHex = "#111827"
     ),
     COBALT_MIST(
-        displayName = "Cobalt mist",
-        subtitle = "Crisp cobalt & sky tint",
+        displayName = "Cobalt Ledger",
+        subtitle = "Precision blue & cool paper",
         actionHex = "#2563EB",
-        selectedHex = "#DCEBFE",
-        lightBgHex = "#F3F5FA",
-        darkBgHex = "#0F1218"
+        selectedHex = "#DBEAFE",
+        lightBgHex = "#F8FAFC",
+        darkBgHex = "#111827"
     ),
     PLUM_GOLD(
-        displayName = "Plum gold",
-        subtitle = "Velvet plum & champagne",
-        actionHex = "#8B3DFF",
-        selectedHex = "#F1E5BA",
-        lightBgHex = "#F7F4FA",
-        darkBgHex = "#141118"
+        displayName = "Ink Archive",
+        subtitle = "Monochrome ink & slate",
+        actionHex = "#334155",
+        selectedHex = "#E2E8F0",
+        lightBgHex = "#F8FAFC",
+        darkBgHex = "#111827"
     ),
     CUSTOM(
         displayName = "Custom",
-        subtitle = "Your accent & glass tint",
-        actionHex = "#FF7A1A",
-        selectedHex = "#E4F1B4",
-        lightBgHex = "#F6F5EF",
-        darkBgHex = "#111314"
+        subtitle = "Your accent & surface tint",
+        actionHex = "#FF5A36",
+        selectedHex = "#FFEDE8",
+        lightBgHex = "#F8FAFC",
+        darkBgHex = "#111827"
     );
 
-    fun actionColor(): Color = parseHexColor(actionHex, MScanOrange)
+    fun actionColor(): Color = parseHexColor(actionHex, MScanAccentOrange)
     fun selectedColor(): Color = parseHexColor(selectedHex, MScanLime)
-    fun lightBackground(): Color = parseHexColor(lightBgHex, MScanCreamLight)
-    fun darkBackground(): Color = parseHexColor(darkBgHex, MScanNearBlackDark)
+    fun lightBackground(): Color = parseHexColor(lightBgHex, MScanPaper)
+    fun darkBackground(): Color = parseHexColor(darkBgHex, MScanInk)
 }
 
 fun parseHexColor(hex: String, fallback: Color): Color {
@@ -116,7 +128,7 @@ fun Color.toHexString(): String {
 }
 
 /**
- * WCAG 2.1 contrast ratio helper to verify >= 4.5:1 text readability on glass and custom colors.
+ * WCAG 2.1 contrast ratio helper to verify >= 4.5:1 text readability on paper, ink, and accent surfaces.
  */
 fun contrastRatio(foreground: Color, background: Color): Double {
     val l1 = foreground.luminance().toDouble()
@@ -127,32 +139,32 @@ fun contrastRatio(foreground: Color, background: Color): Double {
 }
 
 fun accessibleContentColor(background: Color): Color {
-    val onDark = contrastRatio(Color.White, background)
-    val onLight = contrastRatio(MScanInkLight, background)
-    return if (onDark >= onLight) Color.White else MScanInkLight
+    val onWhite = contrastRatio(Color.White, background)
+    val onInk = contrastRatio(MScanInk, background)
+    return if (onWhite >= 4.5) Color.White else if (onInk >= onWhite) MScanInk else Color.White
 }
 
 /**
  * Curated swatches for the Custom color theme picker.
  */
 val CustomActionSwatches = listOf(
-    "#FF7A1A",
-    "#E5484D",
+    "#FF5A36",
+    "#DC2626",
     "#D97706",
-    "#0D9488",
+    "#0F766E",
     "#2563EB",
-    "#7C3AED",
-    "#DB2777",
-    "#16A34A"
+    "#4F46E5",
+    "#334155",
+    "#111827"
 )
 
 val CustomSelectedSwatches = listOf(
-    "#E4F1B4",
-    "#D8EDD5",
-    "#D4ECE5",
-    "#DCEBFE",
-    "#F1E5BA",
-    "#FBE0D4",
-    "#EAE2FE",
-    "#FCE2EE"
+    "#FFEDE8",
+    "#E2E8F0",
+    "#CCFBF1",
+    "#DBEAFE",
+    "#FEF3C7",
+    "#E0E7FF",
+    "#F1F5F9",
+    "#FCE7F3"
 )

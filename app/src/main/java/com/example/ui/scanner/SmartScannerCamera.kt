@@ -11,6 +11,8 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -91,6 +93,8 @@ import com.example.ui.components.MScanIcons
 import com.example.ui.components.pressScale
 import com.example.ui.theme.LocalMScanColors
 import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.MScanAccentOrange
+import com.example.ui.theme.MScanMotion
 import com.example.ui.theme.MScanRadii
 import kotlinx.coroutines.delay
 import java.io.File
@@ -994,6 +998,31 @@ private fun FrameOverlayCanvas(
     focusPoint: Offset?,
     modifier: Modifier = Modifier
 ) {
+    val reducedMotion = LocalReducedMotion.current
+    val isDetected = state != FrameDetectionState.HIDDEN && quad != null
+    val cornerSnap = remember { Animatable(1f) }
+    var wasDetected by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isDetected) {
+        if (isDetected && !wasDetected) {
+            wasDetected = true
+            if (reducedMotion) {
+                cornerSnap.snapTo(1f)
+            } else {
+                cornerSnap.snapTo(0f)
+                cornerSnap.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = MScanMotion.CornerSnapDurationMs,
+                        easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+                    )
+                )
+            }
+        } else if (!isDetected) {
+            wasDetected = false
+        }
+    }
+
     Canvas(modifier = modifier) {
         // Subtle alignment guide brackets (only shown when no document is detected yet)
         if (state == FrameDetectionState.HIDDEN || quad == null) {
@@ -1011,10 +1040,10 @@ private fun FrameOverlayCanvas(
             drawLine(guideColor, Offset(size.width - padX, size.height - padY), Offset(size.width - padX - corner, size.height - padY), strokeW, StrokeCap.Round)
             drawLine(guideColor, Offset(size.width - padX, size.height - padY), Offset(size.width - padX, size.height - padY - corner), strokeW, StrokeCap.Round)
         } else {
-            // Real OpenCV detected document polygon — Green (stable) or Yellow (unstable)
+            // Real OpenCV detected document polygon + 200ms #FF5A36 orange corner-snap brackets
             val strokeColor = when (state) {
                 FrameDetectionState.STABLE_GREEN -> Color(0xFF34D399)
-                FrameDetectionState.UNSTABLE_YELLOW -> Color(0xFFFACC15)
+                FrameDetectionState.UNSTABLE_YELLOW -> MScanAccentOrange
                 FrameDetectionState.HIDDEN -> Color.Transparent
             }
             val p1 = Offset(quad.topLeft.x * size.width, quad.topLeft.y * size.height)
@@ -1029,22 +1058,51 @@ private fun FrameOverlayCanvas(
                 lineTo(p4.x, p4.y)
                 close()
             }
-            drawPath(path, color = strokeColor.copy(alpha = if (isLocked) 0.24f else 0.16f))
+            drawPath(path, color = strokeColor.copy(alpha = if (isLocked) 0.22f else 0.14f))
             drawPath(
                 path = path,
                 color = strokeColor,
-                style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
-            listOf(p1, p2, p3, p4).forEach { pt ->
-                drawCircle(color = strokeColor, radius = 6.dp.toPx(), center = pt)
-                drawCircle(color = Color.White, radius = 3.dp.toPx(), center = pt)
+
+            // Quick #FF5A36 orange corner-snap brackets (18dp expand -> settle over 200 ms)
+            val snapFrac = cornerSnap.value
+            val outwardOffset = (1f - snapFrac) * 18.dp.toPx()
+            val centerPt = Offset(
+                (p1.x + p2.x + p3.x + p4.x) / 4f,
+                (p1.y + p2.y + p3.y + p4.y) / 4f
+            )
+            val bracketLen = 20.dp.toPx()
+            val snapStroke = 3.5.dp.toPx()
+            val corners = listOf(
+                Triple(p1, p2, p4),
+                Triple(p2, p1, p3),
+                Triple(p3, p2, p4),
+                Triple(p4, p1, p3)
+            )
+            corners.forEach { (cornerPt, adjA, adjB) ->
+                val dirFromCenter = (cornerPt - centerPt).let { v ->
+                    val len = kotlin.math.hypot(v.x, v.y).coerceAtLeast(1f)
+                    Offset(v.x / len, v.y / len)
+                }
+                val snapped = cornerPt + dirFromCenter * outwardOffset
+                val dirA = (adjA - cornerPt).let { v ->
+                    val len = kotlin.math.hypot(v.x, v.y).coerceAtLeast(1f)
+                    Offset(v.x / len, v.y / len)
+                }
+                val dirB = (adjB - cornerPt).let { v ->
+                    val len = kotlin.math.hypot(v.x, v.y).coerceAtLeast(1f)
+                    Offset(v.x / len, v.y / len)
+                }
+                drawLine(MScanAccentOrange, snapped, snapped + dirA * bracketLen, snapStroke, StrokeCap.Round)
+                drawLine(MScanAccentOrange, snapped, snapped + dirB * bracketLen, snapStroke, StrokeCap.Round)
             }
         }
 
         // Tap-to-focus ring
         focusPoint?.let { fp ->
             drawCircle(
-                color = Color(0xFFFACC15),
+                color = MScanAccentOrange,
                 radius = 28.dp.toPx(),
                 center = fp,
                 style = Stroke(width = 2.dp.toPx())

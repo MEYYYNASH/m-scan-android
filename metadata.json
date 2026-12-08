@@ -1,6 +1,6 @@
 {
-  "name": "M-Scan",
-  "description": "Professional Android document scanner, OCR reader, PDF studio, AI document assistant, and verified GitHub Release updater by Mey Astra.",
+  "name": "m-scan",
+  "description": "Clean document scanner, OCR reader, PDF studio, and AI assistant for receipts, IDs, and paperwork.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

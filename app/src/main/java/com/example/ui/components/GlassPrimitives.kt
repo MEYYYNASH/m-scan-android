@@ -71,76 +71,24 @@ import com.example.ui.theme.MScanRadii
 import kotlinx.coroutines.delay
 
 /**
- * Ambient blurred orange & lime light shapes placed behind screens.
- * Uses drawWithCache so radial gradient shaders are allocated ONCE per size/theme change
- * instead of every draw frame (critical for locked 60-120fps frame budgets).
+ * Clean calm editorial canvas backdrop (#F8FAFC Paper light / #111827 Ink dark).
  */
 @Composable
 fun MScanGlassBackdrop(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val ext = LocalMScanColors.current
     val bg = MaterialTheme.colorScheme.background
-
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(bg)
-            .drawWithCache {
-                val w = size.width.coerceAtLeast(1f)
-                val h = size.height.coerceAtLeast(1f)
-
-                val b1Center = Offset(w * 0.94f, h * 0.05f)
-                val b1Radius = w * 0.68f
-                val b1Brush = Brush.radialGradient(
-                    colors = listOf(
-                        ext.orbPrimary,
-                        ext.orbPrimary.copy(alpha = ext.orbPrimary.alpha * 0.48f),
-                        Color.Transparent
-                    ),
-                    center = b1Center,
-                    radius = b1Radius
-                )
-
-                val b2Center = Offset(w * -0.08f, h * 0.42f)
-                val b2Radius = w * 0.66f
-                val b2Brush = Brush.radialGradient(
-                    colors = listOf(
-                        ext.orbSecondary,
-                        ext.orbSecondary.copy(alpha = ext.orbSecondary.alpha * 0.45f),
-                        Color.Transparent
-                    ),
-                    center = b2Center,
-                    radius = b2Radius
-                )
-
-                val b3Center = Offset(w * 0.88f, h * 0.95f)
-                val b3Radius = w * 0.58f
-                val b3Brush = Brush.radialGradient(
-                    colors = listOf(
-                        ext.orbTertiary,
-                        ext.orbTertiary.copy(alpha = ext.orbTertiary.alpha * 0.42f),
-                        Color.Transparent
-                    ),
-                    center = b3Center,
-                    radius = b3Radius
-                )
-
-                onDrawBehind {
-                    drawCircle(brush = b1Brush, radius = b1Radius, center = b1Center)
-                    drawCircle(brush = b2Brush, radius = b2Radius, center = b2Center)
-                    drawCircle(brush = b3Brush, radius = b3Radius, center = b3Center)
-                }
-            },
+            .background(bg),
         content = content
     )
 }
 
 /**
  * Opaque clipped route container for detail screens (PDF Studio, OCR, AI Assistant, Viewer).
- * Prevents transparent bleed-through / double-exposure ghosting during horizontal slide
- * and Android Predictive Back gestures.
  */
 @Composable
 fun MScanRouteBackdrop(
@@ -156,10 +104,7 @@ fun MScanRouteBackdrop(
 }
 
 /**
- * Reusable M-Scan glass container matching the HTML .glass specification:
- * - Translucent frosted surface letting ambient orange/lime light breathe through
- * - Crisp 1dp light edge (--line)
- * - Subtle vertical specular sheen without RenderNode inner-box shadow artifacts
+ * Clean flat editorial container with 1dp hairline border and crisp Paper/Ink contrast.
  */
 @Composable
 fun GlassSurface(
@@ -169,20 +114,12 @@ fun GlassSurface(
     fillColor: Color? = null,
     borderColor: Color? = null,
     borderWidth: Dp = 1.dp,
-    shadowElevation: Dp = 12.dp,
+    shadowElevation: Dp = 0.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     val ext = LocalMScanColors.current
     val resolvedFill = fillColor ?: if (strong) ext.glassSurfaceStrong else ext.glassSurface
     val resolvedBorder = borderColor ?: ext.glassBorder
-    val topSheen = if (ext.isDark) {
-        resolvedFill.copy(alpha = (resolvedFill.alpha + 0.06f).coerceAtMost(0.95f))
-    } else {
-        resolvedFill.copy(alpha = (resolvedFill.alpha + 0.08f).coerceAtMost(0.96f))
-    }
-    val surfaceBrush = remember(topSheen, resolvedFill) {
-        Brush.verticalGradient(colors = listOf(topSheen, resolvedFill))
-    }
     val borderStroke = remember(borderWidth, resolvedBorder) {
         BorderStroke(borderWidth, resolvedBorder)
     }
@@ -190,14 +127,14 @@ fun GlassSurface(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(brush = surfaceBrush, shape = shape)
+            .background(color = resolvedFill, shape = shape)
             .border(borderStroke, shape),
         content = content
     )
 }
 
 /**
- * Tactile 96% scale-on-press feedback respecting reduced motion.
+ * Restrained tactile press feedback: scale to 0.96 over 120 ms (respecting reduced motion).
  */
 fun Modifier.pressScale(
     enabled: Boolean = true,
@@ -208,7 +145,7 @@ fun Modifier.pressScale(
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed && !reducedMotion) MScanMotion.PressScale else 1f,
-        animationSpec = MScanMotion.menuSpring(),
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else MScanMotion.PressDurationMs),
         label = "press_scale"
     )
     this

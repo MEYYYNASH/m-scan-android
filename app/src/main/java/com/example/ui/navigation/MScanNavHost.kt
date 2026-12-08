@@ -11,8 +11,6 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
@@ -61,6 +59,7 @@ import com.example.ui.files.FilesScreen
 import com.example.ui.home.HomeScreen
 import com.example.ui.ocr.OcrScreen
 import com.example.ui.onboarding.OnboardingScreen
+import com.example.ui.onboarding.SplashScreen
 import com.example.ui.pdf.PdfReaderScreen
 import com.example.ui.pdf.PdfStudioScreen
 import com.example.ui.profile.ProfileSettingsScreen
@@ -182,6 +181,17 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
         }
     }
 
+    val isLibraryLoaded by viewModel.isLibraryLoaded.collectAsStateWithLifecycle()
+    var splashCompleted by rememberSaveable { mutableStateOf(false) }
+
+    if (!splashCompleted) {
+        SplashScreen(
+            isAppReady = isLibraryLoaded,
+            onSplashFinished = { splashCompleted = true }
+        )
+        return
+    }
+
     if (!prefs.hasCompletedOnboarding) {
         OnboardingScreen(onFinished = { viewModel.completeOnboarding() })
         return
@@ -197,43 +207,37 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
         selectTab(BottomNavTab.HOME)
     }
 
-    // Opaque slide transitions (no translucent double-exposure ghosting on swipe-back!)
+    // Restrained 200-240ms fade + slide screen transitions (no decorative motion)
     fun detailEnter(): EnterTransition {
         if (reducedMotion) return fadeIn(tween(80))
         return slideInHorizontally(
             animationSpec = tween(MScanMotion.DetailDurationMs, easing = pageEaseOut),
-            initialOffsetX = { it }
-        )
+            initialOffsetX = { (it * 0.18f).toInt() }
+        ) + fadeIn(tween(MScanMotion.DetailDurationMs))
     }
 
     fun detailCoveredExit(): ExitTransition {
         if (reducedMotion) return fadeOut(tween(80))
         return slideOutHorizontally(
             animationSpec = tween(MScanMotion.DetailDurationMs, easing = pageEaseOut),
-            targetOffsetX = { -it / 5 }
-        ) + scaleOut(
-            animationSpec = tween(MScanMotion.DetailDurationMs, easing = pageEaseOut),
-            targetScale = 0.96f
-        )
+            targetOffsetX = { -(it * 0.10f).toInt() }
+        ) + fadeOut(tween(MScanMotion.TabExitDurationMs))
     }
 
     fun detailUncoveredPopEnter(): EnterTransition {
         if (reducedMotion) return fadeIn(tween(80))
         return slideInHorizontally(
             animationSpec = tween(MScanMotion.DetailPopDurationMs, easing = pageEaseOut),
-            initialOffsetX = { -it / 5 }
-        ) + scaleIn(
-            animationSpec = tween(MScanMotion.DetailPopDurationMs, easing = pageEaseOut),
-            initialScale = 0.96f
-        )
+            initialOffsetX = { -(it * 0.10f).toInt() }
+        ) + fadeIn(tween(MScanMotion.DetailPopDurationMs))
     }
 
     fun detailPopExit(): ExitTransition {
         if (reducedMotion) return fadeOut(tween(80))
         return slideOutHorizontally(
             animationSpec = tween(MScanMotion.DetailPopDurationMs, easing = pageEaseOut),
-            targetOffsetX = { it }
-        )
+            targetOffsetX = { (it * 0.18f).toInt() }
+        ) + fadeOut(tween(MScanMotion.TabExitDurationMs))
     }
 
     MScanGlassBackdrop {

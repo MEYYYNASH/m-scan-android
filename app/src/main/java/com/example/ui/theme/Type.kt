@@ -7,116 +7,134 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.example.R
 
 /**
- * Single rounded grotesque typeface (Outfit) restricted strictly to weights 400, 500, and 600.
+ * Space Grotesk bundled variable typeface supporting weights 400, 500, 600, and 700,
+ * with automatic fallback to system sans for non-Latin scripts such as Khmer.
  */
 @OptIn(ExperimentalTextApi::class)
-val OutfitFontFamily = FontFamily(
+val SpaceGroteskFontFamily = FontFamily(
     Font(
-        resId = R.font.outfit,
+        resId = R.font.space_grotesk,
         weight = FontWeight.Normal,
         variationSettings = FontVariation.Settings(FontVariation.weight(400))
     ),
     Font(
-        resId = R.font.outfit,
+        resId = R.font.space_grotesk,
         weight = FontWeight.Medium,
         variationSettings = FontVariation.Settings(FontVariation.weight(500))
     ),
     Font(
-        resId = R.font.outfit,
+        resId = R.font.space_grotesk,
         weight = FontWeight.SemiBold,
         variationSettings = FontVariation.Settings(FontVariation.weight(600))
+    ),
+    Font(
+        resId = R.font.space_grotesk,
+        weight = FontWeight.Bold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(700))
     )
+)
+
+val OutfitFontFamily = SpaceGroteskFontFamily
+
+val MScanWordmarkStyle = TextStyle(
+    fontFamily = SpaceGroteskFontFamily,
+    fontWeight = FontWeight.Bold,
+    fontSize = 24.sp,
+    lineHeight = 28.sp,
+    letterSpacing = (-0.035).em
 )
 
 val Typography = Typography(
     displayLarge = TextStyle(
-        fontFamily = OutfitFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontFamily = SpaceGroteskFontFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 32.sp,
         lineHeight = 38.sp,
-        letterSpacing = (-0.6).sp
+        letterSpacing = (-0.035).em
     ),
     displayMedium = TextStyle(
-        fontFamily = OutfitFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontFamily = SpaceGroteskFontFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 28.sp,
         lineHeight = 34.sp,
-        letterSpacing = (-0.4).sp
+        letterSpacing = (-0.03).em
     ),
     headlineLarge = TextStyle(
-        fontFamily = OutfitFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontFamily = SpaceGroteskFontFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
         lineHeight = 30.sp,
-        letterSpacing = (-0.3).sp
+        letterSpacing = (-0.025).em
     ),
     headlineMedium = TextStyle(
-        fontFamily = OutfitFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontFamily = SpaceGroteskFontFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 21.sp,
         lineHeight = 27.sp,
-        letterSpacing = (-0.2).sp
+        letterSpacing = (-0.02).em
     ),
     headlineSmall = TextStyle(
-        fontFamily = OutfitFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontFamily = SpaceGroteskFontFamily,
+        fontWeight = FontWeight.Medium,
         fontSize = 19.sp,
         lineHeight = 25.sp
     ),
     titleLarge = TextStyle(
-        fontFamily = OutfitFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontFamily = SpaceGroteskFontFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 18.sp,
-        lineHeight = 24.sp
+        lineHeight = 24.sp,
+        letterSpacing = (-0.015).em
     ),
     titleMedium = TextStyle(
-        fontFamily = OutfitFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontFamily = SpaceGroteskFontFamily,
+        fontWeight = FontWeight.Medium,
         fontSize = 16.sp,
         lineHeight = 22.sp
     ),
     titleSmall = TextStyle(
-        fontFamily = OutfitFontFamily,
+        fontFamily = SpaceGroteskFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 14.sp,
         lineHeight = 20.sp
     ),
     bodyLarge = TextStyle(
-        fontFamily = OutfitFontFamily,
+        fontFamily = SpaceGroteskFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 22.sp
     ),
     bodyMedium = TextStyle(
-        fontFamily = OutfitFontFamily,
+        fontFamily = SpaceGroteskFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 20.sp
     ),
     bodySmall = TextStyle(
-        fontFamily = OutfitFontFamily,
+        fontFamily = SpaceGroteskFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.5.sp,
         lineHeight = 18.sp
     ),
     labelLarge = TextStyle(
-        fontFamily = OutfitFontFamily,
+        fontFamily = SpaceGroteskFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 14.sp,
         lineHeight = 18.sp
     ),
     labelMedium = TextStyle(
-        fontFamily = OutfitFontFamily,
+        fontFamily = SpaceGroteskFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = OutfitFontFamily,
+        fontFamily = SpaceGroteskFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp

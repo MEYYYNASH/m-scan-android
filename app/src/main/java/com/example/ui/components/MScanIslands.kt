@@ -100,13 +100,13 @@ fun MScanStatusToast(
                 bottom = if (bottomBarVisible) 98.dp else 22.dp
             ),
         enter = if (reducedMotion) fadeIn(tween(80)) else slideInVertically(
-            animationSpec = tween(240, easing = IslandEaseOut),
+            animationSpec = tween(MScanMotion.SaveItemDurationMs, easing = IslandEaseOut),
             initialOffsetY = { it / 2 }
-        ) + fadeIn(tween(180)),
+        ) + fadeIn(tween(MScanMotion.SaveItemDurationMs)),
         exit = if (reducedMotion) fadeOut(tween(80)) else slideOutVertically(
-            animationSpec = tween(160),
+            animationSpec = tween(180),
             targetOffsetY = { it / 2 }
-        ) + fadeOut(tween(130))
+        ) + fadeOut(tween(150))
     ) {
         Box(
             modifier = Modifier.fillMaxWidth(),

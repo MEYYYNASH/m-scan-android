@@ -102,36 +102,10 @@ import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.sin
 
-@Composable
-fun MScanLogoPill(modifier: Modifier = Modifier) {
-    GlassSurface(
-        modifier = modifier,
-        shape = MScanRadii.PillShape,
-        strong = true
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.img_mscan_icon),
-                contentDescription = "M-Scan logo",
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(MScanRadii.SmallShape)
-            )
-            Text(
-                text = "M-Scan",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-    }
-}
+// Brand mark & wordmark live in MScanBrandMark.kt
 
 /**
- * Signature 135° orange gradient hero folder card (.hero) for Project Files and My Scans on Home.
+ * Calm editorial folio summary card for Project Files and My Scans on Home.
  */
 @Composable
 fun GlassFolderSummaryCard(
@@ -141,27 +115,19 @@ fun GlassFolderSummaryCard(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalMScanColors.current
-    val heroFg = ext.onActionAccent
-    val heroSubtleFg = heroFg.copy(alpha = 0.85f)
-    val heroChipBg = heroFg.copy(alpha = 0.26f)
-    val heroDivider = heroFg.copy(alpha = 0.30f)
-    val heroEnd = Color(
-        red = (ext.actionAccent.red + 0.08f).coerceAtMost(1f),
-        green = (ext.actionAccent.green + 0.16f).coerceAtMost(1f),
-        blue = (ext.actionAccent.blue + 0.16f).coerceAtMost(1f),
-        alpha = 0.88f
-    )
-    val heroGradient = androidx.compose.ui.graphics.Brush.linearGradient(
-        colors = listOf(ext.actionAccent.copy(alpha = 0.94f), heroEnd)
-    )
+    val cardBg = if (ext.isDark) Color(0xFF1E293B) else com.example.ui.theme.MScanInk
+    val cardBorder = if (ext.isDark) Color(0xFF334155) else Color(0xFF1F2937)
+    val heroFg = com.example.ui.theme.MScanPaper
+    val heroSubtleFg = com.example.ui.theme.MScanMutedDark
+    val heroChipBg = Color.White.copy(alpha = 0.10f)
+    val heroDivider = Color.White.copy(alpha = 0.12f)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color.Transparent)
             .clip(MScanRadii.HeroShape)
-            .background(heroGradient)
-            .border(1.dp, Color.White.copy(alpha = 0.40f), MScanRadii.HeroShape)
+            .background(cardBg)
+            .border(1.dp, cardBorder, MScanRadii.HeroShape)
     ) {
         Column(modifier = Modifier.padding(20.dp)) {
             if (folders.isEmpty()) {
@@ -774,13 +740,7 @@ fun UpdateVerificationDialog(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_mscan_icon),
-                        contentDescription = "M-Scan",
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(MScanRadii.SmallShape)
-                    )
+                    MScanAppBadge(size = 40.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text("App updates", style = MaterialTheme.typography.titleLarge)

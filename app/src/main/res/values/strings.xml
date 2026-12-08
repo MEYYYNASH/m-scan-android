@@ -1,19 +1,19 @@
 <resources>
-    <string name="app_name">M-Scan</string>
+    <string name="app_name">m-scan</string>
     <string name="app_brand">Mey Astra</string>
-    <string name="app_tagline">Scan. Organize. Understand.</string>
+    <string name="app_tagline">Receipts, IDs and paperwork in seconds</string>
 
     <!-- Onboarding -->
     <string name="onboarding_skip">Skip</string>
     <string name="onboarding_continue">Continue</string>
-    <string name="onboarding_get_started">Start Scanning</string>
-    <string name="onboarding_title_1">Scan Documents Instantly</string>
-    <string name="onboarding_desc_1">Turn paper documents into crisp, multi-page digital PDFs and images with live camera framing.</string>
-    <string name="onboarding_title_2">Organize Everything</string>
-    <string name="onboarding_desc_2">Keep all your scanned contracts, receipts, and folders cleanly indexed and searchable on-device.</string>
-    <string name="onboarding_title_3">Understand Your Documents</string>
-    <string name="onboarding_desc_3">Extract text with OCR, edit or sign PDFs, and uncover structured document insights.</string>
-    <string name="onboarding_camera_note">Camera access is requested only when you open the scanner. All files stay private on your device.</string>
+    <string name="onboarding_get_started">Get started</string>
+    <string name="onboarding_title_1">Scan in seconds</string>
+    <string name="onboarding_desc_1">Point at a receipt, ID, or page. Automatic edge detection captures crisp documents without clutter.</string>
+    <string name="onboarding_title_2">Tidy and crop</string>
+    <string name="onboarding_desc_2">Clean up skewed corners, batch multiple pages together, and keep contrast sharp for print or filing.</string>
+    <string name="onboarding_title_3">Find and share</string>
+    <string name="onboarding_desc_3">Search inside OCR text, organize with custom tags, and export shareable PDFs stored privately on device.</string>
+    <string name="onboarding_camera_note">Camera access is requested only when scanning. Files remain private on your device.</string>
 
     <!-- Navigation -->
     <string name="nav_home">Home</string>
