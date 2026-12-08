@@ -1,0 +1,90 @@
+package com.example.core.database
+
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+enum class DocumentFileType(val extension: String, val mimeType: String, val label: String) {
+    PDF("pdf", "application/pdf", "PDF"),
+    JPG("jpg", "image/jpeg", "JPG"),
+    PNG("png", "image/png", "PNG"),
+    TXT("txt", "text/plain", "TXT"),
+    OTHER("bin", "application/octet-stream", "FILE");
+
+    companion object {
+        fun fromExtension(ext: String): DocumentFileType = when (ext.lowercase().trimStart('.')) {
+            "pdf" -> PDF
+            "jpg", "jpeg" -> JPG
+            "png" -> PNG
+            "txt" -> TXT
+            else -> OTHER
+        }
+    }
+}
+
+@Entity(tableName = "folders")
+data class FolderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val colorHex: String = "#FF821F",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "documents",
+    foreignKeys = [
+        ForeignKey(
+            entity = FolderEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["folderId"],
+            onDelete = ForeignKey.SET_NULL
+        )
+    ],
+    indices = [
+        Index(value = ["folderId"]),
+        Index(value = ["name"]),
+        Index(value = ["fileType"]),
+        Index(value = ["isDeleted"]),
+        Index(value = ["updatedAt"])
+    ]
+)
+data class DocumentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val filePath: String,
+    val thumbnailPath: String? = null,
+    val fileType: String = DocumentFileType.PDF.name,
+    val mimeType: String = DocumentFileType.PDF.mimeType,
+    val fileSizeBytes: Long = 0L,
+    val pageCount: Int = 1,
+    val folderId: Long? = null,
+    val ocrText: String = "",
+    val ocrLanguage: String = "en",
+    val isFavorite: Boolean = false,
+    val isScanned: Boolean = false,
+    val isDeleted: Boolean = false,
+    val deletedAt: Long? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    val typeEnum: DocumentFileType
+        get() = runCatching { DocumentFileType.valueOf(fileType) }.getOrDefault(DocumentFileType.OTHER)
+}
+
+@Entity(tableName = "search_history")
+data class SearchHistoryEntity(
+    @PrimaryKey val query: String,
+    val searchedAt: Long = System.currentTimeMillis()
+)
+
+data class FolderWithStats(
+    val id: Long,
+    val name: String,
+    val colorHex: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val documentCount: Int,
+    val totalSizeBytes: Long
+)

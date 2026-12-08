@@ -1,0 +1,130 @@
+package com.example.core.datastore
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.BuildConfig
+import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.mScanDataStore: DataStore<Preferences> by preferencesDataStore(name = "mscan_prefs")
+
+enum class QualityPreset(val label: String, val jpegQuality: Int, val maxDimensionPx: Int) {
+    COMPACT("Compact (Smallest PDF)", 65, 1400),
+    BALANCED("Balanced (Recommended)", 82, 2000),
+    HIGH("High (Archival)", 94, 2800)
+}
+
+data class UserPreferences(
+    val hasCompletedOnboarding: Boolean = false,
+    val userName: String = "Mey Astra",
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val scanQuality: QualityPreset = QualityPreset.BALANCED,
+    val pdfQuality: QualityPreset = QualityPreset.BALANCED,
+    val ocrLanguageCode: String = "en",
+    val autoCaptureEnabled: Boolean = true,
+    val autoEnhanceEnabled: Boolean = true,
+    val notificationsEnabled: Boolean = true,
+    val githubOwner: String = BuildConfig.GITHUB_OWNER,
+    val githubRepo: String = BuildConfig.GITHUB_REPO,
+    val includeBetaUpdates: Boolean = false,
+    val lastUpdateCheckTimestamp: Long = 0L
+)
+
+class UserPreferencesRepository(private val context: Context) {
+    private object Keys {
+        val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
+        val USER_NAME = stringPreferencesKey("user_name")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val SCAN_QUALITY = stringPreferencesKey("scan_quality")
+        val PDF_QUALITY = stringPreferencesKey("pdf_quality")
+        val OCR_LANG = stringPreferencesKey("ocr_lang")
+        val AUTO_CAPTURE = booleanPreferencesKey("auto_capture")
+        val AUTO_ENHANCE = booleanPreferencesKey("auto_enhance")
+        val NOTIFICATIONS = booleanPreferencesKey("notifications")
+        val GITHUB_OWNER = stringPreferencesKey("github_owner")
+        val GITHUB_REPO = stringPreferencesKey("github_repo")
+        val INCLUDE_BETA = booleanPreferencesKey("include_beta")
+        val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check")
+    }
+
+    val preferencesFlow: Flow<UserPreferences> = context.mScanDataStore.data.map { prefs ->
+        UserPreferences(
+            hasCompletedOnboarding = prefs[Keys.ONBOARDING_DONE] ?: false,
+            userName = prefs[Keys.USER_NAME] ?: "Mey Astra",
+            themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
+                ?: ThemeMode.SYSTEM,
+            scanQuality = prefs[Keys.SCAN_QUALITY]?.let { runCatching { QualityPreset.valueOf(it) }.getOrNull() }
+                ?: QualityPreset.BALANCED,
+            pdfQuality = prefs[Keys.PDF_QUALITY]?.let { runCatching { QualityPreset.valueOf(it) }.getOrNull() }
+                ?: QualityPreset.BALANCED,
+            ocrLanguageCode = prefs[Keys.OCR_LANG] ?: "en",
+            autoCaptureEnabled = prefs[Keys.AUTO_CAPTURE] ?: true,
+            autoEnhanceEnabled = prefs[Keys.AUTO_ENHANCE] ?: true,
+            notificationsEnabled = prefs[Keys.NOTIFICATIONS] ?: true,
+            githubOwner = prefs[Keys.GITHUB_OWNER]?.ifBlank { BuildConfig.GITHUB_OWNER }
+                ?: BuildConfig.GITHUB_OWNER,
+            githubRepo = prefs[Keys.GITHUB_REPO]?.ifBlank { BuildConfig.GITHUB_REPO }
+                ?: BuildConfig.GITHUB_REPO,
+            includeBetaUpdates = prefs[Keys.INCLUDE_BETA] ?: false,
+            lastUpdateCheckTimestamp = prefs[Keys.LAST_UPDATE_CHECK] ?: 0L
+        )
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.mScanDataStore.edit { it[Keys.ONBOARDING_DONE] = completed }
+    }
+
+    suspend fun setUserName(name: String) {
+        context.mScanDataStore.edit { it[Keys.USER_NAME] = name.trim().ifEmpty { "Mey Astra" } }
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.mScanDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setScanQuality(preset: QualityPreset) {
+        context.mScanDataStore.edit { it[Keys.SCAN_QUALITY] = preset.name }
+    }
+
+    suspend fun setPdfQuality(preset: QualityPreset) {
+        context.mScanDataStore.edit { it[Keys.PDF_QUALITY] = preset.name }
+    }
+
+    suspend fun setOcrLanguage(code: String) {
+        context.mScanDataStore.edit { it[Keys.OCR_LANG] = code }
+    }
+
+    suspend fun setAutoCapture(enabled: Boolean) {
+        context.mScanDataStore.edit { it[Keys.AUTO_CAPTURE] = enabled }
+    }
+
+    suspend fun setAutoEnhance(enabled: Boolean) {
+        context.mScanDataStore.edit { it[Keys.AUTO_ENHANCE] = enabled }
+    }
+
+    suspend fun setNotificationsEnabled(enabled: Boolean) {
+        context.mScanDataStore.edit { it[Keys.NOTIFICATIONS] = enabled }
+    }
+
+    suspend fun setGitHubRepository(owner: String, repo: String) {
+        context.mScanDataStore.edit {
+            it[Keys.GITHUB_OWNER] = owner.trim()
+            it[Keys.GITHUB_REPO] = repo.trim()
+        }
+    }
+
+    suspend fun setIncludeBetaUpdates(include: Boolean) {
+        context.mScanDataStore.edit { it[Keys.INCLUDE_BETA] = include }
+    }
+
+    suspend fun recordUpdateCheck(timestampMs: Long = System.currentTimeMillis()) {
+        context.mScanDataStore.edit { it[Keys.LAST_UPDATE_CHECK] = timestampMs }
+    }
+}

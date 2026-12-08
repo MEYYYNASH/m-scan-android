@@ -1,0 +1,57 @@
+<resources>
+    <string name="app_name">M-Scan</string>
+    <string name="app_brand">Mey Astra</string>
+    <string name="app_tagline">Scan. Organize. Understand.</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_continue">Continue</string>
+    <string name="onboarding_get_started">Start Scanning</string>
+    <string name="onboarding_title_1">Scan Documents Instantly</string>
+    <string name="onboarding_desc_1">Turn paper documents into crisp, multi-page digital PDFs and images with live camera framing.</string>
+    <string name="onboarding_title_2">Organize Everything</string>
+    <string name="onboarding_desc_2">Keep all your scanned contracts, receipts, and folders cleanly indexed and searchable on-device.</string>
+    <string name="onboarding_title_3">Understand Your Documents</string>
+    <string name="onboarding_desc_3">Extract text with OCR, edit or sign PDFs, and uncover structured document insights.</string>
+    <string name="onboarding_camera_note">Camera access is requested only when you open the scanner. All files stay private on your device.</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_scan">Scan</string>
+    <string name="nav_files">Files</string>
+    <string name="nav_profile">Profile</string>
+
+    <!-- Home -->
+    <string name="home_headline">How can I help\nyou today?</string>
+    <string name="home_search_hint">Search files, OCR text, folders</string>
+    <string name="home_recent_folders">Recent files &amp; folders</string>
+    <string name="home_ask_ai">Ask AI</string>
+    <string name="home_ask_ai_sub">Summarize, extract dates &amp; notes</string>
+    <string name="home_quick_actions">Document Tools</string>
+    <string name="home_recent_files">Recent Files</string>
+    <string name="home_favorites">Favorites</string>
+
+    <!-- Updates -->
+    <string name="update_check_button">Check for Updates</string>
+    <string name="update_up_to_date">You\'re up to date.</string>
+    <string name="update_available">Update Available</string>
+    <string name="update_network_error">Unable to check for updates. Try again later.</string>
+    <string name="update_install_button">Install update</string>
+    <string name="update_download_button">Download Update</string>
+    <string name="update_later_button">Later</string>
+    <string name="update_verify_size">File size verified</string>
+    <string name="update_verify_sha256">SHA-256 matches release checksum</string>
+    <string name="update_verify_signature">Signing certificate matches installed app</string>
+
+    <!-- AI Notice -->
+    <string name="ai_firebase_notice">Preview Mode: Live Gemini AI features require enabling Firebase AI Logic. Local structured analysis is shown below.</string>
+
+    <!-- Common -->
+    <string name="action_done">Done</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_share">Share</string>
+    <string name="action_retry">Retry</string>
+</resources>

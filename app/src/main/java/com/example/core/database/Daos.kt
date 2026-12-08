@@ -1,0 +1,137 @@
+package com.example.core.database
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface FolderDao {
+    @Query(
+        """
+        SELECT f.id, f.name, f.colorHex, f.createdAt, f.updatedAt,
+               COUNT(CASE WHEN d.isDeleted = 0 THEN d.id END) AS documentCount,
+               COALESCE(SUM(CASE WHEN d.isDeleted = 0 THEN d.fileSizeBytes ELSE 0 END), 0) AS totalSizeBytes
+        FROM folders f
+        LEFT JOIN documents d ON d.folderId = f.id
+        GROUP BY f.id
+        ORDER BY f.updatedAt DESC
+        """
+    )
+    fun observeFoldersWithStats(): Flow<List<FolderWithStats>>
+
+    @Query("SELECT * FROM folders ORDER BY name ASC")
+    fun observeAllFolders(): Flow<List<FolderEntity>>
+
+    @Query("SELECT * FROM folders WHERE id = :id LIMIT 1")
+    suspend fun getFolderById(id: Long): FolderEntity?
+
+    @Query("SELECT COUNT(*) FROM folders")
+    suspend fun countFolders(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertFolder(folder: FolderEntity): Long
+
+    @Update
+    suspend fun updateFolder(folder: FolderEntity)
+
+    @Query("UPDATE folders SET name = :newName, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun renameFolder(id: Long, newName: String, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM folders WHERE id = :id")
+    suspend fun deleteFolder(id: Long)
+}
+
+@Dao
+interface DocumentDao {
+    @Query("SELECT * FROM documents WHERE isDeleted = 0 ORDER BY updatedAt DESC")
+    fun observeActiveDocuments(): Flow<List<DocumentEntity>>
+
+    @Query("SELECT * FROM documents WHERE isDeleted = 0 AND isFavorite = 1 ORDER BY updatedAt DESC")
+    fun observeFavoriteDocuments(): Flow<List<DocumentEntity>>
+
+    @Query("SELECT * FROM documents WHERE isDeleted = 1 ORDER BY deletedAt DESC")
+    fun observeDeletedDocuments(): Flow<List<DocumentEntity>>
+
+    @Query("SELECT * FROM documents WHERE isDeleted = 0 AND folderId = :folderId ORDER BY updatedAt DESC")
+    fun observeDocumentsInFolder(folderId: Long): Flow<List<DocumentEntity>>
+
+    @Query("SELECT * FROM documents WHERE id = :id LIMIT 1")
+    fun observeDocumentById(id: Long): Flow<DocumentEntity?>
+
+    @Query("SELECT * FROM documents WHERE id = :id LIMIT 1")
+    suspend fun getDocumentById(id: Long): DocumentEntity?
+
+    @Query(
+        """
+        SELECT d.* FROM documents d
+        LEFT JOIN folders f ON d.folderId = f.id
+        WHERE d.isDeleted = 0
+          AND (
+            d.name LIKE '%' || :query || '%'
+            OR d.ocrText LIKE '%' || :query || '%'
+            OR COALESCE(f.name, '') LIKE '%' || :query || '%'
+          )
+        ORDER BY d.updatedAt DESC
+        """
+    )
+    fun searchDocuments(query: String): Flow<List<DocumentEntity>>
+
+    @Query("SELECT COALESCE(SUM(fileSizeBytes), 0) FROM documents WHERE isDeleted = 0")
+    fun observeTotalActiveStorageBytes(): Flow<Long>
+
+    @Query("SELECT COALESCE(SUM(pageCount), 0) FROM documents WHERE isDeleted = 0")
+    fun observeTotalPages(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM documents WHERE isDeleted = 0")
+    fun observeTotalDocumentCount(): Flow<Int>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDocument(document: DocumentEntity): Long
+
+    @Update
+    suspend fun updateDocument(document: DocumentEntity)
+
+    @Query("UPDATE documents SET name = :newName, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun renameDocument(id: Long, newName: String, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE documents SET isFavorite = :favorite, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun setFavorite(id: Long, favorite: Boolean, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE documents SET folderId = :folderId, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun moveToFolder(id: Long, folderId: Long?, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE documents SET ocrText = :ocrText, ocrLanguage = :language, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateOcrText(
+        id: Long,
+        ocrText: String,
+        language: String,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("UPDATE documents SET isDeleted = 1, deletedAt = :deletedAt WHERE id = :id")
+    suspend fun softDelete(id: Long, deletedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE documents SET isDeleted = 0, deletedAt = NULL, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun restoreFromTrash(id: Long, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM documents WHERE id = :id")
+    suspend fun permanentlyDelete(id: Long)
+}
+
+@Dao
+interface SearchHistoryDao {
+    @Query("SELECT * FROM search_history ORDER BY searchedAt DESC LIMIT 12")
+    fun observeRecentSearches(): Flow<List<SearchHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSearch(entry: SearchHistoryEntity)
+
+    @Query("DELETE FROM search_history WHERE query = :query")
+    suspend fun deleteSearch(query: String)
+
+    @Query("DELETE FROM search_history")
+    suspend fun clearAll()
+}
