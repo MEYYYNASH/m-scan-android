@@ -973,4 +973,24 @@ object MScanIcons {
             filledDot(12f, 7.6f, 1.1f)
         }
     }
+
+    val ChevronLeft: ImageVector by lazy {
+        strokeIcon("ChevronLeft") {
+            strokePath {
+                moveTo(15f, 6f)
+                lineTo(9f, 12f)
+                lineTo(15f, 18f)
+            }
+        }
+    }
+
+    val ChevronRight: ImageVector by lazy {
+        strokeIcon("ChevronRight") {
+            strokePath {
+                moveTo(9f, 6f)
+                lineTo(15f, 12f)
+                lineTo(9f, 18f)
+            }
+        }
+    }
 }

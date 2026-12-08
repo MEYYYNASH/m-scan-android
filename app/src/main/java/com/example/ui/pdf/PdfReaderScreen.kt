@@ -13,16 +13,20 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -30,15 +34,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,7 +66,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -69,8 +79,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.database.DocumentFileType
 import com.example.core.pdf.PdfEngine
@@ -87,6 +99,7 @@ import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MScanMotion
 import com.example.ui.theme.MScanRadii
 import java.io.File
+import kotlin.math.abs
 
 private val ViewerEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 
@@ -116,6 +129,7 @@ fun PdfReaderScreen(
 
     var isFullScreen by remember { mutableStateOf(false) }
     var showInDocSearch by remember { mutableStateOf(false) }
+    var showPageJumpDialog by remember { mutableStateOf(false) }
     var inDocQuery by remember { mutableStateOf("") }
 
     // Direct typing edit state with explicit file write permission
@@ -209,7 +223,7 @@ fun PdfReaderScreen(
         offset = Offset.Zero
         val rendered = runCatching {
             when (d.typeEnum) {
-                DocumentFileType.PDF -> PdfEngine.renderPage(file, currentPage, targetWidthPx = 1400)
+                DocumentFileType.PDF -> PdfEngine.renderPage(file, currentPage, targetWidthPx = 1600)
                 DocumentFileType.JPG, DocumentFileType.PNG -> ImageProcessor.loadBitmapWithExif(file, maxDim = 1800)
                 else -> null
             }
@@ -222,6 +236,8 @@ fun PdfReaderScreen(
     }
 
     val isTextFile = doc?.typeEnum == DocumentFileType.TXT
+    val isPdfFile = doc?.typeEnum == DocumentFileType.PDF
+    val showPageControls = !isFullScreen && !isTypingEditMode && isPdfFile && pageCount > 1
     val localFile = remember(doc?.filePath) { doc?.filePath?.let { File(it) } }
     val hasDirectWritePermission = isTextFile && localFile != null && localFile.exists() && localFile.canWrite()
 
@@ -235,9 +251,9 @@ fun PdfReaderScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = if (isFullScreen) 0.dp else 8.dp)
+                .padding(top = if (isFullScreen) 0.dp else 6.dp)
         ) {
-            // Smoothly animated top header: Back, title, find, edit text, full screen, share
+            // Clean top header: circular glass Back, title + page subtitle, Find, Edit text, Fullscreen, Share
             AnimatedVisibility(
                 visible = !isFullScreen,
                 enter = if (reducedMotion) fadeIn(tween(80)) else slideInVertically(
@@ -252,7 +268,7 @@ fun PdfReaderScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     GlassSurface(
@@ -260,7 +276,7 @@ fun PdfReaderScreen(
                         strong = false,
                         shadowElevation = 6.dp,
                         modifier = Modifier
-                            .padding(start = 6.dp, end = 8.dp)
+                            .padding(start = 4.dp, end = 8.dp)
                             .size(44.dp)
                             .pressScale(onClick = onBack)
                     ) {
@@ -276,6 +292,7 @@ fun PdfReaderScreen(
                             )
                         }
                     }
+
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = doc?.name ?: "Document",
@@ -286,7 +303,7 @@ fun PdfReaderScreen(
                         )
                         val subtitle = when {
                             isTypingEditMode -> "Editing document text"
-                            doc?.typeEnum == DocumentFileType.PDF -> "Page ${currentPage + 1} of $pageCount"
+                            isPdfFile -> "Page ${currentPage + 1} of $pageCount"
                             doc != null -> doc!!.typeEnum.label
                             else -> "Loading"
                         }
@@ -361,7 +378,7 @@ fun PdfReaderScreen(
             }
 
             if (!isFullScreen && !isOnline) {
-                Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                     GlassOfflineBanner(message = "Viewing local file offline. Editing and exporting remain available.")
                 }
             }
@@ -381,7 +398,7 @@ fun PdfReaderScreen(
                         shadowElevation = 6.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 6.dp)
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             OutlinedTextField(
@@ -412,12 +429,15 @@ fun PdfReaderScreen(
                 }
             }
 
-            // Main content area: smoothly transitions between Typing Edit mode and readable document view
+            // Main document viewport: clean, edge-fitted paper sheet with zero dead top/bottom box margins
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(horizontal = if (isFullScreen) 0.dp else 16.dp, vertical = if (isFullScreen) 0.dp else 8.dp),
+                    .padding(
+                        horizontal = if (isFullScreen) 0.dp else 14.dp,
+                        vertical = if (isFullScreen) 0.dp else 4.dp
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 AnimatedContent(
@@ -425,6 +445,12 @@ fun PdfReaderScreen(
                     transitionSpec = {
                         if (reducedMotion) {
                             fadeIn(tween(80)) togetherWith fadeOut(tween(80))
+                        } else if (initialState.first == targetState.first && initialState.second == targetState.second) {
+                            val forward = targetState.third >= initialState.third
+                            val enterOffset = if (forward) 48 else -48
+                            val exitOffset = if (forward) -48 else 48
+                            (slideInHorizontally(tween(220, easing = ViewerEasing)) { enterOffset } + fadeIn(tween(180))) togetherWith
+                                (slideOutHorizontally(tween(160, easing = ViewerEasing)) { exitOffset } + fadeOut(tween(120)))
                         } else {
                             fadeIn(tween(200, easing = ViewerEasing)) togetherWith fadeOut(tween(120))
                         }
@@ -584,7 +610,7 @@ fun PdfReaderScreen(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .verticalScroll(rememberScrollState())
-                                            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 104.dp)
+                                            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 24.dp)
                                     ) {
                                         Text(
                                             text = txtContent.orEmpty().ifBlank { "This text file is empty. Tap Edit above to start typing." },
@@ -595,22 +621,20 @@ fun PdfReaderScreen(
                                 }
                             }
 
-                            isLoadingPage -> {
+                            isLoadingPage && pageBitmap == null -> {
                                 GlassSkeletonCard(height = 280.dp)
                             }
 
                             pageBitmap != null -> {
-                                Box(
+                                val bmp = pageBitmap!!
+                                val aspectRatio = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat())
+                                    .coerceIn(0.35f, 3.0f)
+
+                                BoxWithConstraints(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .clip(if (isFullScreen) MScanRadii.SmallShape else MScanRadii.CardShape)
-                                        .background(if (isFullScreen) Color.Black else ext.glassSurface)
-                                        .border(
-                                            width = if (isFullScreen) 0.dp else 1.dp,
-                                            color = if (isFullScreen) Color.Transparent else ext.glassBorder,
-                                            shape = if (isFullScreen) MScanRadii.SmallShape else MScanRadii.CardShape
-                                        )
-                                        .pointerInput(Unit) {
+                                        .clipToBounds()
+                                        .pointerInput(currentPage, pageCount) {
                                             detectTapGestures(
                                                 onDoubleTap = {
                                                     if (zoomTarget > 1.1f) {
@@ -622,29 +646,77 @@ fun PdfReaderScreen(
                                                 }
                                             )
                                         }
-                                        .pointerInput(Unit) {
+                                        .pointerInput(currentPage, pageCount) {
                                             detectTransformGestures { _, pan, gestureZoom, _ ->
                                                 val newZoom = (zoomTarget * gestureZoom).coerceIn(1f, 4f)
                                                 zoomTarget = newZoom
-                                                offset = if (newZoom > 1f) offset + pan else Offset.Zero
+                                                offset = if (newZoom > 1.02f) offset + pan else Offset.Zero
+                                            }
+                                        }
+                                        .pointerInput(currentPage, pageCount, zoomTarget) {
+                                            if (isPdfFile && pageCount > 1 && zoomTarget <= 1.05f) {
+                                                var totalDrag = 0f
+                                                detectHorizontalDragGestures(
+                                                    onDragStart = { totalDrag = 0f },
+                                                    onDragEnd = {
+                                                        if (abs(totalDrag) > 96f) {
+                                                            if (totalDrag < 0f && currentPage < pageCount - 1) {
+                                                                currentPage += 1
+                                                            } else if (totalDrag > 0f && currentPage > 0) {
+                                                                currentPage -= 1
+                                                            }
+                                                        }
+                                                    },
+                                                    onHorizontalDrag = { _, dragAmount ->
+                                                        totalDrag += dragAmount
+                                                    }
+                                                )
                                             }
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Image(
-                                        bitmap = pageBitmap!!.asImageBitmap(),
-                                        contentDescription = "Page ${currentPage + 1}",
-                                        contentScale = ContentScale.Fit,
+                                    // Tightly fit the paper sheet to the exact rendered bitmap ratio — zero dead top/bottom space
+                                    val availableW = maxWidth
+                                    val availableH = maxHeight
+                                    val containerRatio = if (availableH.value > 0f) availableW.value / availableH.value else 1f
+                                    val sheetWidth = if (aspectRatio > containerRatio) availableW else availableH * aspectRatio
+                                    val sheetHeight = if (aspectRatio > containerRatio) availableW / aspectRatio else availableH
+                                    val sheetShape = if (isFullScreen) RoundedCornerShape(0.dp) else RoundedCornerShape(18.dp)
+
+                                    Box(
                                         modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(if (isFullScreen) 4.dp else 12.dp)
+                                            .size(width = sheetWidth, height = sheetHeight)
                                             .graphicsLayer(
                                                 scaleX = animatedZoom,
                                                 scaleY = animatedZoom,
                                                 translationX = offset.x,
                                                 translationY = offset.y
                                             )
-                                    )
+                                            .then(
+                                                if (isFullScreen) {
+                                                    Modifier
+                                                } else {
+                                                    Modifier
+                                                        .shadow(
+                                                            elevation = 14.dp,
+                                                            shape = sheetShape,
+                                                            ambientColor = ext.glassShadow,
+                                                            spotColor = ext.glassShadow
+                                                        )
+                                                        .clip(sheetShape)
+                                                        .background(Color.White)
+                                                        .border(1.dp, ext.glassBorder, sheetShape)
+                                                }
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Image(
+                                            bitmap = bmp.asImageBitmap(),
+                                            contentDescription = "Page ${currentPage + 1}",
+                                            contentScale = ContentScale.FillBounds,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -677,90 +749,94 @@ fun PdfReaderScreen(
                 }
             }
 
-            // PDF page strip + sleek PDF studio shortcut pill (keeps bottom dock spacious & zero-clipping)
-            if (!isFullScreen && !isTypingEditMode && doc?.typeEnum == DocumentFileType.PDF) {
-                Row(
+            // Clean, centered compact glass page switcher (< 3 / 15 >) for multi-page PDFs — zero clipping
+            if (showPageControls) {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(top = 6.dp, bottom = 2.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    if (pageCount > 1) {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
+                    GlassSurface(
+                        shape = MScanRadii.PillShape,
+                        strong = true,
+                        shadowElevation = 8.dp,
+                        modifier = Modifier.height(44.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp)
                         ) {
-                            items((0 until pageCount).toList()) { idx ->
-                                val active = idx == currentPage
-                                val chipBg by animateColorAsState(
-                                    targetValue = if (active) ext.selectedTint else ext.glassSurface,
-                                    animationSpec = tween(160),
-                                    label = "page_chip_bg_$idx"
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 44.dp, height = 36.dp)
-                                        .clip(MScanRadii.SmallShape)
-                                        .background(chipBg)
-                                        .border(
-                                            1.dp,
-                                            if (active) ext.selectedTint else ext.glassBorder,
-                                            MScanRadii.SmallShape
-                                        )
-                                        .pressScale { currentPage = idx },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "${idx + 1}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (active) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface
+                            val canPrev = currentPage > 0
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(MScanRadii.PillShape)
+                                    .alpha(if (canPrev) 1f else 0.35f)
+                                    .then(
+                                        if (canPrev) Modifier.pressScale { currentPage -= 1 } else Modifier
                                     )
-                                }
+                                    .testTag("reader_prev_page_btn"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = MScanIcons.ChevronLeft,
+                                    contentDescription = "Previous page",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .clip(MScanRadii.PillShape)
+                                    .background(ext.selectedTint)
+                                    .pressScale { showPageJumpDialog = true }
+                                    .padding(horizontal = 14.dp)
+                                    .testTag("reader_page_indicator_btn"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${currentPage + 1} / $pageCount",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                                    color = ext.onSelectedTint,
+                                    maxLines = 1
+                                )
+                            }
+
+                            val canNext = currentPage < pageCount - 1
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(MScanRadii.PillShape)
+                                    .alpha(if (canNext) 1f else 0.35f)
+                                    .then(
+                                        if (canNext) Modifier.pressScale { currentPage += 1 } else Modifier
+                                    )
+                                    .testTag("reader_next_page_btn"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = MScanIcons.ChevronRight,
+                                    contentDescription = "Next page",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
-                        Spacer(Modifier.width(10.dp))
-                    } else {
-                        Text(
-                            text = "Double-tap or pinch to zoom",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .height(36.dp)
-                            .clip(MScanRadii.PillShape)
-                            .background(ext.selectedTint)
-                            .pressScale { doc?.let { onOpenEditor(it.id) } }
-                            .padding(horizontal = 12.dp)
-                            .testTag("reader_edit_btn"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = MScanIcons.Split,
-                            contentDescription = "PDF studio",
-                            tint = ext.onSelectedTint,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = "PDF studio",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = ext.onSelectedTint,
-                            maxLines = 1
-                        )
                     }
                 }
             }
 
+            // Reserve exact clearance for the single floating bottom dock
             if (!isFullScreen && !isTypingEditMode && doc != null) {
-                Spacer(Modifier.height(84.dp))
+                Spacer(Modifier.height(92.dp))
             }
         }
 
-        // Floating glass bottom dock matching HTML .dock (32dp radius, vertical icon-above-label orange actions)
+        // Single clean floating glass dock matching HTML .dock (32dp radius, vertical icon-above-label orange actions)
         AnimatedVisibility(
             visible = !isFullScreen && !isTypingEditMode && doc != null,
             enter = if (reducedMotion) fadeIn(tween(80)) else slideInVertically(
@@ -777,7 +853,7 @@ fun PdfReaderScreen(
         ) {
             val d = doc ?: return@AnimatedVisibility
             GlassSurface(
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(32.dp),
+                shape = RoundedCornerShape(32.dp),
                 strong = false,
                 fillColor = ext.navIslandSurface,
                 borderColor = ext.navIslandBorder,
@@ -790,7 +866,7 @@ fun PdfReaderScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Hide OCR automatically for files that are already text; offer Edit instead
@@ -823,6 +899,16 @@ fun PdfReaderScreen(
                         modifier = Modifier.weight(1f)
                     )
 
+                    if (isPdfFile) {
+                        ViewerDockAction(
+                            icon = MScanIcons.Split,
+                            label = "Studio",
+                            tag = "reader_edit_btn",
+                            onClick = { onOpenEditor(d.id) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
                     ViewerDockAction(
                         icon = MScanIcons.ImportFile,
                         label = "Export",
@@ -830,6 +916,89 @@ fun PdfReaderScreen(
                         onClick = { exportLauncher.launch(d.name) },
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+        }
+    }
+
+    // Clean Glass Page Picker Dialog when tapping "3 / 15"
+    if (showPageJumpDialog && pageCount > 1) {
+        Dialog(onDismissRequest = { showPageJumpDialog = false }) {
+            GlassSurface(
+                shape = MScanRadii.CardShape,
+                strong = true,
+                shadowElevation = 20.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Jump to page",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "$pageCount pages in this PDF",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = { showPageJumpDialog = false },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = MScanIcons.Close,
+                                contentDescription = "Close page picker",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(5),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                    ) {
+                        items((0 until pageCount).toList()) { idx ->
+                            val active = idx == currentPage
+                            Box(
+                                modifier = Modifier
+                                    .height(44.dp)
+                                    .clip(MScanRadii.SmallShape)
+                                    .background(if (active) ext.selectedTint else ext.glassSurface)
+                                    .border(
+                                        1.dp,
+                                        if (active) ext.selectedTint else ext.glassBorder,
+                                        MScanRadii.SmallShape
+                                    )
+                                    .pressScale {
+                                        currentPage = idx
+                                        showPageJumpDialog = false
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${idx + 1}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (active) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -847,7 +1016,7 @@ private fun ViewerDockAction(
     val ext = LocalMScanColors.current
     Column(
         modifier = modifier
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(24.dp))
             .pressScale(onClick = onClick)
             .padding(vertical = 10.dp, horizontal = 4.dp)
             .testTag(tag),
