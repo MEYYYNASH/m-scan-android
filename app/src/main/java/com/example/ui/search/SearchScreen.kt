@@ -1,8 +1,7 @@
 package com.example.ui.search
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -19,22 +19,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SearchOff
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,16 +34,32 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.database.DocumentFileType
 import com.example.ui.MScanAppViewModel
 import com.example.ui.components.DocumentItemCard
+import com.example.ui.components.GlassEmptyState
+import com.example.ui.components.GlassErrorCard
+import com.example.ui.components.GlassOfflineBanner
+import com.example.ui.components.GlassSkeletonCard
+import com.example.ui.components.GlassSurface
+import com.example.ui.components.MScanIcons
+import com.example.ui.components.StaggeredReveal
+import com.example.ui.components.pressScale
+import com.example.ui.theme.LocalMScanColors
+import com.example.ui.theme.MScanRadii
 import java.io.File
 
 @Composable
@@ -66,6 +72,10 @@ fun SearchScreen(
     val query by viewModel.searchQuery.collectAsStateWithLifecycle()
     val rawResults by viewModel.searchResults.collectAsStateWithLifecycle()
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val isLibraryLoaded by viewModel.isLibraryLoaded.collectAsStateWithLifecycle()
+    val lastError by viewModel.lastError.collectAsStateWithLifecycle()
+    val ext = LocalMScanColors.current
     val context = LocalContext.current
 
     var typeFilter by remember { mutableStateOf<DocumentFileType?>(null) }
@@ -77,57 +87,127 @@ fun SearchScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(Color.Transparent)
             .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(top = 56.dp)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
-            Text(
-                text = "Global Search",
-                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold)
-            )
-            Text(
-                text = "Search file names, folders, and extracted OCR text",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+            if (!isOnline) {
+                GlassOfflineBanner(
+                    message = "Searching your offline document index and extracted OCR text."
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+
+            if (lastError != null) {
+                GlassErrorCard(
+                    title = "Search issue",
+                    message = lastError ?: "Unable to complete action.",
+                    fixLabel = "Dismiss",
+                    onFix = { viewModel.clearLastError() }
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+
+            StaggeredReveal(index = 0) {
+                Column {
+                    Text(
+                        text = "Search",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Find files by title, folder, or OCR text",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
             Spacer(Modifier.height(14.dp))
 
-            OutlinedTextField(
-                value = query,
-                onValueChange = { viewModel.setSearchQuery(it) },
-                placeholder = { Text("Search documents or OCR keywords…") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.setSearchQuery("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Clear")
+            // Glass search field (pill shape)
+            StaggeredReveal(index = 1) {
+                GlassSurface(
+                    shape = MScanRadii.PillShape,
+                    strong = true,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 18.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = MScanIcons.Search,
+                            contentDescription = "Search",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    text = "Search documents or OCR keywords",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = query,
+                                onValueChange = { viewModel.setSearchQuery(it) },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(ext.actionAccent),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { viewModel.submitSearch(query) }),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("search_input_field")
+                            )
+                        }
+                        if (query.isNotEmpty()) {
+                            IconButton(
+                                onClick = { viewModel.setSearchQuery("") },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = MScanIcons.Close,
+                                    contentDescription = "Clear search",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
-                },
-                singleLine = true,
-                shape = CircleShape,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface
-                ),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { viewModel.submitSearch(query) }),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("search_input_field")
-            )
+                }
+            }
         }
 
-        // Type Filter Chips
+        Spacer(Modifier.height(12.dp))
+
+        // File-type filter pills (All, PDF, JPG, PNG, TXT)
         LazyRow(
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            item {
-                FilterChip(
+            item(key = "type_all") {
+                SearchFilterTile(
+                    label = "All",
                     selected = typeFilter == null,
-                    onClick = { typeFilter = null },
-                    label = { Text("All") }
+                    onClick = { typeFilter = null }
                 )
             }
             listOf(
@@ -136,80 +216,116 @@ fun SearchScreen(
                 DocumentFileType.PNG,
                 DocumentFileType.TXT
             ).forEach { ft ->
-                item {
-                    FilterChip(
+                item(key = "type_${ft.name}") {
+                    SearchFilterTile(
+                        label = ft.label,
                         selected = typeFilter == ft,
-                        onClick = { typeFilter = if (typeFilter == ft) null else ft },
-                        label = { Text(ft.label) }
+                        onClick = { typeFilter = if (typeFilter == ft) null else ft }
                     )
                 }
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
 
-        if (query.isBlank()) {
+        if (!isLibraryLoaded) {
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 112.dp),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 118.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (recentSearches.isNotEmpty()) {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Recent Searches", style = MaterialTheme.typography.titleSmall)
-                            TextButton(onClick = { viewModel.clearSearchHistory() }) {
-                                Text("Clear all")
-                            }
-                        }
-                    }
-                    items(recentSearches, key = { it.query }) { item ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { viewModel.submitSearch(item.query) }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Filled.History,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(item.query, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                IconButton(
-                                    onClick = { viewModel.removeSearchHistory(item.query) },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(Icons.Filled.Close, "Remove", modifier = Modifier.size(16.dp))
+                items(3) { GlassSkeletonCard() }
+            }
+        } else if (query.isBlank()) {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 118.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item(key = "suggested_searches") {
+                    StaggeredReveal(index = 2) {
+                        Column {
+                            Text(
+                                text = "Suggested searches",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(listOf("Invoice", "Contract", "Receipt", "Proposal", "Notes")) { suggestion ->
+                                    SearchFilterTile(
+                                        label = suggestion,
+                                        selected = false,
+                                        onClick = { viewModel.submitSearch(suggestion) }
+                                    )
                                 }
                             }
                         }
                     }
                 }
 
-                item {
-                    Spacer(Modifier.height(8.dp))
-                    Text("Quick Search Suggestions", style = MaterialTheme.typography.titleSmall)
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Invoice", "Contract", "Receipt", "Proposal").forEach { suggestion ->
-                            FilterChip(
-                                selected = false,
-                                onClick = { viewModel.submitSearch(suggestion) },
-                                label = { Text(suggestion) }
+                if (recentSearches.isNotEmpty()) {
+                    item(key = "recent_header") {
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Recent searches",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onBackground
                             )
+                            TextButton(
+                                onClick = { viewModel.clearSearchHistory() },
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text("Clear all", color = ext.actionAccent)
+                            }
+                        }
+                    }
+                    items(recentSearches, key = { it.query }) { item ->
+                        GlassSurface(
+                            shape = MScanRadii.SmallShape,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pressScale { viewModel.submitSearch(item.query) }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = MScanIcons.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = item.query,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                IconButton(
+                                    onClick = { viewModel.removeSearchHistory(item.query) },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = MScanIcons.Close,
+                                        contentDescription = "Remove search",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -219,41 +335,35 @@ fun SearchScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(32.dp),
+                    .padding(horizontal = 20.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        Icons.Filled.SearchOff,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(48.dp)
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Text("No matching documents", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Try another keyword or run OCR on scanned files so their text is indexed.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                GlassEmptyState(
+                    icon = MScanIcons.Search,
+                    title = "No matching documents",
+                    subtitle = "Try another keyword, switch file type filters, or run OCR on scanned files so their text is indexed.",
+                    actionLabel = "Clear search",
+                    onAction = {
+                        viewModel.setSearchQuery("")
+                        typeFilter = null
+                    }
+                )
             }
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 112.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 118.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                item {
+                item(key = "result_count") {
                     Text(
-                        "${filteredResults.size} result(s) for \"$query\"",
+                        text = "${filteredResults.size} ${if (filteredResults.size == 1) "result" else "results"} for \"$query\"",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 items(filteredResults, key = { it.id }) { doc ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         DocumentItemCard(
                             document = doc,
                             onClick = {
@@ -274,24 +384,92 @@ fun SearchScreen(
                             onDuplicateClick = { viewModel.duplicateDocument(doc.id) },
                             onDeleteClick = { viewModel.moveToTrash(listOf(doc.id)) }
                         )
-                        // Show OCR match snippet if the query matched inside OCR text
+
+                        // Highlighted OCR text snippet
                         val matchIdx = doc.ocrText.indexOf(query, ignoreCase = true)
                         if (matchIdx >= 0) {
-                            val start = (matchIdx - 28).coerceAtLeast(0)
-                            val end = (matchIdx + query.length + 64).coerceAtMost(doc.ocrText.length)
-                            val snippet = doc.ocrText.substring(start, end).replace("\n", " ")
-                            Text(
-                                text = "OCR match: …$snippet…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp)
-                            )
+                            val start = (matchIdx - 32).coerceAtLeast(0)
+                            val end = (matchIdx + query.length + 72).coerceAtMost(doc.ocrText.length)
+                            val rawSnippet = doc.ocrText.substring(start, end).replace("\n", " ")
+                            val relStart = (matchIdx - start).coerceIn(0, rawSnippet.length)
+                            val relEnd = (relStart + query.length).coerceIn(relStart, rawSnippet.length)
+
+                            val annotated = buildAnnotatedString {
+                                if (start > 0) append("...")
+                                append(rawSnippet.substring(0, relStart))
+                                withStyle(
+                                    SpanStyle(
+                                        background = ext.selectedTint,
+                                        color = ext.onSelectedTint,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                ) {
+                                    append(rawSnippet.substring(relStart, relEnd))
+                                }
+                                append(rawSnippet.substring(relEnd))
+                                if (end < doc.ocrText.length) append("...")
+                            }
+
+                            GlassSurface(
+                                shape = MScanRadii.SmallShape,
+                                shadowElevation = 2.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Icon(
+                                        imageVector = MScanIcons.OcrText,
+                                        contentDescription = "OCR match",
+                                        tint = ext.actionAccent,
+                                        modifier = Modifier
+                                            .padding(top = 2.dp)
+                                            .size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = annotated,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SearchFilterTile(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val ext = LocalMScanColors.current
+    Box(
+        modifier = Modifier
+            .height(48.dp)
+            .clip(MScanRadii.SmallShape)
+            .background(if (selected) ext.selectedTint else ext.glassSurface)
+            .border(
+                width = 1.dp,
+                color = if (selected) ext.selectedTint else ext.glassBorder,
+                shape = MScanRadii.SmallShape
+            )
+            .pressScale(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface
+        )
     }
 }

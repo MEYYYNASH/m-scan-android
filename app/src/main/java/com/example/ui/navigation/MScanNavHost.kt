@@ -1,8 +1,21 @@
 package com.example.ui.navigation
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -12,8 +25,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -24,8 +41,10 @@ import androidx.navigation.navArgument
 import com.example.ui.MScanAppViewModel
 import com.example.ui.assistant.AiAssistantScreen
 import com.example.ui.components.BottomNavTab
-import com.example.ui.components.MScanFloatingBottomBar
+import com.example.ui.components.MScanBottomIsland
+import com.example.ui.components.MScanGlassBackdrop
 import com.example.ui.components.MScanSuccessDialog
+import com.example.ui.components.MScanTopIsland
 import com.example.ui.components.UpdateVerificationDialog
 import com.example.ui.files.FilesScreen
 import com.example.ui.home.HomeScreen
@@ -36,6 +55,8 @@ import com.example.ui.pdf.PdfStudioScreen
 import com.example.ui.profile.ProfileSettingsScreen
 import com.example.ui.scanner.ScannerScreen
 import com.example.ui.search.SearchScreen
+import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.MScanMotion
 
 object MScanRoutes {
     const val ONBOARDING = "onboarding"
@@ -58,6 +79,14 @@ object MScanRoutes {
         if (docId != null) "pdf_studio?mode=$mode&documentId=$docId" else "pdf_studio?mode=$mode"
 }
 
+private fun tabIndexForRoute(route: String?): Int? = when {
+    route == MScanRoutes.HOME -> 0
+    route == MScanRoutes.SEARCH -> 1
+    route?.startsWith(MScanRoutes.FILES) == true -> 2
+    route == MScanRoutes.PROFILE -> 3
+    else -> null
+}
+
 @Composable
 fun MScanRootApp(viewModel: MScanAppViewModel) {
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
@@ -65,10 +94,27 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val topIsland by viewModel.topIsland.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
 
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val reducedMotion = LocalReducedMotion.current
+    val tabSlidePx = remember(density) { with(density) { 40.dp.roundToPx() } }
+
+    // Global bottom-island import launchers
+    val pdfImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) viewModel.importDocuments(uris)
+    }
+    val imageImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(maxItems = 20)
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) viewModel.importDocuments(uris)
+    }
 
     LaunchedEffect(statusMessage) {
         statusMessage?.let { msg ->
@@ -91,176 +137,287 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
         currentRoute == MScanRoutes.PROFILE -> BottomNavTab.PROFILE.route
         else -> null
     }
-    val showBottomBar = normalizedTabRoute != null
+    val isTopLevelTab = normalizedTabRoute != null
+    val isScanner = currentRoute == MScanRoutes.SCANNER
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0)
-    ) { _ ->
-        Box(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            NavHost(
-                navController = navController,
-                startDestination = MScanRoutes.HOME
-            ) {
-                composable(MScanRoutes.HOME) {
-                    HomeScreen(
-                        viewModel = viewModel,
-                        onOpenScanner = { navController.navigate(MScanRoutes.SCANNER) },
-                        onOpenSearch = {
-                            navController.navigate(MScanRoutes.SEARCH) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
+    fun AnimatedContentTransitionScope<NavBackStackEntry>.tabEnter(): EnterTransition {
+        if (reducedMotion) return fadeIn(tween(120))
+        val fromIdx = tabIndexForRoute(initialState.destination.route)
+        val toIdx = tabIndexForRoute(targetState.destination.route)
+        if (fromIdx != null && toIdx != null) {
+            val dir = if (toIdx >= fromIdx) 1 else -1
+            return slideInHorizontally(
+                animationSpec = tween(MScanMotion.TabDurationMs, easing = FastOutSlowInEasing),
+                initialOffsetX = { dir * tabSlidePx }
+            ) + fadeIn(tween(MScanMotion.TabDurationMs, easing = FastOutSlowInEasing))
+        }
+        return fadeIn(tween(300))
+    }
+
+    fun AnimatedContentTransitionScope<NavBackStackEntry>.tabExit(): ExitTransition {
+        if (reducedMotion) return fadeOut(tween(120))
+        val fromIdx = tabIndexForRoute(initialState.destination.route)
+        val toIdx = tabIndexForRoute(targetState.destination.route)
+        if (fromIdx != null && toIdx != null) {
+            val dir = if (toIdx >= fromIdx) -1 else 1
+            return slideOutHorizontally(
+                animationSpec = tween(MScanMotion.TabDurationMs, easing = FastOutSlowInEasing),
+                targetOffsetX = { dir * tabSlidePx }
+            ) + fadeOut(tween(MScanMotion.TabDurationMs, easing = FastOutSlowInEasing))
+        }
+        return fadeOut(tween(240))
+    }
+
+    fun detailEnter(): EnterTransition {
+        if (reducedMotion) return fadeIn(tween(120))
+        return slideInHorizontally(
+            animationSpec = tween(MScanMotion.DetailDurationMs, easing = FastOutSlowInEasing),
+            initialOffsetX = { it }
+        ) + fadeIn(tween(260))
+    }
+
+    fun detailPopExit(): ExitTransition {
+        if (reducedMotion) return fadeOut(tween(120))
+        return slideOutHorizontally(
+            animationSpec = tween(MScanMotion.DetailDurationMs, easing = FastOutSlowInEasing),
+            targetOffsetX = { it }
+        ) + fadeOut(tween(240))
+    }
+
+    MScanGlassBackdrop {
+        Scaffold(
+            containerColor = Color.Transparent,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0)
+        ) { _ ->
+            Box(modifier = Modifier.fillMaxSize()) {
+                NavHost(
+                    navController = navController,
+                    startDestination = MScanRoutes.HOME
+                ) {
+                    composable(
+                        route = MScanRoutes.HOME,
+                        enterTransition = { tabEnter() },
+                        exitTransition = { tabExit() },
+                        popEnterTransition = { tabEnter() },
+                        popExitTransition = { tabExit() }
+                    ) {
+                        HomeScreen(
+                            viewModel = viewModel,
+                            onOpenScanner = { navController.navigate(MScanRoutes.SCANNER) },
+                            onOpenSearch = {
+                                navController.navigate(MScanRoutes.SEARCH) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            onOpenFiles = { folderId ->
+                                navController.navigate(MScanRoutes.files(folderId)) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) },
+                            onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
+                            onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) },
+                            onOpenPdfStudio = { mode -> navController.navigate(MScanRoutes.pdfStudio(mode)) }
+                        )
+                    }
+
+                    composable(
+                        route = MScanRoutes.SEARCH,
+                        enterTransition = { tabEnter() },
+                        exitTransition = { tabExit() },
+                        popEnterTransition = { tabEnter() },
+                        popExitTransition = { tabExit() }
+                    ) {
+                        SearchScreen(
+                            viewModel = viewModel,
+                            onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) },
+                            onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
+                            onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) }
+                        )
+                    }
+
+                    composable(
+                        route = MScanRoutes.SCANNER,
+                        enterTransition = { detailEnter() },
+                        exitTransition = { fadeOut(tween(200)) },
+                        popEnterTransition = { fadeIn(tween(200)) },
+                        popExitTransition = { detailPopExit() }
+                    ) {
+                        ScannerScreen(
+                            viewModel = viewModel,
+                            onBack = { navController.popBackStack() },
+                            onDocumentSaved = { docId ->
+                                navController.popBackStack()
+                                navController.navigate(MScanRoutes.reader(docId))
                             }
-                        },
-                        onOpenFiles = { folderId ->
-                            navController.navigate(MScanRoutes.files(folderId)) {
-                                launchSingleTop = true
+                        )
+                    }
+
+                    composable(
+                        route = MScanRoutes.FILES_WITH_FOLDER,
+                        arguments = listOf(
+                            navArgument("folderId") {
+                                type = NavType.LongType
+                                defaultValue = -1L
                             }
-                        },
-                        onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) },
-                        onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
-                        onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) },
-                        onOpenPdfStudio = { mode -> navController.navigate(MScanRoutes.pdfStudio(mode)) }
+                        ),
+                        enterTransition = { tabEnter() },
+                        exitTransition = { tabExit() },
+                        popEnterTransition = { tabEnter() },
+                        popExitTransition = { tabExit() }
+                    ) { entry ->
+                        val fid = entry.arguments?.getLong("folderId")?.takeIf { it > 0L }
+                        FilesScreen(
+                            viewModel = viewModel,
+                            initialFolderId = fid,
+                            onOpenScanner = { navController.navigate(MScanRoutes.SCANNER) },
+                            onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) },
+                            onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
+                            onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) }
+                        )
+                    }
+
+                    composable(
+                        route = MScanRoutes.PROFILE,
+                        enterTransition = { tabEnter() },
+                        exitTransition = { tabExit() },
+                        popEnterTransition = { tabEnter() },
+                        popExitTransition = { tabExit() }
+                    ) {
+                        ProfileSettingsScreen(viewModel = viewModel)
+                    }
+
+                    composable(
+                        route = MScanRoutes.READER,
+                        arguments = listOf(navArgument("documentId") { type = NavType.LongType }),
+                        enterTransition = { detailEnter() },
+                        exitTransition = { fadeOut(tween(200)) },
+                        popEnterTransition = { fadeIn(tween(200)) },
+                        popExitTransition = { detailPopExit() }
+                    ) { entry ->
+                        val docId = entry.arguments?.getLong("documentId") ?: return@composable
+                        PdfReaderScreen(
+                            documentId = docId,
+                            viewModel = viewModel,
+                            onBack = { navController.popBackStack() },
+                            onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
+                            onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) },
+                            onOpenEditor = { id -> navController.navigate(MScanRoutes.pdfStudio("edit", id)) }
+                        )
+                    }
+
+                    composable(
+                        route = MScanRoutes.OCR,
+                        arguments = listOf(
+                            navArgument("documentId") {
+                                type = NavType.LongType
+                                defaultValue = -1L
+                            }
+                        ),
+                        enterTransition = { detailEnter() },
+                        exitTransition = { fadeOut(tween(200)) },
+                        popEnterTransition = { fadeIn(tween(200)) },
+                        popExitTransition = { detailPopExit() }
+                    ) { entry ->
+                        val docId = entry.arguments?.getLong("documentId")?.takeIf { it > 0L }
+                        OcrScreen(
+                            viewModel = viewModel,
+                            initialDocumentId = docId,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable(
+                        route = MScanRoutes.ASSISTANT,
+                        arguments = listOf(
+                            navArgument("documentId") {
+                                type = NavType.LongType
+                                defaultValue = -1L
+                            }
+                        ),
+                        enterTransition = { detailEnter() },
+                        exitTransition = { fadeOut(tween(200)) },
+                        popEnterTransition = { fadeIn(tween(200)) },
+                        popExitTransition = { detailPopExit() }
+                    ) { entry ->
+                        val docId = entry.arguments?.getLong("documentId")?.takeIf { it > 0L }
+                        AiAssistantScreen(
+                            viewModel = viewModel,
+                            initialDocumentId = docId,
+                            onBack = { navController.popBackStack() },
+                            onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
+                            onOpenSettings = {
+                                navController.navigate(MScanRoutes.PROFILE) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        )
+                    }
+
+                    composable(
+                        route = MScanRoutes.PDF_STUDIO,
+                        arguments = listOf(
+                            navArgument("mode") {
+                                type = NavType.StringType
+                                defaultValue = "create"
+                            },
+                            navArgument("documentId") {
+                                type = NavType.LongType
+                                defaultValue = -1L
+                            }
+                        ),
+                        enterTransition = { detailEnter() },
+                        exitTransition = { fadeOut(tween(200)) },
+                        popEnterTransition = { fadeIn(tween(200)) },
+                        popExitTransition = { detailPopExit() }
+                    ) { entry ->
+                        val mode = entry.arguments?.getString("mode") ?: "create"
+                        val docId = entry.arguments?.getLong("documentId")?.takeIf { it > 0L }
+                        PdfStudioScreen(
+                            viewModel = viewModel,
+                            initialMode = mode,
+                            initialDocumentId = docId,
+                            onBack = { navController.popBackStack() },
+                            onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) }
+                        )
+                    }
+                }
+
+                // Floating Top Status Island (hidden only inside full-screen camera scanner)
+                if (!isScanner) {
+                    MScanTopIsland(
+                        state = topIsland,
+                        isOnline = isOnline,
+                        onResetIdle = { viewModel.resetIslandToIdle() },
+                        modifier = Modifier.align(Alignment.TopCenter)
                     )
                 }
 
-                composable(MScanRoutes.SEARCH) {
-                    SearchScreen(
-                        viewModel = viewModel,
-                        onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) },
-                        onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
-                        onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) }
-                    )
-                }
-
-                composable(MScanRoutes.SCANNER) {
-                    ScannerScreen(
-                        viewModel = viewModel,
-                        onBack = { navController.popBackStack() },
-                        onDocumentSaved = { docId ->
-                            navController.popBackStack()
-                            navController.navigate(MScanRoutes.reader(docId))
-                        }
-                    )
-                }
-
-                composable(
-                    route = MScanRoutes.FILES_WITH_FOLDER,
-                    arguments = listOf(
-                        navArgument("folderId") {
-                            type = NavType.LongType
-                            defaultValue = -1L
-                        }
-                    )
-                ) { entry ->
-                    val fid = entry.arguments?.getLong("folderId")?.takeIf { it > 0L }
-                    FilesScreen(
-                        viewModel = viewModel,
-                        initialFolderId = fid,
-                        onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) },
-                        onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
-                        onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) }
-                    )
-                }
-
-                composable(MScanRoutes.PROFILE) {
-                    ProfileSettingsScreen(viewModel = viewModel)
-                }
-
-                composable(
-                    route = MScanRoutes.READER,
-                    arguments = listOf(navArgument("documentId") { type = NavType.LongType })
-                ) { entry ->
-                    val docId = entry.arguments?.getLong("documentId") ?: return@composable
-                    PdfReaderScreen(
-                        documentId = docId,
-                        viewModel = viewModel,
-                        onBack = { navController.popBackStack() },
-                        onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
-                        onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) },
-                        onOpenEditor = { id -> navController.navigate(MScanRoutes.pdfStudio("edit", id)) }
-                    )
-                }
-
-                composable(
-                    route = MScanRoutes.OCR,
-                    arguments = listOf(
-                        navArgument("documentId") {
-                            type = NavType.LongType
-                            defaultValue = -1L
-                        }
-                    )
-                ) { entry ->
-                    val docId = entry.arguments?.getLong("documentId")?.takeIf { it > 0L }
-                    OcrScreen(
-                        viewModel = viewModel,
-                        initialDocumentId = docId,
-                        onBack = { navController.popBackStack() }
-                    )
-                }
-
-                composable(
-                    route = MScanRoutes.ASSISTANT,
-                    arguments = listOf(
-                        navArgument("documentId") {
-                            type = NavType.LongType
-                            defaultValue = -1L
-                        }
-                    )
-                ) { entry ->
-                    val docId = entry.arguments?.getLong("documentId")?.takeIf { it > 0L }
-                    AiAssistantScreen(
-                        viewModel = viewModel,
-                        initialDocumentId = docId,
-                        onBack = { navController.popBackStack() },
-                        onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) }
-                    )
-                }
-
-                composable(
-                    route = MScanRoutes.PDF_STUDIO,
-                    arguments = listOf(
-                        navArgument("mode") {
-                            type = NavType.StringType
-                            defaultValue = "create"
-                        },
-                        navArgument("documentId") {
-                            type = NavType.LongType
-                            defaultValue = -1L
-                        }
-                    )
-                ) { entry ->
-                    val mode = entry.arguments?.getString("mode") ?: "create"
-                    val docId = entry.arguments?.getLong("documentId")?.takeIf { it > 0L }
-                    PdfStudioScreen(
-                        viewModel = viewModel,
-                        initialMode = mode,
-                        initialDocumentId = docId,
-                        onBack = { navController.popBackStack() },
-                        onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) }
-                    )
-                }
-            }
-
-            if (showBottomBar) {
-                MScanFloatingBottomBar(
+                // Floating Bottom Island Navigation (slides down on detail pages, springs back on return)
+                MScanBottomIsland(
+                    visible = isTopLevelTab,
                     currentRoute = normalizedTabRoute,
                     onTabSelected = { tab ->
-                        if (tab == BottomNavTab.SCAN) {
-                            navController.navigate(MScanRoutes.SCANNER)
-                        } else {
-                            val targetRoute = if (tab == BottomNavTab.FILES) MScanRoutes.files() else tab.route
-                            navController.navigate(targetRoute) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
+                        val targetRoute = if (tab == BottomNavTab.FILES) MScanRoutes.files() else tab.route
+                        navController.navigate(targetRoute) {
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
                             }
+                            launchSingleTop = true
+                            restoreState = true
                         }
+                    },
+                    onActionScan = { navController.navigate(MScanRoutes.SCANNER) },
+                    onActionImportPdf = { pdfImportLauncher.launch(arrayOf("application/pdf")) },
+                    onActionImportImage = {
+                        imageImportLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
                     },
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
@@ -268,7 +425,6 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
         }
     }
 
-    // Global polished Success Modal (Reference Image 4!)
     successEvent?.let { evt ->
         MScanSuccessDialog(
             event = evt,
@@ -279,7 +435,6 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
         )
     }
 
-    // Verified In-App GitHub Release Update Dialog (Reference Image 3!)
     if (showUpdateDialog) {
         UpdateVerificationDialog(
             state = updateState,
@@ -295,7 +450,7 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                     runCatching {
                         context.startActivity(viewModel.updateManager.createInstallApkIntent(apkFile))
                     }.onFailure {
-                        viewModel.postStatusMessage("Unable to open Android Package Installer: ${it.localizedMessage}")
+                        viewModel.postStatusMessage("Unable to open installer: ${it.localizedMessage}")
                     }
                 }
             },

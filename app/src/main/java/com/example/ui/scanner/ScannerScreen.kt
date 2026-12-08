@@ -19,12 +19,14 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,44 +44,23 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.RotateRight
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoFixHigh
-import androidx.compose.material.icons.filled.Cameraswitch
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Crop
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.FlashOff
-import androidx.compose.material.icons.filled.FlashOn
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -90,16 +71,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -113,13 +97,21 @@ import com.example.core.scanner.ScanEditConfig
 import com.example.core.scanner.ScanFilter
 import com.example.ui.MScanAppViewModel
 import com.example.ui.ScannedPageDraft
+import com.example.ui.components.GlassErrorCard
+import com.example.ui.components.GlassSurface
+import com.example.ui.components.MScanIcons
+import com.example.ui.components.MScanSpringSwitch
+import com.example.ui.components.pressScale
 import com.example.ui.theme.LocalMScanColors
+import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.MScanRadii
 import kotlinx.coroutines.launch
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.hypot
+import kotlin.math.min
 
 @Composable
 fun ScannerScreen(
@@ -134,6 +126,7 @@ fun ScannerScreen(
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val ext = LocalMScanColors.current
+    val reducedMotion = LocalReducedMotion.current
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -161,7 +154,6 @@ fun ScannerScreen(
     var detectedQuad by remember { mutableStateOf<NormalizedQuad?>(null) }
     var stableFrames by remember { mutableIntStateOf(0) }
     var isCapturing by remember { mutableStateOf(false) }
-    var exposureFraction by remember { mutableFloatStateOf(0.5f) }
     var cameraError by remember { mutableStateOf<String?>(null) }
 
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
@@ -177,7 +169,13 @@ fun ScannerScreen(
     var saveFormat by remember { mutableStateOf(DocumentFileType.PDF) }
     var runAutoOcr by remember { mutableStateOf(true) }
 
-    // Gallery import using zero-permission Android Photo Picker
+    val autoCaptureProgress by animateFloatAsState(
+        targetValue = (stableFrames / 5f).coerceIn(0f, 1f),
+        animationSpec = tween(if (reducedMotion) 0 else 220),
+        label = "auto_capture_ring"
+    )
+
+    // Zero-permission Android Photo Picker
     val galleryPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = 15)
     ) { uris: List<Uri> ->
@@ -226,7 +224,8 @@ fun ScannerScreen(
                     isCapturing = false
                     stableFrames = 0
                     val quad = detectedQuad ?: NormalizedQuad(
-                        PointF(0f, 0f), PointF(1f, 0f), PointF(1f, 1f), PointF(0f, 1f)
+                        PointF(0.06f, 0.06f), PointF(0.94f, 0.06f),
+                        PointF(0.94f, 0.94f), PointF(0.06f, 0.94f)
                     )
                     val initialFilter = if (prefs.autoEnhanceEnabled) ScanFilter.ENHANCED else ScanFilter.ORIGINAL
                     pages.add(
@@ -272,19 +271,13 @@ fun ScannerScreen(
                     if (bmp != null) {
                         val detected = ImageProcessor.detectDocumentBounds(bmp)
                         bmp.recycle()
-                        if (detected != null) {
-                            pages[safeIndex] = currentDraft.copy(
-                                config = currentDraft.config.copy(cropQuad = detected)
-                            )
-                            viewModel.postStatusMessage("Document edges auto-detected")
-                        } else {
-                            pages[safeIndex] = currentDraft.copy(
-                                config = currentDraft.config.copy(
-                                    cropQuad = NormalizedQuad(PointF(0.05f, 0.05f), PointF(0.95f, 0.05f), PointF(0.95f, 0.95f), PointF(0.05f, 0.95f))
-                                )
-                            )
-                            viewModel.postStatusMessage("Applied clean margin crop")
-                        }
+                        val targetQuad = detected ?: NormalizedQuad(
+                            PointF(0.05f, 0.05f), PointF(0.95f, 0.05f),
+                            PointF(0.95f, 0.95f), PointF(0.05f, 0.95f)
+                        )
+                        pages[safeIndex] = currentDraft.copy(
+                            config = currentDraft.config.copy(cropQuad = targetQuad)
+                        )
                     }
                 }
             },
@@ -295,13 +288,6 @@ fun ScannerScreen(
             onAddAnotherPage = { inReviewMode = false },
             onImportMore = {
                 galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            },
-            onMovePageLeft = {
-                if (safeIndex > 0) {
-                    val item = pages.removeAt(safeIndex)
-                    pages.add(safeIndex - 1, item)
-                    selectedPageIndex = safeIndex - 1
-                }
             },
             onDeletePage = {
                 pages.removeAt(safeIndex)
@@ -315,78 +301,98 @@ fun ScannerScreen(
             onBack = { inReviewMode = false }
         )
     } else {
-        // Live CameraX Scanner View
+        // Full-screen CameraX Scanner
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
         ) {
             if (!hasCameraPermission) {
-                // Friendly camera permission gate + gallery fallback
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
+                        .background(Color.Transparent)
                         .statusBarsPadding()
                         .navigationBarsPadding()
-                        .padding(28.dp),
+                        .padding(24.dp),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = ext.limeSoftHeader,
-                        modifier = Modifier.size(84.dp)
+                    GlassSurface(
+                        shape = MScanRadii.CardShape,
+                        strong = true,
+                        shadowElevation = 12.dp,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.Crop,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.size(38.dp)
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(MScanRadii.SmallShape)
+                                    .background(ext.selectedTint),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = MScanIcons.Scan,
+                                    contentDescription = null,
+                                    tint = ext.onSelectedTint,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            Text(
+                                text = if (permissionDeniedOnce) "Camera access needed" else "Ready to scan documents",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "M-Scan uses your camera for live edge detection and scanning. Everything stays privately on your device.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(20.dp))
+                            Button(
+                                onClick = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
+                                shape = MScanRadii.PillShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ext.actionAccent,
+                                    contentColor = ext.onActionAccent
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("scanner_grant_camera_button")
+                            ) {
+                                Text("Allow camera access", style = MaterialTheme.typography.labelLarge)
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    galleryPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                shape = MScanRadii.PillShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("scanner_gallery_fallback_button")
+                            ) {
+                                Icon(MScanIcons.Image, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Import from photos")
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            TextButton(
+                                onClick = onBack,
+                                modifier = Modifier.height(48.dp)
+                            ) { Text("Back") }
                         }
                     }
-                    Spacer(Modifier.height(20.dp))
-                    Text(
-                        text = if (permissionDeniedOnce) "Camera Access Needed" else "Ready to Scan Paper Documents",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "M-Scan uses your camera solely for live document scanning and edge detection. All scans stay locally on your phone.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(24.dp))
-                    Button(
-                        onClick = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("scanner_grant_camera_button")
-                    ) {
-                        Text("Allow Camera Access")
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = {
-                            galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        },
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("scanner_gallery_fallback_button")
-                    ) {
-                        Icon(Icons.Filled.PhotoLibrary, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Import Images from Gallery Instead")
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    TextButton(onClick = onBack) { Text("Back") }
                 }
             } else {
                 val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
@@ -394,7 +400,6 @@ fun ScannerScreen(
                     onDispose { analysisExecutor.shutdown() }
                 }
 
-                // Live CameraX Preview
                 AndroidView(
                     factory = { ctx ->
                         PreviewView(ctx).apply {
@@ -409,13 +414,11 @@ fun ScannerScreen(
                                 val pv = previewViewRef ?: return@detectTapGestures
                                 val cam = cameraRef ?: return@detectTapGestures
                                 val point = pv.meteringPointFactory.createPoint(tapOffset.x, tapOffset.y)
-                                val action = FocusMeteringAction.Builder(point).build()
-                                cam.cameraControl.startFocusAndMetering(action)
+                                cam.cameraControl.startFocusAndMetering(FocusMeteringAction.Builder(point).build())
                             }
                         }
                 )
 
-                // Bind CameraX whenever lens changes
                 LaunchedEffect(useFrontCamera, hasCameraPermission) {
                     val pv = previewViewRef ?: return@LaunchedEffect
                     val providerFuture = ProcessCameraProvider.getInstance(context)
@@ -445,10 +448,7 @@ fun ScannerScreen(
                                         val bytes = ByteArray(buf.remaining())
                                         buf.get(bytes)
                                         val quad = ImageProcessor.detectDocumentBoundsFromYPlane(
-                                            bytes,
-                                            proxy.width,
-                                            proxy.height,
-                                            yPlane.rowStride
+                                            bytes, proxy.width, proxy.height, yPlane.rowStride
                                         )
                                         val prev = lastQuad
                                         lastQuad = quad
@@ -477,11 +477,7 @@ fun ScannerScreen(
                             }
                             cameraProvider.unbindAll()
                             cameraRef = cameraProvider.bindToLifecycle(
-                                lifecycleOwner,
-                                selector,
-                                preview,
-                                imageCapture,
-                                analysis
+                                lifecycleOwner, selector, preview, imageCapture, analysis
                             )
                             cameraError = null
                         }.onFailure { err ->
@@ -490,7 +486,7 @@ fun ScannerScreen(
                     }, ContextCompat.getMainExecutor(context))
                 }
 
-                // Live Document Boundary Detection Overlay
+                // Live edge detection outline overlay
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val quad = detectedQuad
                     if (quad != null) {
@@ -501,203 +497,286 @@ fun ScannerScreen(
                             lineTo(quad.bottomLeft.x * size.width, quad.bottomLeft.y * size.height)
                             close()
                         }
-                        drawPath(path, color = Color(0x28D8EE86))
-                        drawPath(path, color = Color(0xFFD8EE86), style = Stroke(width = 6f))
+                        drawPath(path, color = ext.selectedTint.copy(alpha = 0.22f))
+                        drawPath(path, color = ext.selectedTint, style = Stroke(width = 5.5f, cap = StrokeCap.Round))
                     } else {
-                        // Subtle corner framing guide
                         val padX = size.width * 0.1f
                         val padY = size.height * 0.18f
-                        val corner = 42f
-                        val stroke = Stroke(width = 5f)
-                        val guideColor = Color.White.copy(alpha = 0.7f)
-                        drawLine(guideColor, Offset(padX, padY), Offset(padX + corner, padY), 5f)
-                        drawLine(guideColor, Offset(padX, padY), Offset(padX, padY + corner), 5f)
-                        drawLine(guideColor, Offset(size.width - padX, padY), Offset(size.width - padX - corner, padY), 5f)
-                        drawLine(guideColor, Offset(size.width - padX, padY), Offset(size.width - padX, padY + corner), 5f)
-                        drawLine(guideColor, Offset(padX, size.height - padY), Offset(padX + corner, size.height - padY), 5f)
-                        drawLine(guideColor, Offset(padX, size.height - padY), Offset(padX, size.height - padY - corner), 5f)
-                        drawLine(guideColor, Offset(size.width - padX, size.height - padY), Offset(size.width - padX - corner, size.height - padY), 5f)
-                        drawLine(guideColor, Offset(size.width - padX, size.height - padY), Offset(size.width - padX, size.height - padY - corner), 5f)
+                        val corner = 40f
+                        val guideColor = Color.White.copy(alpha = 0.72f)
+                        drawLine(guideColor, Offset(padX, padY), Offset(padX + corner, padY), 4.5f, StrokeCap.Round)
+                        drawLine(guideColor, Offset(padX, padY), Offset(padX, padY + corner), 4.5f, StrokeCap.Round)
+                        drawLine(guideColor, Offset(size.width - padX, padY), Offset(size.width - padX - corner, padY), 4.5f, StrokeCap.Round)
+                        drawLine(guideColor, Offset(size.width - padX, padY), Offset(size.width - padX, padY + corner), 4.5f, StrokeCap.Round)
+                        drawLine(guideColor, Offset(padX, size.height - padY), Offset(padX + corner, size.height - padY), 4.5f, StrokeCap.Round)
+                        drawLine(guideColor, Offset(padX, size.height - padY), Offset(padX, size.height - padY - corner), 4.5f, StrokeCap.Round)
+                        drawLine(guideColor, Offset(size.width - padX, size.height - padY), Offset(size.width - padX - corner, size.height - padY), 4.5f, StrokeCap.Round)
+                        drawLine(guideColor, Offset(size.width - padX, size.height - padY), Offset(size.width - padX, size.height - padY - corner), 4.5f, StrokeCap.Round)
                     }
                 }
 
-                // Top Camera Controls Bar
+                // Top floating glass controls: back, auto-capture status + page counter, flash, flip
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.5f))
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
-                    }
+                    CameraGlassIconButton(
+                        icon = MScanIcons.ArrowBack,
+                        description = "Back",
+                        onClick = onBack
+                    )
 
-                    // Auto capture toggle pill
-                    Surface(
-                        shape = CircleShape,
-                        color = if (autoCaptureActive) Color(0xFFD8EE86) else Color.Black.copy(alpha = 0.55f),
-                        modifier = Modifier.clickable { autoCaptureActive = !autoCaptureActive }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (autoCaptureActive) {
-                                if (detectedQuad != null) "Auto • Hold steady…" else "Auto Capture ON"
-                            } else "Manual Mode",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = if (autoCaptureActive) Color(0xFF141414) else Color.White,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .height(40.dp)
+                                .clip(MScanRadii.PillShape)
+                                .background(
+                                    if (autoCaptureActive) ext.selectedTint
+                                    else Color(0x99111314)
+                                )
+                                .border(1.dp, Color.White.copy(alpha = 0.25f), MScanRadii.PillShape)
+                                .clickable { autoCaptureActive = !autoCaptureActive }
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (autoCaptureActive) {
+                                    if (detectedQuad != null) "Hold steady" else "Auto capture"
+                                } else {
+                                    "Manual"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (autoCaptureActive) ext.onSelectedTint else Color.White
+                            )
+                        }
+
+                        if (pages.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .clip(MScanRadii.PillShape)
+                                    .background(Color(0x99111314))
+                                    .border(1.dp, Color.White.copy(alpha = 0.25f), MScanRadii.PillShape)
+                                    .padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${pages.size} ${if (pages.size == 1) "page" else "pages"}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White
+                                )
+                            }
+                        }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        IconButton(
+                        CameraGlassIconButton(
+                            icon = if (flashEnabled) MScanIcons.FlashOn else MScanIcons.FlashOff,
+                            description = "Toggle flash",
+                            tint = if (flashEnabled) ext.selectedTint else Color.White,
                             onClick = {
                                 flashEnabled = !flashEnabled
                                 cameraRef?.cameraControl?.enableTorch(flashEnabled)
-                            },
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.5f))
-                        ) {
-                            Icon(
-                                if (flashEnabled) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
-                                "Toggle Flash",
-                                tint = if (flashEnabled) Color(0xFFD8EE86) else Color.White
-                            )
-                        }
-                        IconButton(
-                            onClick = { useFrontCamera = !useFrontCamera },
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.5f))
-                        ) {
-                            Icon(Icons.Filled.Cameraswitch, "Switch Camera", tint = Color.White)
-                        }
+                            }
+                        )
+                        CameraGlassIconButton(
+                            icon = MScanIcons.CameraFlip,
+                            description = "Flip camera",
+                            onClick = { useFrontCamera = !useFrontCamera }
+                        )
                     }
                 }
 
                 cameraError?.let { err ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color.Black.copy(alpha = 0.78f),
+                    Box(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .padding(24.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(err, color = Color.White, style = MaterialTheme.typography.bodyMedium)
-                            Spacer(Modifier.height(10.dp))
-                            Button(onClick = {
-                                galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            }) {
-                                Text("Import Photo from Gallery")
+                        GlassErrorCard(
+                            title = "Camera unavailable",
+                            message = err,
+                            fixLabel = "Import from photos",
+                            onFix = {
+                                galleryPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
                             }
-                        }
+                        )
                     }
                 }
 
-                // Bottom Exposure + Shutter + Multi-page Dock
+                // Bottom dock: live filmstrip of captured pages + shutter with auto-capture progress ring
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.72f))
+                        .background(Color(0xC2111314))
                         .navigationBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                        .padding(top = 12.dp, bottom = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Exposure slider where supported
-                    val exposureRange = cameraRef?.cameraInfo?.exposureState?.exposureCompensationRange
-                    if (exposureRange != null && exposureRange.upper > exposureRange.lower) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Exposure", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall)
-                            Spacer(Modifier.width(10.dp))
-                            Slider(
-                                value = exposureFraction,
-                                onValueChange = { f ->
-                                    exposureFraction = f
-                                    val idx = exposureRange.lower + ((exposureRange.upper - exposureRange.lower) * f).toInt()
-                                    cameraRef?.cameraControl?.setExposureCompensationIndex(idx)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
+                    if (pages.isNotEmpty()) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            itemsIndexed(pages, key = { _, d -> d.id }) { idx, draft ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 52.dp, height = 66.dp)
+                                        .clip(MScanRadii.SmallShape)
+                                        .border(
+                                            width = if (idx == pages.lastIndex) 2.dp else 1.dp,
+                                            color = if (idx == pages.lastIndex) ext.selectedTint else Color.White.copy(alpha = 0.35f),
+                                            shape = MScanRadii.SmallShape
+                                        )
+                                        .clickable {
+                                            selectedPageIndex = idx
+                                            inReviewMode = true
+                                        }
+                                ) {
+                                    AsyncImage(
+                                        model = draft.rawFile,
+                                        contentDescription = "Captured page ${idx + 1}",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(3.dp)
+                                            .clip(MScanRadii.PillShape)
+                                            .background(Color.Black.copy(alpha = 0.7f))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    ) {
+                                        Text(
+                                            text = "${idx + 1}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // Gallery Import
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                }
-                                .padding(8.dp)
-                                .testTag("scanner_import_gallery_button")
-                        ) {
-                            Icon(Icons.Filled.PhotoLibrary, "Gallery", tint = Color.White, modifier = Modifier.size(26.dp))
-                            Spacer(Modifier.height(2.dp))
-                            Text("Gallery", color = Color.White, style = MaterialTheme.typography.labelSmall)
-                        }
-
-                        // Manual Orange Shutter Button
+                        // Import photo button
                         Box(
                             modifier = Modifier
-                                .size(74.dp)
-                                .clip(CircleShape)
-                                .border(4.dp, Color.White, CircleShape)
-                                .padding(6.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                                .clickable(enabled = !isCapturing) { triggerCapture() }
-                                .testTag("scanner_shutter_button"),
+                                .size(52.dp)
+                                .clip(MScanRadii.PillShape)
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .border(1.dp, Color.White.copy(alpha = 0.22f), MScanRadii.PillShape)
+                                .pressScale {
+                                    galleryPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
+                                .testTag("scanner_import_gallery_button"),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (isCapturing) {
-                                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                            Icon(
+                                imageVector = MScanIcons.Image,
+                                contentDescription = "Import photos",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        // Shutter button wrapped with animated auto-capture progress ring
+                        Box(
+                            modifier = Modifier.size(86.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val strokePx = 4.dp.toPx()
+                                drawArc(
+                                    color = Color.White.copy(alpha = 0.28f),
+                                    startAngle = -90f,
+                                    sweepAngle = 360f,
+                                    useCenter = false,
+                                    style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                                    topLeft = Offset(strokePx / 2f, strokePx / 2f),
+                                    size = Size(size.width - strokePx, size.height - strokePx)
+                                )
+                                if (autoCaptureProgress > 0.01f) {
+                                    drawArc(
+                                        color = ext.selectedTint,
+                                        startAngle = -90f,
+                                        sweepAngle = 360f * autoCaptureProgress,
+                                        useCenter = false,
+                                        style = Stroke(width = strokePx + 1.dp.toPx(), cap = StrokeCap.Round),
+                                        topLeft = Offset(strokePx / 2f, strokePx / 2f),
+                                        size = Size(size.width - strokePx, size.height - strokePx)
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(66.dp)
+                                    .clip(CircleShape)
+                                    .background(ext.actionAccent)
+                                    .pressScale(enabled = !isCapturing) { triggerCapture() }
+                                    .testTag("scanner_shutter_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isCapturing) {
+                                    CircularProgressIndicator(
+                                        color = ext.onActionAccent,
+                                        modifier = Modifier.size(22.dp),
+                                        strokeWidth = 2.2.dp
+                                    )
+                                }
                             }
                         }
 
-                        // Review captured pages badge
+                        // Review & crop pill
                         if (pages.isNotEmpty()) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = ext.limeAccent,
+                            Row(
                                 modifier = Modifier
-                                    .clickable {
+                                    .height(48.dp)
+                                    .clip(MScanRadii.PillShape)
+                                    .background(ext.selectedTint)
+                                    .pressScale {
                                         selectedPageIndex = pages.lastIndex
                                         inReviewMode = true
                                     }
-                                    .testTag("scanner_review_pages_button")
+                                    .padding(horizontal = 16.dp)
+                                    .testTag("scanner_review_pages_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${pages.size}p",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = ext.onLimeAccent
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Icon(Icons.Filled.Check, "Review", tint = ext.onLimeAccent, modifier = Modifier.size(18.dp))
-                                }
+                                Text(
+                                    text = "Crop (${pages.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = ext.onSelectedTint
+                                )
+                                Icon(
+                                    imageVector = MScanIcons.Check,
+                                    contentDescription = "Review captured pages",
+                                    tint = ext.onSelectedTint,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         } else {
-                            Spacer(Modifier.width(64.dp))
+                            Spacer(Modifier.width(52.dp))
                         }
                     }
                 }
@@ -708,24 +787,38 @@ fun ScannerScreen(
     if (showSaveDialog) {
         AlertDialog(
             onDismissRequest = { showSaveDialog = false },
-            title = { Text("Save Scanned Document") },
+            shape = MScanRadii.CardShape,
+            title = { Text("Save scan", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
                         value = docTitleInput,
                         onValueChange = { docTitleInput = it },
-                        label = { Text("Document Name") },
+                        label = { Text("Document name") },
                         singleLine = true,
+                        shape = MScanRadii.SmallShape,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text("Export Format", style = MaterialTheme.typography.labelLarge)
+                    Text("Format", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(DocumentFileType.PDF, DocumentFileType.JPG, DocumentFileType.PNG).forEach { fmt ->
-                            FilterChip(
-                                selected = saveFormat == fmt,
-                                onClick = { saveFormat = fmt },
-                                label = { Text(fmt.label) }
-                            )
+                            val selected = saveFormat == fmt
+                            Box(
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .clip(MScanRadii.SmallShape)
+                                    .background(if (selected) ext.selectedTint else ext.glassSurface)
+                                    .border(1.dp, if (selected) ext.selectedTint else ext.glassBorder, MScanRadii.SmallShape)
+                                    .clickable { saveFormat = fmt }
+                                    .padding(horizontal = 16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = fmt.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                     Row(
@@ -734,14 +827,18 @@ fun ScannerScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Auto OCR Indexing", style = MaterialTheme.typography.bodyMedium)
+                            Text("Extract OCR text", style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                "Extract searchable text automatically",
+                                text = "Index text automatically for search",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Switch(checked = runAutoOcr, onCheckedChange = { runAutoOcr = it })
+                        MScanSpringSwitch(
+                            checked = runAutoOcr,
+                            onCheckedChange = { runAutoOcr = it },
+                            labelDescription = "Extract OCR text automatically"
+                        )
                     }
                 }
             },
@@ -760,16 +857,56 @@ fun ScannerScreen(
                                 onDocumentSaved(docId)
                             }
                         )
-                    }
-                ) { Text("Save ${pages.size} Page(s)") }
+                    },
+                    shape = MScanRadii.PillShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ext.actionAccent,
+                        contentColor = ext.onActionAccent
+                    ),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text("Save ${pages.size} ${if (pages.size == 1) "page" else "pages"}")
+                }
             },
             dismissButton = {
-                TextButton(onClick = { showSaveDialog = false }) { Text("Cancel") }
+                TextButton(
+                    onClick = { showSaveDialog = false },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Cancel") }
             }
         )
     }
 }
 
+@Composable
+private fun CameraGlassIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    tint: Color = Color.White,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(MScanRadii.PillShape)
+            .background(Color(0x99111314))
+            .border(1.dp, Color.White.copy(alpha = 0.24f), MScanRadii.PillShape)
+            .pressScale(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = tint,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+/**
+ * Post-capture crop & filter studio featuring interactive draggable 4-corner handles
+ * and Original, Enhanced, and Black and white filters.
+ */
 @Composable
 private fun ScanReviewStudio(
     pages: List<ScannedPageDraft>,
@@ -781,47 +918,59 @@ private fun ScanReviewStudio(
     onRetakeCurrent: () -> Unit,
     onAddAnotherPage: () -> Unit,
     onImportMore: () -> Unit,
-    onMovePageLeft: () -> Unit,
     onDeletePage: () -> Unit,
     onSaveClick: () -> Unit,
     onBack: () -> Unit
 ) {
     val current = pages[selectedIndex]
+    val ext = LocalMScanColors.current
+
+    var showCornerHandles by remember { mutableStateOf(true) }
+    var rawBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isRenderingPreview by remember { mutableStateOf(false) }
 
-    LaunchedEffect(current.id, current.config) {
-        isRenderingPreview = true
-        val raw = ImageProcessor.loadBitmapWithExif(current.rawFile, 1100)
-        if (raw != null) {
-            val processed = ImageProcessor.processBitmap(raw, current.config)
-            raw.recycle()
-            previewBitmap = processed
+    LaunchedEffect(current.id) {
+        rawBitmap = ImageProcessor.loadBitmapWithExif(current.rawFile, 1100)
+    }
+
+    LaunchedEffect(current.id, current.config, showCornerHandles) {
+        if (!showCornerHandles) {
+            isRenderingPreview = true
+            val raw = ImageProcessor.loadBitmapWithExif(current.rawFile, 1100)
+            if (raw != null) {
+                val processed = ImageProcessor.processBitmap(raw, current.config)
+                raw.recycle()
+                previewBitmap = processed
+            }
+            isRenderingPreview = false
         }
-        isRenderingPreview = false
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(Color.Transparent)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Top bar
+        // Top studio bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to Camera")
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(MScanIcons.ArrowBack, "Back to camera", modifier = Modifier.size(21.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text("Review Scan", style = MaterialTheme.typography.titleLarge)
+                Text("Crop and filter", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Page ${selectedIndex + 1} of ${pages.size}",
+                    text = "Page ${selectedIndex + 1} of ${pages.size}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -829,42 +978,90 @@ private fun ScanReviewStudio(
             Button(
                 onClick = onSaveClick,
                 enabled = !isBusy,
-                shape = CircleShape,
-                modifier = Modifier.testTag("scan_review_save_button")
+                shape = MScanRadii.PillShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ext.actionAccent,
+                    contentColor = ext.onActionAccent
+                ),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("scan_review_save_button")
             ) {
                 if (isBusy) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = ext.onActionAccent
+                    )
                 } else {
-                    Text("Save")
+                    Text("Save", style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
 
-        // Main Processed Preview Canvas
+        // Crop corners / Preview toggle pill
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            StudioModePill(
+                label = "Crop corners",
+                selected = showCornerHandles,
+                onClick = { showCornerHandles = true },
+                modifier = Modifier.weight(1f)
+            )
+            StudioModePill(
+                label = "Filtered preview",
+                selected = !showCornerHandles,
+                onClick = { showCornerHandles = false },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // Main canvas: draggable 4-corner handles over raw image OR perspective-warped filtered preview
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .padding(horizontal = 16.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(Color(0xFF1A1A1A)),
+                .clip(MScanRadii.CardShape)
+                .background(Color(0xFF15181A)),
             contentAlignment = Alignment.Center
         ) {
-            val bmp = previewBitmap
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = "Processed page preview",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            if (isRenderingPreview) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            if (showCornerHandles) {
+                val bmp = rawBitmap
+                if (bmp != null) {
+                    DraggableQuadCropper(
+                        bitmap = bmp,
+                        quad = current.config.cropQuad,
+                        onQuadChanged = { updated ->
+                            onUpdateConfig(current.config.copy(cropQuad = updated))
+                        }
+                    )
+                } else {
+                    CircularProgressIndicator(color = ext.actionAccent)
+                }
+            } else {
+                val bmp = previewBitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Filtered scan preview",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                if (isRenderingPreview) {
+                    CircularProgressIndicator(color = ext.actionAccent)
+                }
             }
         }
 
-        // Page Strip for multi-page reordering & adding
+        // Filmstrip of pages
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -873,12 +1070,12 @@ private fun ScanReviewStudio(
             itemsIndexed(pages, key = { _, p -> p.id }) { idx, draft ->
                 Box(
                     modifier = Modifier
-                        .size(width = 56.dp, height = 72.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .size(width = 52.dp, height = 68.dp)
+                        .clip(MScanRadii.SmallShape)
                         .border(
-                            width = if (idx == selectedIndex) 2.5.dp else 1.dp,
-                            color = if (idx == selectedIndex) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                            shape = RoundedCornerShape(10.dp)
+                            width = if (idx == selectedIndex) 2.dp else 1.dp,
+                            color = if (idx == selectedIndex) ext.actionAccent else ext.glassBorder,
+                            shape = MScanRadii.SmallShape
                         )
                         .clickable { onSelectPage(idx) }
                 ) {
@@ -888,122 +1085,96 @@ private fun ScanReviewStudio(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.65f),
-                        shape = RoundedCornerShape(topStart = 6.dp),
-                        modifier = Modifier.align(Alignment.BottomEnd)
-                    ) {
-                        Text(
-                            "${idx + 1}",
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                        )
-                    }
                 }
             }
             item {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                Box(
                     modifier = Modifier
-                        .size(width = 56.dp, height = 72.dp)
-                        .clickable(onClick = onAddAnotherPage)
+                        .size(width = 52.dp, height = 68.dp)
+                        .clip(MScanRadii.SmallShape)
+                        .background(ext.selectedTint)
+                        .pressScale(onClick = onAddAnotherPage),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(Icons.Filled.Add, "Add Page", tint = MaterialTheme.colorScheme.primary)
-                        Text("Scan", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    }
+                    Icon(MScanIcons.Plus, "Scan another page", tint = ext.onSelectedTint, modifier = Modifier.size(20.dp))
                 }
             }
             item {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
+                Box(
                     modifier = Modifier
-                        .size(width = 56.dp, height = 72.dp)
-                        .clickable(onClick = onImportMore)
+                        .size(width = 52.dp, height = 68.dp)
+                        .clip(MScanRadii.SmallShape)
+                        .background(ext.glassSurface)
+                        .border(1.dp, ext.glassBorder, MScanRadii.SmallShape)
+                        .pressScale(onClick = onImportMore),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(Icons.Filled.PhotoLibrary, "Import", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Add", style = MaterialTheme.typography.labelSmall)
-                    }
+                    Icon(MScanIcons.Image, "Import image", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
                 }
             }
         }
 
-        // Editing Controls Sheet (Filters, Rotate, Auto-Crop, Shadow Removal, Brightness/Contrast, Reorder/Delete)
-        Surface(
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 4.dp,
-            modifier = Modifier.fillMaxWidth()
+        // Glass bottom filter & action sheet: Original, Enhanced, Black and white + tools
+        GlassSurface(
+            shape = MScanRadii.CardShape,
+            strong = true,
+            shadowElevation = 12.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Filter chips
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ScanFilter.entries.forEach { filter ->
-                        FilterChip(
-                            selected = current.config.filter == filter,
-                            onClick = { onUpdateConfig(current.config.copy(filter = filter)) },
-                            label = { Text(filter.label, style = MaterialTheme.typography.labelMedium) }
-                        )
+                    listOf(
+                        ScanFilter.ORIGINAL to "Original",
+                        ScanFilter.ENHANCED to "Enhanced",
+                        ScanFilter.BLACK_AND_WHITE to "Black and white"
+                    ).forEach { (filter, label) ->
+                        val active = current.config.filter == filter
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(MScanRadii.SmallShape)
+                                .background(if (active) ext.selectedTint else ext.glassSurface)
+                                .border(1.dp, if (active) ext.selectedTint else ext.glassBorder, MScanRadii.SmallShape)
+                                .pressScale {
+                                    onUpdateConfig(current.config.copy(filter = filter))
+                                    showCornerHandles = false
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (active) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
 
-                // Tool action buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SmallEditAction(Icons.Filled.Crop, "Auto Crop", onClick = onAutoDetectCrop)
-                    SmallEditAction(Icons.AutoMirrored.Filled.RotateRight, "Rotate") {
+                    StudioToolButton(MScanIcons.Crop, "Auto edges", onClick = onAutoDetectCrop)
+                    StudioToolButton(MScanIcons.RotateRight, "Rotate") {
                         onUpdateConfig(current.config.copy(rotationDegrees = (current.config.rotationDegrees + 90) % 360))
                     }
-                    SmallEditAction(
-                        Icons.Filled.AutoFixHigh,
-                        if (current.config.removeShadows) "Shadow ON" else "Shadow",
-                        highlighted = current.config.removeShadows
-                    ) {
-                        onUpdateConfig(current.config.copy(removeShadows = !current.config.removeShadows))
-                    }
-                    if (pages.size > 1 && selectedIndex > 0) {
-                        SmallEditAction(Icons.Filled.SwapHoriz, "Move Left", onClick = onMovePageLeft)
-                    }
-                    SmallEditAction(Icons.Filled.Refresh, "Retake", onClick = onRetakeCurrent)
-                    SmallEditAction(Icons.Filled.Delete, "Delete", onClick = onDeletePage)
-                }
-
-                // Brightness & Contrast Sliders
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Bright", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(52.dp))
-                    Slider(
-                        value = current.config.brightness,
-                        onValueChange = { onUpdateConfig(current.config.copy(brightness = it)) },
-                        valueRange = -50f..50f,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text("Contrast", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(58.dp))
-                    Slider(
-                        value = current.config.contrast,
-                        onValueChange = { onUpdateConfig(current.config.copy(contrast = it)) },
-                        valueRange = 0.7f..1.6f,
-                        modifier = Modifier.weight(1f)
+                    StudioToolButton(MScanIcons.Restore, "Retake", onClick = onRetakeCurrent)
+                    StudioToolButton(
+                        icon = MScanIcons.Trash,
+                        label = "Delete",
+                        tint = MaterialTheme.colorScheme.error,
+                        onClick = onDeletePage
                     )
                 }
             }
@@ -1012,30 +1183,171 @@ private fun ScanReviewStudio(
 }
 
 @Composable
-private fun SmallEditAction(
+private fun StudioModePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalMScanColors.current
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .clip(MScanRadii.SmallShape)
+            .background(if (selected) ext.selectedTint else ext.glassSurface)
+            .border(1.dp, if (selected) ext.selectedTint else ext.glassBorder, MScanRadii.SmallShape)
+            .pressScale(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+@Composable
+private fun StudioToolButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    highlighted: Boolean = false,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (highlighted) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .clip(MScanRadii.SmallShape)
+            .pressScale(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(20.dp)
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.height(3.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = tint)
+    }
+}
+
+/**
+ * Interactive 4-corner draggable crop quad overlaid accurately on the aspect-fitted photo.
+ */
+@Composable
+private fun DraggableQuadCropper(
+    bitmap: Bitmap,
+    quad: NormalizedQuad,
+    onQuadChanged: (NormalizedQuad) -> Unit
+) {
+    val ext = LocalMScanColors.current
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    var activeCorner by remember { mutableIntStateOf(-1) }
+
+    val imageRect = remember(boxSize, bitmap.width, bitmap.height) {
+        if (boxSize.width <= 0 || boxSize.height <= 0) {
+            floatArrayOf(0f, 0f, 1f, 1f)
+        } else {
+            val scale = min(
+                boxSize.width.toFloat() / bitmap.width.coerceAtLeast(1),
+                boxSize.height.toFloat() / bitmap.height.coerceAtLeast(1)
+            )
+            val drawnW = bitmap.width * scale
+            val drawnH = bitmap.height * scale
+            val left = (boxSize.width - drawnW) / 2f
+            val top = (boxSize.height - drawnH) / 2f
+            floatArrayOf(left, top, drawnW.coerceAtLeast(1f), drawnH.coerceAtLeast(1f))
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { boxSize = it }
+            .pointerInput(quad, imageRect) {
+                detectDragGestures(
+                    onDragStart = { start ->
+                        val left = imageRect[0]
+                        val top = imageRect[1]
+                        val w = imageRect[2]
+                        val h = imageRect[3]
+                        val corners = listOf(
+                            Offset(left + quad.topLeft.x * w, top + quad.topLeft.y * h),
+                            Offset(left + quad.topRight.x * w, top + quad.topRight.y * h),
+                            Offset(left + quad.bottomRight.x * w, top + quad.bottomRight.y * h),
+                            Offset(left + quad.bottomLeft.x * w, top + quad.bottomLeft.y * h)
+                        )
+                        var nearest = -1
+                        var bestDist = 110f
+                        corners.forEachIndexed { idx, pt ->
+                            val d = hypot((pt.x - start.x).toDouble(), (pt.y - start.y).toDouble()).toFloat()
+                            if (d < bestDist) {
+                                bestDist = d
+                                nearest = idx
+                            }
+                        }
+                        activeCorner = nearest
+                    },
+                    onDragEnd = { activeCorner = -1 },
+                    onDragCancel = { activeCorner = -1 },
+                    onDrag = { change, _ ->
+                        if (activeCorner < 0) return@detectDragGestures
+                        change.consume()
+                        val left = imageRect[0]
+                        val top = imageRect[1]
+                        val w = imageRect[2]
+                        val h = imageRect[3]
+                        val nx = ((change.position.x - left) / w).coerceIn(0.02f, 0.98f)
+                        val ny = ((change.position.y - top) / h).coerceIn(0.02f, 0.98f)
+                        val updated = when (activeCorner) {
+                            0 -> quad.copy(topLeft = PointF(nx.coerceAtMost(quad.topRight.x - 0.1f), ny.coerceAtMost(quad.bottomLeft.y - 0.1f)))
+                            1 -> quad.copy(topRight = PointF(nx.coerceAtLeast(quad.topLeft.x + 0.1f), ny.coerceAtMost(quad.bottomRight.y - 0.1f)))
+                            2 -> quad.copy(bottomRight = PointF(nx.coerceAtLeast(quad.bottomLeft.x + 0.1f), ny.coerceAtLeast(quad.topRight.y + 0.1f)))
+                            3 -> quad.copy(bottomLeft = PointF(nx.coerceAtMost(quad.bottomRight.x - 0.1f), ny.coerceAtLeast(quad.topLeft.y + 0.1f)))
+                            else -> quad
+                        }
+                        onQuadChanged(updated)
+                    }
+                )
+            }
+    ) {
+        Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = "Crop document preview",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize()
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-        )
+
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val left = imageRect[0]
+            val top = imageRect[1]
+            val w = imageRect[2]
+            val h = imageRect[3]
+
+            val p0 = Offset(left + quad.topLeft.x * w, top + quad.topLeft.y * h)
+            val p1 = Offset(left + quad.topRight.x * w, top + quad.topRight.y * h)
+            val p2 = Offset(left + quad.bottomRight.x * w, top + quad.bottomRight.y * h)
+            val p3 = Offset(left + quad.bottomLeft.x * w, top + quad.bottomLeft.y * h)
+
+            val quadPath = Path().apply {
+                moveTo(p0.x, p0.y)
+                lineTo(p1.x, p1.y)
+                lineTo(p2.x, p2.y)
+                lineTo(p3.x, p3.y)
+                close()
+            }
+            drawPath(quadPath, color = ext.selectedTint.copy(alpha = 0.18f))
+            drawPath(quadPath, color = ext.selectedTint, style = Stroke(width = 4.5f, cap = StrokeCap.Round))
+
+            listOf(p0, p1, p2, p3).forEachIndexed { idx, pt ->
+                val isActive = idx == activeCorner
+                drawCircle(
+                    color = if (isActive) ext.actionAccent else ext.selectedTint,
+                    radius = if (isActive) 15.dp.toPx() else 12.dp.toPx(),
+                    center = pt
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = 5.dp.toPx(),
+                    center = pt
+                )
+            }
+        }
     }
 }

@@ -4,9 +4,8 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -27,30 +27,11 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckBox
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.MergeType
-import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.RestoreFromTrash
-import androidx.compose.material.icons.filled.Sort
-import androidx.compose.material.icons.filled.UploadFile
-import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -80,18 +62,33 @@ import com.example.core.database.DocumentFileType
 import com.example.core.storage.DocumentStorageManager
 import com.example.ui.MScanAppViewModel
 import com.example.ui.components.DocumentItemCard
+import com.example.ui.components.GlassEmptyState
+import com.example.ui.components.GlassErrorCard
+import com.example.ui.components.GlassFileMenuPopover
+import com.example.ui.components.GlassOfflineBanner
+import com.example.ui.components.GlassSkeletonCard
+import com.example.ui.components.GlassSurface
+import com.example.ui.components.MScanIcons
+import com.example.ui.components.StaggeredReveal
+import com.example.ui.components.pressScale
+import com.example.ui.theme.LocalMScanColors
+import com.example.ui.theme.MScanRadii
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private enum class SortOption(val label: String) {
-    DATE_DESC("Newest First"),
-    NAME_ASC("Name (A–Z)"),
-    SIZE_DESC("Largest First")
+    DATE_DESC("Newest first"),
+    NAME_ASC("Name (A to Z)"),
+    SIZE_DESC("Largest first")
 }
 
 @Composable
 fun FilesScreen(
     viewModel: MScanAppViewModel,
     initialFolderId: Long? = null,
+    onOpenScanner: () -> Unit,
     onOpenDocument: (Long) -> Unit,
     onOpenOcr: (Long) -> Unit,
     onOpenAi: (Long) -> Unit
@@ -99,6 +96,10 @@ fun FilesScreen(
     val activeDocs by viewModel.activeDocuments.collectAsStateWithLifecycle()
     val trashedDocs by viewModel.deletedDocuments.collectAsStateWithLifecycle()
     val folders by viewModel.foldersWithStats.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val isLibraryLoaded by viewModel.isLibraryLoaded.collectAsStateWithLifecycle()
+    val lastError by viewModel.lastError.collectAsStateWithLifecycle()
+    val ext = LocalMScanColors.current
     val context = LocalContext.current
 
     var selectedFolderId by remember(initialFolderId) { mutableStateOf(initialFolderId) }
@@ -128,6 +129,16 @@ fun FilesScreen(
         if (uris.isNotEmpty()) viewModel.importDocuments(uris, selectedFolderId)
     }
 
+    val orderedFolders = remember(folders) {
+        folders.sortedBy { f ->
+            when {
+                f.name.equals("Project Files", ignoreCase = true) -> 0
+                f.name.equals("My Scans", ignoreCase = true) -> 1
+                else -> 2
+            }
+        }
+    }
+
     val displayedDocs = remember(activeDocs, trashedDocs, showTrash, selectedFolderId, typeFilter, sortOption) {
         val base = if (showTrash) {
             trashedDocs
@@ -147,167 +158,250 @@ fun FilesScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(Color.Transparent)
             .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(top = 56.dp)
     ) {
-        // Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (showTrash) "Recently Deleted" else "My Library",
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold)
-                )
-                Text(
-                    text = "${displayedDocs.size} item(s)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        if (!isOnline) {
+            Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+                GlassOfflineBanner(message = "Offline mode. All local folders and files remain available.")
             }
+            Spacer(Modifier.height(8.dp))
+        }
 
-            IconButton(
-                onClick = { showNewFolderDialog = true },
-                modifier = Modifier.testTag("files_create_folder_button")
-            ) {
-                Icon(Icons.Filled.CreateNewFolder, "Create Folder")
-            }
-            IconButton(
-                onClick = { safImportLauncher.launch(arrayOf("application/pdf", "image/*", "text/plain")) },
-                modifier = Modifier.testTag("files_import_button")
-            ) {
-                Icon(Icons.Filled.UploadFile, "Import Documents")
-            }
-            IconButton(onClick = { isGridView = !isGridView }) {
-                Icon(
-                    if (isGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView,
-                    "Toggle Layout"
+        if (lastError != null) {
+            Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+                GlassErrorCard(
+                    title = "Library action failed",
+                    message = lastError ?: "Please try again.",
+                    fixLabel = "Dismiss",
+                    onFix = { viewModel.clearLastError() }
                 )
             }
-            Box {
-                IconButton(onClick = { sortMenuOpen = true }) {
-                    Icon(Icons.Filled.Sort, "Sort")
+            Spacer(Modifier.height(8.dp))
+        }
+
+        // Header with New folder, Import, Grid/List toggle, and Sort
+        StaggeredReveal(index = 0) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (showTrash) "Trash" else "Library",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "${displayedDocs.size} ${if (displayedDocs.size == 1) "file" else "files"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
-                    SortOption.entries.forEach { opt ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    opt.label,
-                                    fontWeight = if (opt == sortOption) FontWeight.Bold else FontWeight.Normal
-                                )
-                            },
-                            onClick = { sortOption = opt; sortMenuOpen = false }
+
+                IconButton(
+                    onClick = { showNewFolderDialog = true },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("files_create_folder_button")
+                ) {
+                    Icon(
+                        imageVector = MScanIcons.FolderPlus,
+                        contentDescription = "New folder",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = { safImportLauncher.launch(arrayOf("application/pdf", "image/*", "text/plain")) },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("files_import_button")
+                ) {
+                    Icon(
+                        imageVector = MScanIcons.ImportFile,
+                        contentDescription = "Import file",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = { isGridView = !isGridView },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("files_layout_toggle")
+                ) {
+                    Icon(
+                        imageVector = if (isGridView) MScanIcons.ListView else MScanIcons.Grid,
+                        contentDescription = if (isGridView) "Switch to list view" else "Switch to grid view",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Box {
+                    IconButton(
+                        onClick = { sortMenuOpen = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("files_sort_button")
+                    ) {
+                        Icon(
+                            imageVector = MScanIcons.Sort,
+                            contentDescription = "Sort and options",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                    DropdownMenuItem(
-                        text = { Text(if (selectionMode) "Exit Multi-Select" else "Multi-Select") },
-                        onClick = {
-                            selectionMode = !selectionMode
-                            selectedIds.clear()
-                            sortMenuOpen = false
+                    DropdownMenu(
+                        expanded = sortMenuOpen,
+                        onDismissRequest = { sortMenuOpen = false }
+                    ) {
+                        SortOption.entries.forEach { opt ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = opt.label,
+                                        fontWeight = if (opt == sortOption) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (opt == sortOption) ext.actionAccent else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                onClick = { sortOption = opt; sortMenuOpen = false }
+                            )
                         }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Import Photos (Photo Picker)") },
-                        onClick = {
-                            sortMenuOpen = false
-                            photoImportLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }
-                    )
+                        DropdownMenuItem(
+                            text = { Text(if (selectionMode) "Exit multi-select" else "Select multiple") },
+                            onClick = {
+                                selectionMode = !selectionMode
+                                selectedIds.clear()
+                                sortMenuOpen = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Import photos") },
+                            onClick = {
+                                sortMenuOpen = false
+                                photoImportLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }
 
         // Bulk action bar when multi-selecting
         if (selectionMode) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
+            GlassSurface(
+                shape = MScanRadii.SmallShape,
+                fillColor = ext.selectedTint.copy(alpha = if (ext.isDark) 0.28f else 0.85f),
+                shadowElevation = 4.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .padding(horizontal = 20.dp, vertical = 4.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "${selectedIds.size} selected",
+                        text = "${selectedIds.size} selected",
                         style = MaterialTheme.typography.titleSmall,
+                        color = if (ext.isDark) MaterialTheme.colorScheme.onSurface else ext.onSelectedTint,
                         modifier = Modifier.weight(1f)
                     )
                     val selectedPdfDocs = activeDocs.filter { it.id in selectedIds && it.typeEnum == DocumentFileType.PDF }
                     if (selectedPdfDocs.size >= 2) {
-                        IconButton(onClick = {
-                            viewModel.mergePdfDocuments(selectedPdfDocs, "Merged_${System.currentTimeMillis() % 1000}")
-                            selectionMode = false
-                            selectedIds.clear()
-                        }) {
-                            Icon(Icons.Filled.MergeType, "Merge Selected PDFs")
+                        IconButton(
+                            onClick = {
+                                viewModel.mergePdfDocuments(selectedPdfDocs, "Merged_${System.currentTimeMillis() % 1000}")
+                                selectionMode = false
+                                selectedIds.clear()
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(MScanIcons.Merge, contentDescription = "Merge selected PDFs", modifier = Modifier.size(20.dp))
                         }
                     }
                     if (selectedIds.isNotEmpty()) {
-                        IconButton(onClick = { moveDocIds = selectedIds.toList() }) {
-                            Icon(Icons.Filled.Folder, "Move Selected")
+                        IconButton(
+                            onClick = { moveDocIds = selectedIds.toList() },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(MScanIcons.Library, contentDescription = "Move selected", modifier = Modifier.size(20.dp))
                         }
-                        IconButton(onClick = {
-                            viewModel.moveToTrash(selectedIds.toList())
-                            selectionMode = false
-                            selectedIds.clear()
-                        }) {
-                            Icon(Icons.Filled.Delete, "Delete Selected", tint = MaterialTheme.colorScheme.error)
+                        IconButton(
+                            onClick = {
+                                viewModel.moveToTrash(selectedIds.toList())
+                                selectionMode = false
+                                selectedIds.clear()
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                MScanIcons.Trash,
+                                contentDescription = "Move selected to trash",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
-                    IconButton(onClick = { selectionMode = false; selectedIds.clear() }) {
-                        Icon(Icons.Filled.Close, "Cancel Selection")
+                    IconButton(
+                        onClick = { selectionMode = false; selectedIds.clear() },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(MScanIcons.Close, contentDescription = "Cancel selection", modifier = Modifier.size(20.dp))
                     }
                 }
             }
         }
 
-        // Folder + Trash Chips
+        // Folder filter pills: All files, Project Files, My Scans, custom folders, Trash
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            item {
-                FilterChip(
+            item(key = "folder_all") {
+                LibraryFilterChip(
+                    label = "All files",
                     selected = !showTrash && selectedFolderId == null,
-                    onClick = { showTrash = false; selectedFolderId = null },
-                    label = { Text("All Files") }
+                    onClick = { showTrash = false; selectedFolderId = null }
                 )
             }
-            items(folders, key = { it.id }) { folder ->
-                FilterChip(
+            items(orderedFolders, key = { it.id }) { folder ->
+                LibraryFilterChip(
+                    label = "${folder.name} (${folder.documentCount})",
                     selected = !showTrash && selectedFolderId == folder.id,
-                    onClick = { showTrash = false; selectedFolderId = folder.id },
-                    label = { Text("${folder.name} (${folder.documentCount})") }
+                    onClick = { showTrash = false; selectedFolderId = folder.id }
                 )
             }
-            item {
-                FilterChip(
+            item(key = "folder_trash") {
+                LibraryFilterChip(
+                    label = "Trash (${trashedDocs.size})",
                     selected = showTrash,
-                    onClick = { showTrash = true; selectedFolderId = null },
-                    label = { Text("Trash (${trashedDocs.size})") }
+                    onClick = { showTrash = true; selectedFolderId = null }
                 )
             }
         }
 
-        // File Category Filter Chips
+        // Type filter pills
         if (!showTrash) {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                item {
-                    FilterChip(
+                item(key = "ft_all") {
+                    LibraryFilterChip(
+                        label = "All types",
                         selected = typeFilter == null,
-                        onClick = { typeFilter = null },
-                        label = { Text("All Types") }
+                        onClick = { typeFilter = null }
                     )
                 }
                 listOf(
@@ -316,81 +410,100 @@ fun FilesScreen(
                     DocumentFileType.PNG,
                     DocumentFileType.TXT
                 ).forEach { ft ->
-                    item {
-                        FilterChip(
+                    item(key = "ft_${ft.name}") {
+                        LibraryFilterChip(
+                            label = ft.label,
                             selected = typeFilter == ft,
-                            onClick = { typeFilter = if (typeFilter == ft) null else ft },
-                            label = { Text(ft.label) }
+                            onClick = { typeFilter = if (typeFilter == ft) null else ft }
                         )
                     }
                 }
             }
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(10.dp))
 
-        if (displayedDocs.isEmpty()) {
+        if (!isLibraryLoaded) {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 118.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(4) { GlassSkeletonCard() }
+            }
+        } else if (displayedDocs.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(32.dp),
+                    .padding(horizontal = 20.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = if (showTrash) Icons.Filled.Delete else Icons.Filled.Folder,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(54.dp)
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = if (showTrash) "Trash is empty" else "No files here yet",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = if (showTrash) {
-                            "Deleted files appear here so you can restore them anytime."
-                        } else {
-                            "Use the Scan button or tap Import above to add PDFs and images."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                GlassEmptyState(
+                    icon = if (showTrash) MScanIcons.Trash else MScanIcons.Library,
+                    title = if (showTrash) "Trash is empty" else "No files in this view",
+                    subtitle = if (showTrash) {
+                        "Files you move to trash appear here so you can restore or delete them permanently."
+                    } else {
+                        "Scan a new document or import PDFs and images to fill your library."
+                    },
+                    actionLabel = if (showTrash) null else "Scan document",
+                    onAction = if (showTrash) null else onOpenScanner
+                )
             }
         } else if (showTrash) {
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 112.dp),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 118.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(displayedDocs, key = { it.id }) { doc ->
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                    GlassSurface(
+                        shape = MScanRadii.CardShape,
+                        shadowElevation = 6.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(doc.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    "${doc.typeEnum.label} • ${DocumentStorageManager.formatBytes(doc.fileSizeBytes)}",
+                                    text = doc.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${doc.typeEnum.label} • ${DocumentStorageManager.formatBytes(doc.fileSizeBytes)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            IconButton(onClick = { viewModel.restoreFromTrash(doc.id) }) {
-                                Icon(Icons.Filled.RestoreFromTrash, "Restore", tint = MaterialTheme.colorScheme.primary)
+                            IconButton(
+                                onClick = { viewModel.restoreFromTrash(doc.id) },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = MScanIcons.Restore,
+                                    contentDescription = "Restore document",
+                                    tint = ext.actionAccent,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
-                            IconButton(onClick = { viewModel.permanentlyDelete(doc.id) }) {
-                                Icon(Icons.Filled.DeleteForever, "Delete Forever", tint = MaterialTheme.colorScheme.error)
+                            IconButton(
+                                onClick = { viewModel.permanentlyDelete(doc.id) },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = MScanIcons.Trash,
+                                    contentDescription = "Delete permanently",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
                     }
@@ -398,87 +511,45 @@ fun FilesScreen(
             }
         } else if (isGridView) {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 152.dp),
+                columns = GridCells.Adaptive(minSize = 156.dp),
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 112.dp),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 118.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(displayedDocs, key = { it.id }) { doc ->
                     val isSel = doc.id in selectedIds
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(
-                            if (isSel) 2.dp else 1.dp,
-                            if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                        ),
-                        modifier = Modifier.clickable {
+                    GlassGridDocumentCard(
+                        document = doc,
+                        isSelected = isSel,
+                        selectionMode = selectionMode,
+                        onClick = {
                             if (selectionMode) {
                                 if (isSel) selectedIds.remove(doc.id) else selectedIds.add(doc.id)
                             } else {
                                 onOpenDocument(doc.id)
                             }
-                        }
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(128.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                val thumb = doc.thumbnailPath?.let { File(it) }?.takeIf { it.exists() }
-                                if (thumb != null) {
-                                    AsyncImage(
-                                        model = thumb,
-                                        contentDescription = doc.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = when (doc.typeEnum) {
-                                            DocumentFileType.PDF -> Icons.Filled.PictureAsPdf
-                                            DocumentFileType.JPG, DocumentFileType.PNG -> Icons.Filled.Image
-                                            else -> Icons.Filled.Description
-                                        },
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(34.dp)
-                                    )
-                                }
-                                if (selectionMode && isSel) {
-                                    Icon(
-                                        Icons.Filled.CheckBox,
-                                        null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
-                                    )
-                                }
+                        },
+                        onFavoriteClick = { viewModel.toggleFavorite(doc) },
+                        onRenameClick = { renameDoc = doc; renameInput = doc.name.substringBeforeLast('.') },
+                        onShareClick = {
+                            val file = File(doc.filePath)
+                            if (file.exists()) {
+                                context.startActivity(viewModel.storageManager.createShareIntent(file, doc.mimeType))
                             }
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                doc.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                "${doc.typeEnum.label} • ${DocumentStorageManager.formatBytes(doc.fileSizeBytes)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                        },
+                        onOcrClick = { onOpenOcr(doc.id) },
+                        onAiClick = { onOpenAi(doc.id) },
+                        onMoveClick = { moveDocIds = listOf(doc.id) },
+                        onDuplicateClick = { viewModel.duplicateDocument(doc.id) },
+                        onDeleteClick = { viewModel.moveToTrash(listOf(doc.id)) }
+                    )
                 }
             }
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 112.dp),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 118.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(displayedDocs, key = { it.id }) { doc ->
@@ -516,27 +587,40 @@ fun FilesScreen(
     if (showNewFolderDialog) {
         AlertDialog(
             onDismissRequest = { showNewFolderDialog = false },
-            title = { Text("Create Folder") },
+            shape = MScanRadii.CardShape,
+            title = { Text("New folder", style = MaterialTheme.typography.titleLarge) },
             text = {
                 OutlinedTextField(
                     value = newFolderName,
                     onValueChange = { newFolderName = it },
                     label = { Text("Folder name") },
                     singleLine = true,
+                    shape = MScanRadii.SmallShape,
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
-                Button(onClick = {
-                    if (newFolderName.isNotBlank()) {
-                        viewModel.createFolder(newFolderName)
-                        newFolderName = ""
-                        showNewFolderDialog = false
-                    }
-                }) { Text("Create") }
+                Button(
+                    onClick = {
+                        if (newFolderName.isNotBlank()) {
+                            viewModel.createFolder(newFolderName.trim())
+                            newFolderName = ""
+                            showNewFolderDialog = false
+                        }
+                    },
+                    shape = MScanRadii.PillShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ext.actionAccent,
+                        contentColor = ext.onActionAccent
+                    ),
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Create") }
             },
             dismissButton = {
-                TextButton(onClick = { showNewFolderDialog = false }) { Text("Cancel") }
+                TextButton(
+                    onClick = { showNewFolderDialog = false },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Cancel") }
             }
         )
     }
@@ -544,24 +628,33 @@ fun FilesScreen(
     renameDoc?.let { doc ->
         AlertDialog(
             onDismissRequest = { renameDoc = null },
-            title = { Text("Rename File") },
+            shape = MScanRadii.CardShape,
+            title = { Text("Rename file", style = MaterialTheme.typography.titleLarge) },
             text = {
                 OutlinedTextField(
                     value = renameInput,
                     onValueChange = { renameInput = it },
                     label = { Text("New name") },
                     singleLine = true,
+                    shape = MScanRadii.SmallShape,
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
-                Button(onClick = {
-                    viewModel.renameDocument(doc.id, renameInput)
-                    renameDoc = null
-                }) { Text("Save") }
+                Button(
+                    onClick = {
+                        viewModel.renameDocument(doc.id, renameInput.trim())
+                        renameDoc = null
+                    },
+                    shape = MScanRadii.PillShape,
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Save") }
             },
             dismissButton = {
-                TextButton(onClick = { renameDoc = null }) { Text("Cancel") }
+                TextButton(
+                    onClick = { renameDoc = null },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Cancel") }
             }
         )
     }
@@ -569,9 +662,10 @@ fun FilesScreen(
     moveDocIds?.let { ids ->
         AlertDialog(
             onDismissRequest = { moveDocIds = null },
-            title = { Text("Move ${ids.size} Document(s)") },
+            shape = MScanRadii.CardShape,
+            title = { Text("Move to folder", style = MaterialTheme.typography.titleLarge) },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(
                         onClick = {
                             ids.forEach { viewModel.moveDocument(it, null) }
@@ -579,9 +673,9 @@ fun FilesScreen(
                             selectionMode = false
                             selectedIds.clear()
                         },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("All Files (Root)") }
-                    folders.forEach { folder ->
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) { Text("All files") }
+                    orderedFolders.forEach { folder ->
                         TextButton(
                             onClick = {
                                 ids.forEach { viewModel.moveDocument(it, folder.id) }
@@ -589,14 +683,202 @@ fun FilesScreen(
                                 selectionMode = false
                                 selectedIds.clear()
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
                         ) { Text(folder.name) }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { moveDocIds = null }) { Text("Close") }
+                TextButton(
+                    onClick = { moveDocIds = null },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Close") }
             }
         )
+    }
+}
+
+@Composable
+private fun LibraryFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val ext = LocalMScanColors.current
+    Box(
+        modifier = Modifier
+            .height(48.dp)
+            .clip(MScanRadii.SmallShape)
+            .background(if (selected) ext.selectedTint else ext.glassSurface)
+            .border(
+                width = 1.dp,
+                color = if (selected) ext.selectedTint else ext.glassBorder,
+                shape = MScanRadii.SmallShape
+            )
+            .pressScale(onClick = onClick)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun GlassGridDocumentCard(
+    document: DocumentEntity,
+    isSelected: Boolean,
+    selectionMode: Boolean,
+    onClick: () -> Unit,
+    onFavoriteClick: () -> Unit,
+    onRenameClick: () -> Unit,
+    onShareClick: () -> Unit,
+    onOcrClick: () -> Unit,
+    onAiClick: () -> Unit,
+    onMoveClick: () -> Unit,
+    onDuplicateClick: () -> Unit,
+    onDeleteClick: () -> Unit
+) {
+    val ext = LocalMScanColors.current
+    var menuExpanded by remember { mutableStateOf(false) }
+    val dateStr = remember(document.updatedAt) {
+        SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(document.updatedAt))
+    }
+
+    GlassSurface(
+        shape = MScanRadii.CardShape,
+        fillColor = if (isSelected) ext.selectedTint.copy(alpha = if (ext.isDark) 0.25f else 0.72f) else null,
+        borderColor = if (isSelected) ext.actionAccent else null,
+        borderWidth = if (isSelected) 1.5.dp else 1.dp,
+        shadowElevation = 6.dp,
+        modifier = Modifier.pressScale(onClick = onClick)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(116.dp)
+                    .clip(MScanRadii.SmallShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                val thumb = document.thumbnailPath?.let { File(it) }?.takeIf { it.exists() }
+                if (thumb != null) {
+                    AsyncImage(
+                        model = thumb,
+                        contentDescription = document.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = when (document.typeEnum) {
+                            DocumentFileType.PDF -> MScanIcons.Pdf
+                            DocumentFileType.JPG, DocumentFileType.PNG -> MScanIcons.Image
+                            else -> MScanIcons.Document
+                        },
+                        contentDescription = document.typeEnum.label,
+                        tint = ext.actionAccent,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+
+                Surface(
+                    shape = MScanRadii.SmallShape,
+                    color = ext.selectedTint,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        text = document.typeEnum.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ext.onSelectedTint,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+
+                if (selectionMode) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(if (isSelected) ext.actionAccent else Color.Black.copy(alpha = 0.45f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isSelected) {
+                            Icon(MScanIcons.Check, null, tint = ext.onActionAccent, modifier = Modifier.size(13.dp))
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Text(
+                text = document.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Text(
+                text = "${DocumentStorageManager.formatBytes(document.fileSizeBytes)} • $dateStr",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onFavoriteClick,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = if (document.isFavorite) MScanIcons.StarFilled else MScanIcons.StarOutline,
+                        contentDescription = if (document.isFavorite) "Remove star" else "Star file",
+                        tint = if (document.isFavorite) ext.actionAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = MScanIcons.MoreVertical,
+                            contentDescription = "File menu",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    if (menuExpanded) {
+                        GlassFileMenuPopover(
+                            onDismiss = { menuExpanded = false },
+                            onExtractOcr = { menuExpanded = false; onOcrClick() },
+                            onAiSummary = { menuExpanded = false; onAiClick() },
+                            onRename = { menuExpanded = false; onRenameClick() },
+                            onMoveToFolder = { menuExpanded = false; onMoveClick() },
+                            onDuplicate = { menuExpanded = false; onDuplicateClick() },
+                            onShare = { menuExpanded = false; onShareClick() },
+                            onMoveToTrash = { menuExpanded = false; onDeleteClick() }
+                        )
+                    }
+                }
+            }
+        }
     }
 }

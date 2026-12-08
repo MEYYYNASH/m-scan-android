@@ -4,9 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -23,31 +22,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.CallMade
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Compress
-import androidx.compose.material.icons.filled.ContentCut
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.DocumentScanner
-import androidx.compose.material.icons.filled.Draw
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.MergeType
-import androidx.compose.material.icons.filled.NotificationsNone
-import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material.icons.filled.Transform
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -62,26 +40,31 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.R
 import com.example.core.database.DocumentEntity
 import com.example.core.storage.DocumentStorageManager
 import com.example.ui.MScanAppViewModel
 import com.example.ui.components.DocumentItemCard
-import com.example.ui.components.OrangeFolderHeroCard
+import com.example.ui.components.GlassEmptyState
+import com.example.ui.components.GlassErrorCard
+import com.example.ui.components.GlassFolderSummaryCard
+import com.example.ui.components.GlassOfflineBanner
+import com.example.ui.components.GlassSkeletonCard
+import com.example.ui.components.GlassSurface
+import com.example.ui.components.MScanIcons
+import com.example.ui.components.StaggeredReveal
+import com.example.ui.components.pressScale
 import com.example.ui.theme.LocalMScanColors
+import com.example.ui.theme.MScanRadii
 import java.io.File
 
-private data class QuickToolItem(
+private data class DocumentToolItem(
     val title: String,
     val subtitle: String,
     val icon: ImageVector,
@@ -103,239 +86,207 @@ fun HomeScreen(
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val folders by viewModel.foldersWithStats.collectAsStateWithLifecycle()
     val documents by viewModel.activeDocuments.collectAsStateWithLifecycle()
-    val favorites by viewModel.favoriteDocuments.collectAsStateWithLifecycle()
     val storage by viewModel.storageOverview.collectAsStateWithLifecycle()
-    val notifications by viewModel.homeNotifications.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val isLibraryLoaded by viewModel.isLibraryLoaded.collectAsStateWithLifecycle()
+    val lastError by viewModel.lastError.collectAsStateWithLifecycle()
     val ext = LocalMScanColors.current
     val context = LocalContext.current
 
-    var showNotificationsDialog by remember { mutableStateOf(false) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     var renameDocTarget by remember { mutableStateOf<DocumentEntity?>(null) }
     var renameText by remember { mutableStateOf("") }
     var moveDocTarget by remember { mutableStateOf<DocumentEntity?>(null) }
 
-    // SAF PDF importer
     val pdfPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) viewModel.importDocuments(uris)
     }
 
-    // Zero-permission Android Photo Picker for image import
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 20)
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) viewModel.importDocuments(uris)
     }
 
-    val quickTools = remember(documents) {
+    val documentTools = remember(documents) {
         listOf(
-            QuickToolItem("Scan Document", "CameraX multi-page", Icons.Filled.DocumentScanner, "qa_scan", onOpenScanner),
-            QuickToolItem("Import PDF", "Add local PDFs", Icons.Filled.PictureAsPdf, "qa_import_pdf") {
+            DocumentToolItem("Scan document", "Camera scanner", MScanIcons.Scan, "qa_scan", onOpenScanner),
+            DocumentToolItem("Import PDF", "Add local files", MScanIcons.Pdf, "qa_import_pdf") {
                 pdfPicker.launch(arrayOf("application/pdf"))
             },
-            QuickToolItem("Import Image", "Photo Picker", Icons.Filled.Image, "qa_import_img") {
+            DocumentToolItem("Import image", "Photo picker", MScanIcons.Image, "qa_import_img") {
                 imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
-            QuickToolItem("Create PDF", "Images or Text", Icons.Filled.Description, "qa_create_pdf") {
-                onOpenPdfStudio("create")
-            },
-            QuickToolItem("OCR Text", "ML Kit extractor", Icons.Filled.TextFields, "qa_ocr") {
+            DocumentToolItem("OCR text", "Extract words", MScanIcons.OcrText, "qa_ocr") {
                 onOpenOcr(documents.firstOrNull()?.id)
             },
-            QuickToolItem("Merge PDF", "Combine files", Icons.Filled.MergeType, "qa_merge") {
+            DocumentToolItem("Merge PDF", "Combine files", MScanIcons.Merge, "qa_merge") {
                 onOpenPdfStudio("merge")
             },
-            QuickToolItem("Split PDF", "Extract pages", Icons.Filled.ContentCut, "qa_split") {
+            DocumentToolItem("Split PDF", "Extract pages", MScanIcons.Split, "qa_split") {
                 onOpenPdfStudio("split")
             },
-            QuickToolItem("Compress PDF", "Reduce size", Icons.Filled.Compress, "qa_compress") {
+            DocumentToolItem("Compress PDF", "Smaller size", MScanIcons.Compress, "qa_compress") {
                 onOpenPdfStudio("compress")
             },
-            QuickToolItem("E-Signature", "Sign documents", Icons.Filled.Draw, "qa_sign") {
-                onOpenPdfStudio("edit")
+            DocumentToolItem("Create PDF", "Images or text", MScanIcons.Document, "qa_create_pdf") {
+                onOpenPdfStudio("create")
             }
         )
     }
 
-    Box(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(Color.Transparent)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 58.dp, bottom = 118.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Soft lime atmospheric top wash matching Reference Screen 2
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(310.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            ext.limeSoftHeader,
-                            ext.limeSoftHeader.copy(alpha = 0.35f),
-                            Color.Transparent
-                        )
-                    )
+        if (!isOnline) {
+            item(key = "home_offline") {
+                GlassOfflineBanner(
+                    message = "You are offline. Scanning, reading, and on-device OCR remain ready."
                 )
-        )
+            }
+        }
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 112.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // 1. Header row: Avatar initials, Greeting, Storage used %, Notification button
-            item {
+        if (lastError != null) {
+            item(key = "home_error") {
+                GlassErrorCard(
+                    title = "Action could not finish",
+                    message = lastError ?: "An unexpected error occurred.",
+                    fixLabel = "Dismiss",
+                    onFix = { viewModel.clearLastError() }
+                )
+            }
+        }
+
+        // 1. Greeting header
+        item(key = "home_greeting") {
+            StaggeredReveal(index = 0) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Hello, ${prefs.userName}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Scan, organize, and understand.",
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
                     val initials = prefs.userName
                         .split(" ")
                         .mapNotNull { it.firstOrNull()?.uppercaseChar() }
                         .take(2)
                         .joinToString("")
                         .ifBlank { "MA" }
-
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.onBackground),
-                        contentAlignment = Alignment.Center
+                    GlassSurface(
+                        shape = MScanRadii.PillShape,
+                        strong = true,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.size(48.dp)
                     ) {
-                        Text(
-                            text = initials,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = ext.limeAccent
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Hello, ${prefs.userName}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = "M-Scan library: ${DocumentStorageManager.formatBytes(storage.appUsedBytes)} • Storage ${storage.deviceUsedPercent}%",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 2.dp
-                    ) {
-                        Box {
-                            IconButton(
-                                onClick = { showNotificationsDialog = true },
-                                modifier = Modifier.testTag("home_notifications_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.NotificationsNone,
-                                    contentDescription = "Notifications",
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            if (notifications.isNotEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(10.dp)
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primary)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 2. Main Display Headline: "How can I help you today?"
-            item {
-                Text(
-                    text = stringResource(R.string.home_headline),
-                    style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.ExtraBold),
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-            }
-
-            // 3. Pill Search Bar with dark circular filter trigger
-            item {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = 2.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .clickable(onClick = onOpenSearch)
-                        .testTag("home_search_bar")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(start = 18.dp, end = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = "Search",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = stringResource(R.string.home_search_hint),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                         Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.onBackground),
+                            modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Tune,
-                                contentDescription = "Filter search",
-                                tint = MaterialTheme.colorScheme.background,
-                                modifier = Modifier.size(20.dp)
+                            Text(
+                                text = initials,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
                 }
             }
+        }
 
-            // 4. Signature Orange Folder-Tab Hero Card
-            item {
-                OrangeFolderHeroCard(
+        // 2. Glass pill search field
+        item(key = "home_search") {
+            StaggeredReveal(index = 1) {
+                GlassSurface(
+                    shape = MScanRadii.PillShape,
+                    strong = true,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .pressScale(onClick = onOpenSearch)
+                        .testTag("home_search_bar")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = MScanIcons.Search,
+                            contentDescription = "Search",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = "Search files, folders, or OCR text",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            shape = MScanRadii.SmallShape,
+                            color = ext.selectedTint
+                        ) {
+                            Text(
+                                text = "Find",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.onSelectedTint,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Folder card for Project Files and My Scans
+        item(key = "home_folders") {
+            StaggeredReveal(index = 2) {
+                GlassFolderSummaryCard(
                     folders = folders,
                     onFolderClick = { folder -> onOpenFiles(folder.id) },
                     onCreateFolderClick = { showCreateFolderDialog = true }
                 )
             }
+        }
 
-            // 5. Ask AI Card with warm orange border (matching Reference Screen 2)
-            item {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
-                    shadowElevation = 1.dp,
+        // 4. Ask AI — the ONLY outlined card on Home
+        item(key = "home_ask_ai") {
+            StaggeredReveal(index = 3) {
+                GlassSurface(
+                    shape = MScanRadii.CardShape,
+                    strong = true,
+                    borderColor = ext.actionAccent,
+                    borderWidth = 1.5.dp,
+                    shadowElevation = 8.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onOpenAi(documents.firstOrNull()?.id) }
+                        .pressScale { onOpenAi(documents.firstOrNull()?.id) }
                         .testTag("home_ask_ai_card")
                 ) {
                     Row(
@@ -346,58 +297,62 @@ fun HomeScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                .size(44.dp)
+                                .clip(MScanRadii.SmallShape)
+                                .background(ext.actionAccent.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
+                                imageVector = MScanIcons.Sparkle,
                                 contentDescription = "Ask AI",
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = ext.actionAccent,
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = stringResource(R.string.home_ask_ai),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                text = "Ask AI",
+                                style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = stringResource(R.string.home_ask_ai_sub),
+                                text = "Summarize files and ask questions",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.CallMade,
-                            contentDescription = "Open AI Assistant",
-                            tint = MaterialTheme.colorScheme.onSurface
+                            imageVector = MScanIcons.ArrowUpRight,
+                            contentDescription = "Open Ask AI",
+                            tint = ext.actionAccent,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
             }
+        }
 
-            // 6. Signature 2-column primary Edit & Convert Cards (matching Reference Screen 2)
-            item {
+        // 5. Edit and Convert glass tiles
+        item(key = "home_edit_convert") {
+            StaggeredReveal(index = 4) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    FeatureSpotlightCard(
+                    GlassActionTile(
                         title = "Edit",
-                        subtitle = "Sign, Rotate, Split",
-                        icon = Icons.Filled.Edit,
+                        subtitle = "Sign, rotate, split",
+                        icon = MScanIcons.Edit,
                         onClick = { onOpenPdfStudio("edit") },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("home_edit_card")
                     )
-                    FeatureSpotlightCard(
+                    GlassActionTile(
                         title = "Convert",
-                        subtitle = "Images, PDF, OCR",
-                        icon = Icons.Filled.Transform,
+                        subtitle = "Images, PDF, text",
+                        icon = MScanIcons.Convert,
                         onClick = { onOpenPdfStudio("convert") },
                         modifier = Modifier
                             .weight(1f)
@@ -405,39 +360,40 @@ fun HomeScreen(
                     )
                 }
             }
+        }
 
-            // 7. Full Document Tools horizontal carousel
-            item {
+        // 6. Document tools carousel
+        item(key = "home_tools") {
+            StaggeredReveal(index = 5) {
                 Column {
                     Text(
-                        text = stringResource(R.string.home_quick_actions),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        text = "Document tools",
+                        style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Spacer(Modifier.height(10.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(quickTools, key = { it.tag }) { tool ->
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                        items(documentTools, key = { it.tag }) { tool ->
+                            GlassSurface(
+                                shape = MScanRadii.CardShape,
+                                shadowElevation = 6.dp,
                                 modifier = Modifier
-                                    .width(132.dp)
-                                    .clickable(onClick = tool.onClick)
+                                    .width(136.dp)
+                                    .pressScale(onClick = tool.onClick)
                                     .testTag(tool.tag)
                             ) {
                                 Column(modifier = Modifier.padding(14.dp)) {
                                     Box(
                                         modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(ext.limeSoftHeader),
+                                            .size(40.dp)
+                                            .clip(MScanRadii.SmallShape)
+                                            .background(ext.selectedTint),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = tool.icon,
                                             contentDescription = tool.title,
-                                            tint = MaterialTheme.colorScheme.onBackground,
+                                            tint = ext.onSelectedTint,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -445,6 +401,7 @@ fun HomeScreen(
                                     Text(
                                         text = tool.title,
                                         style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -461,213 +418,154 @@ fun HomeScreen(
                     }
                 }
             }
+        }
 
-            // 8. Favorites strip (if any)
-            if (favorites.isNotEmpty()) {
-                item {
-                    Column {
-                        Text(
-                            text = stringResource(R.string.home_favorites),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(favorites.take(6), key = { it.id }) { fav ->
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                                    modifier = Modifier
-                                        .width(176.dp)
-                                        .clickable { onOpenDocument(fav.id) }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.PictureAsPdf,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Column {
-                                            Text(
-                                                fav.name,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                DocumentStorageManager.formatBytes(fav.fileSizeBytes),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 9. Recent Files Section
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+        // 7. Recent files section
+        item(key = "home_recent_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Recent files",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                TextButton(
+                    onClick = { onOpenFiles(null) },
+                    modifier = Modifier.height(48.dp)
                 ) {
                     Text(
-                        text = stringResource(R.string.home_recent_files),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        text = "See all",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ext.actionAccent
                     )
-                    TextButton(onClick = { onOpenFiles(null) }) {
-                        Text("See all", color = MaterialTheme.colorScheme.primary)
-                    }
                 }
             }
+        }
 
-            if (documents.isEmpty()) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth()
+        if (!isLibraryLoaded) {
+            items(3, key = { "home_skel_$it" }) {
+                GlassSkeletonCard()
+            }
+        } else if (documents.isEmpty()) {
+            item(key = "home_empty") {
+                GlassEmptyState(
+                    icon = MScanIcons.Scan,
+                    title = "Ready for your first scan",
+                    subtitle = "Capture paper pages with auto edge detection, or import PDFs and images to build your private library.",
+                    actionLabel = "Start scanning",
+                    onAction = onOpenScanner
+                )
+            }
+        } else {
+            items(documents.take(6), key = { it.id }) { doc ->
+                DocumentItemCard(
+                    document = doc,
+                    onClick = { onOpenDocument(doc.id) },
+                    onFavoriteClick = { viewModel.toggleFavorite(doc) },
+                    onRenameClick = {
+                        renameDocTarget = doc
+                        renameText = doc.name.substringBeforeLast('.')
+                    },
+                    onShareClick = {
+                        val file = File(doc.filePath)
+                        if (file.exists()) {
+                            context.startActivity(viewModel.storageManager.createShareIntent(file, doc.mimeType))
+                        }
+                    },
+                    onOcrClick = { onOpenOcr(doc.id) },
+                    onAiClick = { onOpenAi(doc.id) },
+                    onMoveClick = { moveDocTarget = doc },
+                    onDuplicateClick = { viewModel.duplicateDocument(doc.id) },
+                    onDeleteClick = { viewModel.moveToTrash(listOf(doc.id)) }
+                )
+            }
+        }
+
+        // 8. Glass storage bar
+        item(key = "home_storage") {
+            GlassSurface(
+                shape = MScanRadii.CardShape,
+                shadowElevation = 6.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.DocumentScanner,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(40.dp)
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                "Your document library is empty",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "Scan paper pages with CameraX or import existing PDFs and photos to get started.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            } else {
-                items(documents.take(8), key = { it.id }) { doc ->
-                    DocumentItemCard(
-                        document = doc,
-                        onClick = { onOpenDocument(doc.id) },
-                        onFavoriteClick = { viewModel.toggleFavorite(doc) },
-                        onRenameClick = { renameDocTarget = doc; renameText = doc.name.substringBeforeLast('.') },
-                        onShareClick = {
-                            val file = File(doc.filePath)
-                            if (file.exists()) {
-                                context.startActivity(viewModel.storageManager.createShareIntent(file, doc.mimeType))
-                            }
-                        },
-                        onOcrClick = { onOpenOcr(doc.id) },
-                        onAiClick = { onOpenAi(doc.id) },
-                        onMoveClick = { moveDocTarget = doc },
-                        onDuplicateClick = { viewModel.duplicateDocument(doc.id) },
-                        onDeleteClick = { viewModel.moveToTrash(listOf(doc.id)) }
-                    )
-                }
-            }
-
-            // 10. Storage Overview Card
-            item {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Local Storage Overview", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "${storage.deviceUsedPercent}% device used",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        LinearProgressIndicator(
-                            progress = { storage.deviceUsedPercent / 100f },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(8.dp)
-                                .clip(CircleShape)
-                        )
-                        Spacer(Modifier.height(8.dp))
                         Text(
-                            "M-Scan stores ${documents.size} document(s) (${DocumentStorageManager.formatBytes(storage.appUsedBytes)}) privately on-device.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "Local storage",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${storage.deviceUsedPercent}% device used",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ext.actionAccent
                         )
                     }
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = { (storage.deviceUsedPercent / 100f).coerceIn(0f, 1f) },
+                        color = ext.actionAccent,
+                        trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(MScanRadii.PillShape)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "${documents.size} ${if (documents.size == 1) "file" else "files"} stored locally (${DocumentStorageManager.formatBytes(storage.appUsedBytes)}).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
     }
 
-    if (showNotificationsDialog) {
-        AlertDialog(
-            onDismissRequest = { showNotificationsDialog = false },
-            title = { Text("Activity & Status") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    notifications.forEach { note ->
-                        Text("• $note", style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showNotificationsDialog = false }) { Text("Done") }
-            }
-        )
-    }
-
     if (showCreateFolderDialog) {
         AlertDialog(
             onDismissRequest = { showCreateFolderDialog = false },
-            title = { Text("New Folder") },
+            shape = MScanRadii.CardShape,
+            title = { Text("New folder", style = MaterialTheme.typography.titleLarge) },
             text = {
                 OutlinedTextField(
                     value = newFolderName,
                     onValueChange = { newFolderName = it },
                     label = { Text("Folder name") },
                     singleLine = true,
+                    shape = MScanRadii.SmallShape,
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
-                TextButton(
+                Button(
                     onClick = {
                         if (newFolderName.isNotBlank()) {
-                            viewModel.createFolder(newFolderName)
+                            viewModel.createFolder(newFolderName.trim())
                             newFolderName = ""
                             showCreateFolderDialog = false
                         }
-                    }
+                    },
+                    shape = MScanRadii.PillShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ext.actionAccent,
+                        contentColor = ext.onActionAccent
+                    ),
+                    modifier = Modifier.height(48.dp)
                 ) { Text("Create") }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateFolderDialog = false }) { Text("Cancel") }
+                TextButton(
+                    onClick = { showCreateFolderDialog = false },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Cancel") }
             }
         )
     }
@@ -675,24 +573,33 @@ fun HomeScreen(
     renameDocTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { renameDocTarget = null },
-            title = { Text("Rename Document") },
+            shape = MScanRadii.CardShape,
+            title = { Text("Rename document", style = MaterialTheme.typography.titleLarge) },
             text = {
                 OutlinedTextField(
                     value = renameText,
                     onValueChange = { renameText = it },
                     label = { Text("File name") },
                     singleLine = true,
+                    shape = MScanRadii.SmallShape,
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    viewModel.renameDocument(target.id, renameText)
-                    renameDocTarget = null
-                }) { Text("Save") }
+                Button(
+                    onClick = {
+                        viewModel.renameDocument(target.id, renameText.trim())
+                        renameDocTarget = null
+                    },
+                    shape = MScanRadii.PillShape,
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Save") }
             },
             dismissButton = {
-                TextButton(onClick = { renameDocTarget = null }) { Text("Cancel") }
+                TextButton(
+                    onClick = { renameDocTarget = null },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Cancel") }
             }
         )
     }
@@ -700,53 +607,65 @@ fun HomeScreen(
     moveDocTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { moveDocTarget = null },
-            title = { Text("Move \"${target.name}\"") },
+            shape = MScanRadii.CardShape,
+            title = { Text("Move to folder", style = MaterialTheme.typography.titleLarge) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(
                         onClick = { viewModel.moveDocument(target.id, null); moveDocTarget = null },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("All Files (No Folder)") }
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) { Text("All files") }
                     folders.forEach { folder ->
                         TextButton(
                             onClick = { viewModel.moveDocument(target.id, folder.id); moveDocTarget = null },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
                         ) { Text(folder.name) }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { moveDocTarget = null }) { Text("Close") }
+                TextButton(
+                    onClick = { moveDocTarget = null },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Close") }
             }
         )
     }
 }
 
 @Composable
-private fun FeatureSpotlightCard(
+private fun GlassActionTile(
     title: String,
     subtitle: String,
     icon: ImageVector,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+    val ext = LocalMScanColors.current
+    GlassSurface(
+        shape = MScanRadii.CardShape,
+        shadowElevation = 6.dp,
+        modifier = modifier.pressScale(onClick = onClick)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(24.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(MScanRadii.SmallShape)
+                    .background(ext.selectedTint),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = ext.onSelectedTint,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
             Spacer(Modifier.height(14.dp))
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(

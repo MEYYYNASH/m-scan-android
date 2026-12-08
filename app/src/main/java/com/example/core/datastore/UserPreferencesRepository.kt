@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.BuildConfig
+import com.example.ui.theme.MScanThemePreset
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -16,15 +17,18 @@ import kotlinx.coroutines.flow.map
 private val Context.mScanDataStore: DataStore<Preferences> by preferencesDataStore(name = "mscan_prefs")
 
 enum class QualityPreset(val label: String, val jpegQuality: Int, val maxDimensionPx: Int) {
-    COMPACT("Compact (Smallest PDF)", 65, 1400),
-    BALANCED("Balanced (Recommended)", 82, 2000),
-    HIGH("High (Archival)", 94, 2800)
+    COMPACT("Compact (smallest PDF)", 65, 1400),
+    BALANCED("Balanced (recommended)", 82, 2000),
+    HIGH("High (archival)", 94, 2800)
 }
 
 data class UserPreferences(
     val hasCompletedOnboarding: Boolean = false,
     val userName: String = "Mey Astra",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val themePreset: MScanThemePreset = MScanThemePreset.CITRUS_GLASS,
+    val customActionHex: String = MScanThemePreset.CITRUS_GLASS.actionHex,
+    val customSelectedHex: String = MScanThemePreset.CITRUS_GLASS.selectedHex,
     val scanQuality: QualityPreset = QualityPreset.BALANCED,
     val pdfQuality: QualityPreset = QualityPreset.BALANCED,
     val ocrLanguageCode: String = "en",
@@ -42,6 +46,9 @@ class UserPreferencesRepository(private val context: Context) {
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val USER_NAME = stringPreferencesKey("user_name")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val THEME_PRESET = stringPreferencesKey("theme_preset")
+        val CUSTOM_ACTION_HEX = stringPreferencesKey("custom_action_hex")
+        val CUSTOM_SELECTED_HEX = stringPreferencesKey("custom_selected_hex")
         val SCAN_QUALITY = stringPreferencesKey("scan_quality")
         val PDF_QUALITY = stringPreferencesKey("pdf_quality")
         val OCR_LANG = stringPreferencesKey("ocr_lang")
@@ -60,6 +67,10 @@ class UserPreferencesRepository(private val context: Context) {
             userName = prefs[Keys.USER_NAME] ?: "Mey Astra",
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.SYSTEM,
+            themePreset = prefs[Keys.THEME_PRESET]?.let { runCatching { MScanThemePreset.valueOf(it) }.getOrNull() }
+                ?: MScanThemePreset.CITRUS_GLASS,
+            customActionHex = prefs[Keys.CUSTOM_ACTION_HEX] ?: MScanThemePreset.CITRUS_GLASS.actionHex,
+            customSelectedHex = prefs[Keys.CUSTOM_SELECTED_HEX] ?: MScanThemePreset.CITRUS_GLASS.selectedHex,
             scanQuality = prefs[Keys.SCAN_QUALITY]?.let { runCatching { QualityPreset.valueOf(it) }.getOrNull() }
                 ?: QualityPreset.BALANCED,
             pdfQuality = prefs[Keys.PDF_QUALITY]?.let { runCatching { QualityPreset.valueOf(it) }.getOrNull() }
@@ -87,6 +98,18 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.mScanDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setThemePreset(preset: MScanThemePreset) {
+        context.mScanDataStore.edit { it[Keys.THEME_PRESET] = preset.name }
+    }
+
+    suspend fun setCustomThemeColors(actionHex: String, selectedHex: String) {
+        context.mScanDataStore.edit {
+            it[Keys.THEME_PRESET] = MScanThemePreset.CUSTOM.name
+            it[Keys.CUSTOM_ACTION_HEX] = actionHex.trim().uppercase()
+            it[Keys.CUSTOM_SELECTED_HEX] = selectedHex.trim().uppercase()
+        }
     }
 
     suspend fun setScanQuality(preset: QualityPreset) {

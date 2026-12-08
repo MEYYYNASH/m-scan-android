@@ -19,14 +19,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,17 +30,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ui.components.GlassSurface
+import com.example.ui.components.MScanGlassBackdrop
+import com.example.ui.components.MScanIcons
 import com.example.ui.components.MScanLogoPill
 import com.example.ui.theme.LocalMScanColors
+import com.example.ui.theme.MScanRadii
 import kotlinx.coroutines.launch
 
 private data class OnboardingSlide(
@@ -79,34 +77,22 @@ fun OnboardingScreen(
     val scope = rememberCoroutineScope()
     val ext = LocalMScanColors.current
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        ext.limeSoftHeader.copy(alpha = 0.7f),
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                    )
-                )
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
+    MScanGlassBackdrop {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top bar: M-Scan logo centered + Skip on right
             Box(modifier = Modifier.fillMaxWidth()) {
                 MScanLogoPill(modifier = Modifier.align(Alignment.Center))
                 TextButton(
                     onClick = onFinished,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
+                        .height(48.dp)
                         .testTag("onboarding_skip_button")
                 ) {
                     Text(
@@ -119,7 +105,6 @@ fun OnboardingScreen(
 
             Spacer(Modifier.height(12.dp))
 
-            // 3D Illustration Pager
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier
@@ -136,26 +121,24 @@ fun OnboardingScreen(
                         contentDescription = stringResource(slide.titleRes),
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
-                            .size(270.dp)
-                            .clip(RoundedCornerShape(32.dp))
+                            .size(260.dp)
+                            .clip(MScanRadii.CardShape)
                     )
                 }
             }
 
-            // Bottom rounded white sheet matching reference Screen 1
-            Surface(
-                shape = RoundedCornerShape(32.dp),
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 6.dp,
+            GlassSurface(
+                shape = MScanRadii.CardShape,
+                strong = true,
+                shadowElevation = 14.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 26.dp),
+                        .padding(horizontal = 24.dp, vertical = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Page Indicators
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -168,7 +151,7 @@ fun OnboardingScreen(
                                     .width(if (selected) 26.dp else 7.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (selected) MaterialTheme.colorScheme.primary
+                                        if (selected) ext.actionAccent
                                         else MaterialTheme.colorScheme.outline
                                     )
                             )
@@ -180,7 +163,7 @@ fun OnboardingScreen(
                     val current = slides[pagerState.currentPage]
                     Text(
                         text = stringResource(current.titleRes),
-                        style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        style = MaterialTheme.typography.headlineLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center
                     )
@@ -196,10 +179,9 @@ fun OnboardingScreen(
 
                     Spacer(Modifier.height(14.dp))
 
-                    // Camera permission & privacy explanation before requesting access
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = ext.cardSubtleSurface,
+                    GlassSurface(
+                        shape = MScanRadii.SmallShape,
+                        shadowElevation = 2.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -207,9 +189,9 @@ fun OnboardingScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.CameraAlt,
+                                imageVector = MScanIcons.Scan,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = ext.actionAccent,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(8.dp))
@@ -221,7 +203,7 @@ fun OnboardingScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(18.dp))
 
                     val isLast = pagerState.currentPage == slides.lastIndex
                     Button(
@@ -234,14 +216,14 @@ fun OnboardingScreen(
                                 }
                             }
                         },
-                        shape = CircleShape,
+                        shape = MScanRadii.PillShape,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.onBackground,
-                            contentColor = ext.limeAccent
+                            containerColor = ext.actionAccent,
+                            contentColor = ext.onActionAccent
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
+                            .height(52.dp)
                             .testTag("onboarding_primary_button")
                     ) {
                         Text(
@@ -250,13 +232,13 @@ fun OnboardingScreen(
                             } else {
                                 stringResource(R.string.onboarding_continue)
                             },
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            style = MaterialTheme.typography.titleMedium
                         )
                     }
 
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "M-Scan by Mey Astra  •  Scan. Organize. Understand.",
+                        text = "M-Scan by Mey Astra • Scan. Organize. Understand.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

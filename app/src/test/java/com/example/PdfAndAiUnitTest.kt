@@ -38,7 +38,7 @@ class PdfAndAiUnitTest {
             extractedText = "Project proposal for TechNova Inc. Main deliverables due 2026-12-20. Budget review scheduled Jan 15, 2027."
         )
         assertTrue(summary.isPlaceholderMode)
-        assertEquals("Project Proposal", summary.documentType)
+        assertEquals("Project proposal", summary.documentType)
         assertTrue(summary.importantDates.contains("2026-12-20"))
         assertTrue(summary.namesAndOrganizations.any { it.contains("TechNova") })
     }

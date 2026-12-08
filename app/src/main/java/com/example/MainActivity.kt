@@ -18,7 +18,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             val viewModel: MScanAppViewModel = viewModel()
             val prefs by viewModel.preferences.collectAsStateWithLifecycle()
-            MScanTheme(themeMode = prefs.themeMode) {
+            MScanTheme(
+                themeMode = prefs.themeMode,
+                themePreset = prefs.themePreset,
+                customActionHex = prefs.customActionHex,
+                customSelectedHex = prefs.customSelectedHex
+            ) {
                 MScanRootApp(viewModel = viewModel)
             }
         }

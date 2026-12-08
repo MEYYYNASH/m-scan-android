@@ -111,6 +111,14 @@ interface DocumentDao {
         updatedAt: Long = System.currentTimeMillis()
     )
 
+    @Query("UPDATE documents SET fileSizeBytes = :fileSizeBytes, ocrText = :ocrText, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateFileSizeAndOcrText(
+        id: Long,
+        fileSizeBytes: Long,
+        ocrText: String,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
     @Query("UPDATE documents SET isDeleted = 1, deletedAt = :deletedAt WHERE id = :id")
     suspend fun softDelete(id: Long, deletedAt: Long = System.currentTimeMillis())
 

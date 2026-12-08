@@ -1,10 +1,11 @@
 package com.example.ui.profile
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,28 +13,24 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,17 +41,36 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.datastore.QualityPreset
 import com.example.core.storage.DocumentStorageManager
 import com.example.ui.MScanAppViewModel
+import com.example.ui.components.GlassErrorCard
+import com.example.ui.components.GlassOfflineBanner
+import com.example.ui.components.GlassSurface
+import com.example.ui.components.MScanIcons
+import com.example.ui.components.MScanSpringSwitch
+import com.example.ui.components.StaggeredReveal
+import com.example.ui.components.pressScale
+import com.example.ui.theme.CustomActionSwatches
+import com.example.ui.theme.CustomSelectedSwatches
 import com.example.ui.theme.LocalMScanColors
+import com.example.ui.theme.MScanLime
+import com.example.ui.theme.MScanOrange
+import com.example.ui.theme.MScanRadii
+import com.example.ui.theme.MScanThemePreset
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.accessibleContentColor
+import com.example.ui.theme.contrastRatio
+import com.example.ui.theme.parseHexColor
+import java.util.Locale
 
 @Composable
 fun ProfileSettingsScreen(
@@ -64,10 +80,20 @@ fun ProfileSettingsScreen(
     val totalDocs by viewModel.totalDocumentCount.collectAsStateWithLifecycle()
     val totalPages by viewModel.totalPages.collectAsStateWithLifecycle()
     val totalBytes by viewModel.totalStorageBytes.collectAsStateWithLifecycle()
+    val hasApiKey by viewModel.hasApiKey.collectAsStateWithLifecycle()
+    val maskedApiKey by viewModel.maskedApiKey.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val lastError by viewModel.lastError.collectAsStateWithLifecycle()
     val ext = LocalMScanColors.current
 
     var showEditNameDialog by remember { mutableStateOf(false) }
     var nameDraft by remember(prefs.userName) { mutableStateOf(prefs.userName) }
+
+    var apiKeyDraft by remember { mutableStateOf("") }
+    var showApiKeyPlain by remember { mutableStateOf(false) }
+
+    var customActionHexDraft by remember(prefs.customActionHex) { mutableStateOf(prefs.customActionHex) }
+    var customSelectedHexDraft by remember(prefs.customSelectedHex) { mutableStateOf(prefs.customSelectedHex) }
 
     var showRepoConfigDialog by remember { mutableStateOf(false) }
     var ownerDraft by remember(prefs.githubOwner) { mutableStateOf(prefs.githubOwner) }
@@ -79,205 +105,615 @@ fun ProfileSettingsScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 112.dp),
+            .background(Color.Transparent)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 58.dp, bottom = 118.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Profile Brand Header Card
-        item {
-            Surface(
-                shape = RoundedCornerShape(26.dp),
-                color = ext.limeSoftHeader,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_mscan_icon),
-                            contentDescription = "M-Scan Logo",
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                        )
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = prefs.userName,
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                color = MaterialTheme.colorScheme.onBackground
+        if (!isOnline) {
+            item(key = "profile_offline") {
+                GlassOfflineBanner(message = "Offline mode. Update checks and live Ask AI require a network connection.")
+            }
+        }
+
+        if (lastError != null) {
+            item(key = "profile_error") {
+                GlassErrorCard(
+                    title = "Settings notice",
+                    message = lastError ?: "Something went wrong.",
+                    fixLabel = "Dismiss",
+                    onFix = { viewModel.clearLastError() }
+                )
+            }
+        }
+
+        // 1. Profile glass card with document, page, and storage counts
+        item(key = "profile_header") {
+            StaggeredReveal(index = 0) {
+                GlassSurface(
+                    shape = MScanRadii.CardShape,
+                    strong = true,
+                    shadowElevation = 10.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_mscan_icon),
+                                contentDescription = "M-Scan logo",
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(MScanRadii.SmallShape)
                             )
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = prefs.userName,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "M-Scan v${viewModel.installedVersionName} • by Mey Astra",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = { showEditNameDialog = true },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = MScanIcons.Edit,
+                                    contentDescription = "Edit display name",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(16.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ProfileStatTile("Documents", "$totalDocs", Modifier.weight(1f))
+                            ProfileStatTile("Pages", "$totalPages", Modifier.weight(1f))
+                            ProfileStatTile("Storage", DocumentStorageManager.formatBytes(totalBytes), Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Ask AI API Key Token Box (Encrypted with Android Keystore)
+        item(key = "profile_api_key") {
+            StaggeredReveal(index = 1) {
+                GlassSettingsCard(title = "Ask AI API key") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = MScanIcons.Key,
+                                contentDescription = null,
+                                tint = ext.actionAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "M-Scan v${viewModel.installedVersionName}  •  by Mey Astra",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "Gemini API token",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        IconButton(onClick = { showEditNameDialog = true }) {
-                            Icon(Icons.Filled.Edit, "Edit display name", tint = MaterialTheme.colorScheme.onBackground)
+                        Surface(
+                            shape = MScanRadii.SmallShape,
+                            color = if (hasApiKey) ext.verifiedGreen.copy(alpha = 0.16f) else ext.selectedTint
+                        ) {
+                            Text(
+                                text = if (hasApiKey) "Encrypted on device" else "Not configured",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (hasApiKey) ext.verifiedGreen else ext.onSelectedTint,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
                         }
                     }
 
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (hasApiKey && maskedApiKey != null) {
+                            "Saved key: $maskedApiKey. Enter a new token below to replace it, or remove it anytime."
+                        } else {
+                            "Paste your personal Gemini API key token to unlock live Ask AI chat and summaries. Stored locally with Android Keystore AES-256 encryption."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = apiKeyDraft,
+                        onValueChange = { apiKeyDraft = it },
+                        label = { Text("API key token") },
+                        placeholder = { Text("Paste Gemini API key") },
+                        singleLine = true,
+                        shape = MScanRadii.SmallShape,
+                        visualTransformation = if (showApiKeyPlain) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showApiKeyPlain = !showApiKeyPlain },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (showApiKeyPlain) MScanIcons.EyeOff else MScanIcons.Eye,
+                                    contentDescription = if (showApiKeyPlain) "Hide API key" else "Show API key",
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_api_key_input")
+                    )
+
+                    Spacer(Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        StatBadge("Documents", "$totalDocs", Modifier.weight(1f))
-                        StatBadge("Pages", "$totalPages", Modifier.weight(1f))
-                        StatBadge("Storage", DocumentStorageManager.formatBytes(totalBytes), Modifier.weight(1f))
+                        Button(
+                            onClick = {
+                                if (apiKeyDraft.isNotBlank()) {
+                                    viewModel.saveAiApiKey(apiKeyDraft)
+                                    apiKeyDraft = ""
+                                }
+                            },
+                            enabled = apiKeyDraft.isNotBlank(),
+                            shape = MScanRadii.PillShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ext.actionAccent,
+                                contentColor = ext.onActionAccent
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_save_api_key_btn")
+                        ) {
+                            Text("Save key", style = MaterialTheme.typography.labelLarge)
+                        }
+
+                        if (hasApiKey) {
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.clearAiApiKey()
+                                    apiKeyDraft = ""
+                                },
+                                shape = MScanRadii.PillShape,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("settings_clear_api_key_btn")
+                            ) {
+                                Text("Remove", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // In-App GitHub Update Checker Card
-        item {
-            SettingsCard(title = "App Updates (GitHub Releases)") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Installed Version: v${viewModel.installedVersionName}",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Text(
-                            text = "Repo: ${prefs.githubOwner}/${prefs.githubRepo}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+        // 3. Appearance & 5 Curated Themes + Custom Color Theme
+        item(key = "profile_themes") {
+            StaggeredReveal(index = 2) {
+                GlassSettingsCard(title = "Themes and appearance") {
+                    Text(
+                        text = "Color mode",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ThemeMode.entries.forEach { mode ->
+                            val selected = prefs.themeMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(MScanRadii.SmallShape)
+                                    .background(if (selected) ext.selectedTint else ext.glassSurface)
+                                    .border(1.dp, if (selected) ext.selectedTint else ext.glassBorder, MScanRadii.SmallShape)
+                                    .pressScale { viewModel.setThemeMode(mode) }
+                                    .testTag("theme_chip_${mode.name.lowercase()}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = mode.name.lowercase().replaceFirstChar(Char::titlecase),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                     }
-                    TextButton(onClick = { showRepoConfigDialog = true }) {
-                        Text("Configure")
+
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = "Color theme (5 curated + custom)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(MScanThemePreset.entries, key = { it.name }) { preset ->
+                            val isSelected = prefs.themePreset == preset
+                            val previewAction = if (preset == MScanThemePreset.CUSTOM) {
+                                parseHexColor(prefs.customActionHex, MScanOrange)
+                            } else preset.actionColor()
+                            val previewSelected = if (preset == MScanThemePreset.CUSTOM) {
+                                parseHexColor(prefs.customSelectedHex, MScanLime)
+                            } else preset.selectedColor()
+
+                            GlassSurface(
+                                shape = MScanRadii.SmallShape,
+                                fillColor = if (isSelected) ext.selectedTint else null,
+                                borderColor = if (isSelected) ext.actionAccent else ext.glassBorder,
+                                borderWidth = if (isSelected) 1.5.dp else 1.dp,
+                                shadowElevation = 3.dp,
+                                modifier = Modifier
+                                    .width(134.dp)
+                                    .pressScale { viewModel.setThemePreset(preset) }
+                                    .testTag("theme_preset_${preset.name.lowercase()}")
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .clip(CircleShape)
+                                                .background(previewAction)
+                                                .border(1.dp, Color.White.copy(alpha = 0.6f), CircleShape)
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .clip(CircleShape)
+                                                .background(previewSelected)
+                                                .border(1.dp, Color.Black.copy(alpha = 0.12f), CircleShape)
+                                        )
+                                        if (preset == MScanThemePreset.CUSTOM) {
+                                            Icon(
+                                                imageVector = MScanIcons.Palette,
+                                                contentDescription = "Custom palette",
+                                                tint = if (isSelected) ext.onSelectedTint else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        text = preset.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (isSelected) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = preset.subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isSelected) ext.onSelectedTint.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
-                }
-                Spacer(Modifier.height(8.dp))
-                SettingSwitchRow(
-                    title = "Include Beta / Prereleases",
-                    subtitle = "Opt into pre-release GitHub tags (e.g. v1.1.0-beta.1)",
-                    checked = prefs.includeBetaUpdates,
-                    onCheckedChange = { viewModel.setIncludeBetaUpdates(it) }
-                )
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = { viewModel.openUpdateCheckerAndCheck() },
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("settings_check_updates_button")
-                ) {
-                    Icon(Icons.Filled.SystemUpdateAlt, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Check for Updates")
+
+                    // Custom color theme editor when Custom preset is active
+                    if (prefs.themePreset == MScanThemePreset.CUSTOM) {
+                        Spacer(Modifier.height(14.dp))
+                        val parsedAction = parseHexColor(customActionHexDraft, MScanOrange)
+                        val parsedSelected = parseHexColor(customSelectedHexDraft, MScanLime)
+                        val actionContrast = contrastRatio(accessibleContentColor(parsedAction), parsedAction)
+
+                        GlassSurface(
+                            shape = MScanRadii.SmallShape,
+                            shadowElevation = 2.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text("Custom accent color", style = MaterialTheme.typography.labelLarge)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(CustomActionSwatches) { hex ->
+                                        val color = parseHexColor(hex, MScanOrange)
+                                        val picked = customActionHexDraft.equals(hex, ignoreCase = true)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(color)
+                                                .border(
+                                                    width = if (picked) 2.5.dp else 1.dp,
+                                                    color = if (picked) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.6f),
+                                                    shape = CircleShape
+                                                )
+                                                .clickable {
+                                                    customActionHexDraft = hex
+                                                    viewModel.setCustomThemeColors(hex, customSelectedHexDraft)
+                                                }
+                                        )
+                                    }
+                                }
+
+                                Text("Custom selected tint", style = MaterialTheme.typography.labelLarge)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(CustomSelectedSwatches) { hex ->
+                                        val color = parseHexColor(hex, MScanLime)
+                                        val picked = customSelectedHexDraft.equals(hex, ignoreCase = true)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(color)
+                                                .border(
+                                                    width = if (picked) 2.5.dp else 1.dp,
+                                                    color = if (picked) MaterialTheme.colorScheme.onSurface else Color.Black.copy(alpha = 0.14f),
+                                                    shape = CircleShape
+                                                )
+                                                .clickable {
+                                                    customSelectedHexDraft = hex
+                                                    viewModel.setCustomThemeColors(customActionHexDraft, hex)
+                                                }
+                                        )
+                                    }
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = customActionHexDraft,
+                                        onValueChange = { customActionHexDraft = it.take(7) },
+                                        label = { Text("Action hex") },
+                                        singleLine = true,
+                                        shape = MScanRadii.SmallShape,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedTextField(
+                                        value = customSelectedHexDraft,
+                                        onValueChange = { customSelectedHexDraft = it.take(7) },
+                                        label = { Text("Tint hex") },
+                                        singleLine = true,
+                                        shape = MScanRadii.SmallShape,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = String.format(Locale.US, "Button contrast: %.1f:1", actionContrast),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (actionContrast >= 4.5) ext.verifiedGreen else ext.warningAmber
+                                    )
+                                    Button(
+                                        onClick = {
+                                            viewModel.setCustomThemeColors(customActionHexDraft, customSelectedHexDraft)
+                                        },
+                                        shape = MScanRadii.PillShape,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = parsedAction,
+                                            contentColor = accessibleContentColor(parsedAction)
+                                        ),
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Text("Apply colors", style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // Appearance Theme Switcher
-        item {
-            SettingsCard(title = "Appearance") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ThemeMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = prefs.themeMode == mode,
-                            onClick = { viewModel.setThemeMode(mode) },
-                            label = { Text(mode.name.lowercase().replaceFirstChar(Char::titlecase)) },
-                            modifier = Modifier.testTag("theme_chip_${mode.name.lowercase()}")
-                        )
+        // 4. App updates (GitHub Releases)
+        item(key = "profile_updates") {
+            StaggeredReveal(index = 3) {
+                GlassSettingsCard(title = "App updates") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Version v${viewModel.installedVersionName}",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "${prefs.githubOwner}/${prefs.githubRepo}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            onClick = { showRepoConfigDialog = true },
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Text("Configure", color = ext.actionAccent)
+                        }
+                    }
+
+                    GlassSettingToggleRow(
+                        title = "Beta releases",
+                        subtitle = "Include pre-release GitHub tags when checking",
+                        checked = prefs.includeBetaUpdates,
+                        onCheckedChange = { viewModel.setIncludeBetaUpdates(it) }
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { viewModel.openUpdateCheckerAndCheck() },
+                        shape = MScanRadii.PillShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ext.actionAccent,
+                            contentColor = ext.onActionAccent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("settings_check_updates_button")
+                    ) {
+                        Icon(MScanIcons.Update, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Check for updates", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
         }
 
-        // Scanner & PDF Quality
-        item {
-            SettingsCard(title = "Scanner & PDF Defaults") {
-                Text("Default Scan Quality", style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    QualityPreset.entries.forEach { preset ->
-                        FilterChip(
-                            selected = prefs.scanQuality == preset,
-                            onClick = { viewModel.setScanQuality(preset) },
-                            label = { Text(preset.name.lowercase().replaceFirstChar(Char::titlecase)) }
-                        )
+        // 5. Scan and PDF quality + preferences
+        item(key = "profile_scan_defaults") {
+            StaggeredReveal(index = 4) {
+                GlassSettingsCard(title = "Scan and PDF quality") {
+                    Text(
+                        text = "Scan resolution",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        QualityPreset.entries.forEach { preset ->
+                            val selected = prefs.scanQuality == preset
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(MScanRadii.SmallShape)
+                                    .background(if (selected) ext.selectedTint else ext.glassSurface)
+                                    .border(1.dp, if (selected) ext.selectedTint else ext.glassBorder, MScanRadii.SmallShape)
+                                    .pressScale { viewModel.setScanQuality(preset) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = preset.name.lowercase().replaceFirstChar(Char::titlecase),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                     }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text("Default PDF Export Quality", style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    QualityPreset.entries.forEach { preset ->
-                        FilterChip(
-                            selected = prefs.pdfQuality == preset,
-                            onClick = { viewModel.setPdfQuality(preset) },
-                            label = { Text(preset.name.lowercase().replaceFirstChar(Char::titlecase)) }
-                        )
+
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "PDF export quality",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        QualityPreset.entries.forEach { preset ->
+                            val selected = prefs.pdfQuality == preset
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(MScanRadii.SmallShape)
+                                    .background(if (selected) ext.selectedTint else ext.glassSurface)
+                                    .border(1.dp, if (selected) ext.selectedTint else ext.glassBorder, MScanRadii.SmallShape)
+                                    .pressScale { viewModel.setPdfQuality(preset) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = preset.name.lowercase().replaceFirstChar(Char::titlecase),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                     }
+
+                    Spacer(Modifier.height(12.dp))
+                    GlassSettingToggleRow(
+                        title = "Auto capture",
+                        subtitle = "Capture automatically when edges hold steady",
+                        checked = prefs.autoCaptureEnabled,
+                        onCheckedChange = { viewModel.setAutoCapture(it) }
+                    )
+                    GlassSettingToggleRow(
+                        title = "Auto enhancement",
+                        subtitle = "Boost contrast on newly scanned pages",
+                        checked = prefs.autoEnhanceEnabled,
+                        onCheckedChange = { viewModel.setAutoEnhance(it) }
+                    )
+                    GlassSettingToggleRow(
+                        title = "Notifications",
+                        subtitle = "Show status updates in the top island",
+                        checked = prefs.notificationsEnabled,
+                        onCheckedChange = { viewModel.setNotificationsEnabled(it) }
+                    )
                 }
-                Spacer(Modifier.height(10.dp))
-                SettingSwitchRow(
-                    title = "Auto Capture",
-                    subtitle = "Capture automatically when document edges stay stable",
-                    checked = prefs.autoCaptureEnabled,
-                    onCheckedChange = { viewModel.setAutoCapture(it) }
-                )
-                SettingSwitchRow(
-                    title = "Auto Document Enhancement",
-                    subtitle = "Apply crisp contrast boost to newly scanned pages",
-                    checked = prefs.autoEnhanceEnabled,
-                    onCheckedChange = { viewModel.setAutoEnhance(it) }
-                )
-                SettingSwitchRow(
-                    title = "Activity Notifications",
-                    subtitle = "Show library & update notices on Home",
-                    checked = prefs.notificationsEnabled,
-                    onCheckedChange = { viewModel.setNotificationsEnabled(it) }
-                )
             }
         }
 
-        // Privacy, Licenses & About
-        item {
-            SettingsCard(title = "Privacy & About") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showPrivacyDialog = true }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Filled.Security, null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text("Security & Local Privacy", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Documents stay locally on-device with SHA-256 & signing key verified updates",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+        // 6. Privacy and about
+        item(key = "profile_privacy") {
+            StaggeredReveal(index = 5) {
+                GlassSettingsCard(title = "Privacy and about") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MScanRadii.SmallShape)
+                            .pressScale { showPrivacyDialog = true }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(MScanIcons.Shield, null, tint = ext.actionAccent, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Privacy and security", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "Local storage, encrypted API key, and verified updates",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showLicensesDialog = true }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Filled.Info, null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text("About M-Scan & Open-Source Licenses", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Developed by Mey Astra • Scan. Organize. Understand.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MScanRadii.SmallShape)
+                            .pressScale { showLicensesDialog = true }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(MScanIcons.Document, null, tint = ext.actionAccent, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("About M-Scan", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "v${viewModel.installedVersionName} • Developed by Mey Astra",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -287,24 +723,33 @@ fun ProfileSettingsScreen(
     if (showEditNameDialog) {
         AlertDialog(
             onDismissRequest = { showEditNameDialog = false },
-            title = { Text("Display Name") },
+            shape = MScanRadii.CardShape,
+            title = { Text("Display name", style = MaterialTheme.typography.titleLarge) },
             text = {
                 OutlinedTextField(
                     value = nameDraft,
                     onValueChange = { nameDraft = it },
                     label = { Text("Your name") },
                     singleLine = true,
+                    shape = MScanRadii.SmallShape,
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
-                Button(onClick = {
-                    viewModel.updateUserName(nameDraft)
-                    showEditNameDialog = false
-                }) { Text("Save") }
+                Button(
+                    onClick = {
+                        viewModel.updateUserName(nameDraft.trim())
+                        showEditNameDialog = false
+                    },
+                    shape = MScanRadii.PillShape,
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Save") }
             },
             dismissButton = {
-                TextButton(onClick = { showEditNameDialog = false }) { Text("Cancel") }
+                TextButton(
+                    onClick = { showEditNameDialog = false },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Cancel") }
             }
         )
     }
@@ -312,38 +757,48 @@ fun ProfileSettingsScreen(
     if (showRepoConfigDialog) {
         AlertDialog(
             onDismissRequest = { showRepoConfigDialog = false },
-            title = { Text("GitHub Releases Repository") },
+            shape = MScanRadii.CardShape,
+            title = { Text("GitHub releases repository", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "M-Scan queries https://api.github.com/repos/OWNER/REPO/releases/latest directly without opening a browser.",
+                        text = "Checks https://api.github.com/repos/OWNER/REPO/releases directly inside M-Scan.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedTextField(
                         value = ownerDraft,
                         onValueChange = { ownerDraft = it },
-                        label = { Text("GitHub Owner / Org") },
+                        label = { Text("GitHub owner") },
                         singleLine = true,
+                        shape = MScanRadii.SmallShape,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = repoDraft,
                         onValueChange = { repoDraft = it },
-                        label = { Text("Repository Name") },
+                        label = { Text("Repository name") },
                         singleLine = true,
+                        shape = MScanRadii.SmallShape,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    viewModel.updateGitHubRepo(ownerDraft, repoDraft)
-                    showRepoConfigDialog = false
-                }) { Text("Save") }
+                Button(
+                    onClick = {
+                        viewModel.updateGitHubRepo(ownerDraft.trim(), repoDraft.trim())
+                        showRepoConfigDialog = false
+                    },
+                    shape = MScanRadii.PillShape,
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Save") }
             },
             dismissButton = {
-                TextButton(onClick = { showRepoConfigDialog = false }) { Text("Cancel") }
+                TextButton(
+                    onClick = { showRepoConfigDialog = false },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Cancel") }
             }
         )
     }
@@ -351,17 +806,22 @@ fun ProfileSettingsScreen(
     if (showPrivacyDialog) {
         AlertDialog(
             onDismissRequest = { showPrivacyDialog = false },
-            title = { Text("Security & Privacy") },
+            shape = MScanRadii.CardShape,
+            title = { Text("Privacy and security", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Text(
-                    "• All scanned pages, PDFs, folders, and OCR indices are stored privately in app-local storage.\n" +
-                        "• M-Scan never requests broad external storage permissions; imports use Android Photo Picker & Storage Access Framework.\n" +
-                        "• Downloaded APK updates are rejected unless File Size, SHA-256 checksum, Package ID, and Signing Certificate all match the installed app.",
+                    text = "All scans, PDFs, folders, and OCR indexes stay in private on-device storage.\n\n" +
+                        "Your Ask AI API key token is encrypted with Android Keystore AES-256-GCM and sent only over HTTPS to Gemini when you ask a question.\n\n" +
+                        "External file writes use Android Storage Access Framework with explicit user permission, and APK updates verify file size, SHA-256 checksum, package ID, and signing certificate.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
             confirmButton = {
-                OutlinedButton(onClick = { showPrivacyDialog = false }) { Text("Got it") }
+                Button(
+                    onClick = { showPrivacyDialog = false },
+                    shape = MScanRadii.PillShape,
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Done") }
             }
         )
     }
@@ -369,64 +829,79 @@ fun ProfileSettingsScreen(
     if (showLicensesDialog) {
         AlertDialog(
             onDismissRequest = { showLicensesDialog = false },
-            title = { Text("Open-Source Licenses") },
+            shape = MScanRadii.CardShape,
+            title = { Text("About M-Scan", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Text(
-                    "M-Scan by Mey Astra (v${viewModel.installedVersionName})\n\n" +
-                        "Built with:\n" +
-                        "• Jetpack Compose & Material 3 (Apache 2.0)\n" +
-                        "• AndroidX CameraX, Room, DataStore, WorkManager, Navigation (Apache 2.0)\n" +
-                        "• Google ML Kit Text Recognition (Google Terms)\n" +
-                        "• Retrofit, OkHttp, Moshi (Apache 2.0)\n" +
-                        "• Coil Image Loader (Apache 2.0)",
+                    text = "M-Scan v${viewModel.installedVersionName} by Mey Astra\nScan. Organize. Understand.\n\n" +
+                        "Built with Jetpack Compose, CameraX, Room, DataStore, WorkManager, ML Kit Text Recognition, OkHttp, and Coil.",
                     style = MaterialTheme.typography.bodySmall
                 )
             },
             confirmButton = {
-                TextButton(onClick = { showLicensesDialog = false }) { Text("Close") }
+                TextButton(
+                    onClick = { showLicensesDialog = false },
+                    modifier = Modifier.height(48.dp)
+                ) { Text("Close") }
             }
         )
     }
 }
 
 @Composable
-private fun StatBadge(label: String, value: String, modifier: Modifier = Modifier) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
+private fun ProfileStatTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    GlassSurface(
+        shape = MScanRadii.SmallShape,
+        shadowElevation = 2.dp,
         modifier = modifier
     ) {
         Column(
             modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(value, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold))
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
 
 @Composable
-private fun SettingsCard(
+private fun GlassSettingsCard(
     title: String,
     content: @Composable () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+    GlassSurface(
+        shape = MScanRadii.CardShape,
+        strong = true,
+        shadowElevation = 8.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-            Spacer(Modifier.height(10.dp))
+        Column(modifier = Modifier.padding(18.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(Modifier.height(12.dp))
             content()
         }
     }
 }
 
 @Composable
-private fun SettingSwitchRow(
+private fun GlassSettingToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
@@ -439,14 +914,22 @@ private fun SettingSwitchRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
             Text(
-                subtitle,
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        MScanSpringSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            labelDescription = title
+        )
     }
 }

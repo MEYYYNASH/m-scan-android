@@ -8,7 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.ai.AiChatMessage
 import com.example.core.ai.DocumentAiRepository
 import com.example.core.ai.DocumentAiSummary
-import com.example.core.ai.LocalPlaceholderAiRepository
+import com.example.core.ai.GeminiUserKeyAiRepository
 import com.example.core.database.DocumentEntity
 import com.example.core.database.DocumentFileType
 import com.example.core.database.FolderWithStats
@@ -17,11 +17,13 @@ import com.example.core.database.SearchHistoryEntity
 import com.example.core.datastore.QualityPreset
 import com.example.core.datastore.UserPreferences
 import com.example.core.datastore.UserPreferencesRepository
+import com.example.core.network.NetworkMonitor
 import com.example.core.pdf.PdfEditSpec
 import com.example.core.pdf.PdfEngine
 import com.example.core.scanner.ImageProcessor
 import com.example.core.scanner.OcrEngine
 import com.example.core.scanner.ScanEditConfig
+import com.example.core.security.SecureApiKeyStore
 import com.example.core.storage.DeviceStorageOverview
 import com.example.core.storage.DocumentRepository
 import com.example.core.storage.DocumentStorageManager
@@ -29,7 +31,9 @@ import com.example.core.updater.ResolvedReleaseUpdate
 import com.example.core.updater.UpdateCheckWorker
 import com.example.core.updater.UpdateManager
 import com.example.core.updater.UpdateUiState
+import com.example.ui.theme.MScanThemePreset
 import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -39,14 +43,32 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 data class SuccessEvent(
     val title: String,
     val message: String,
     val documentId: Long? = null
+)
+
+enum class TopIslandKind {
+    IDLE,
+    CHECKING_UPDATES,
+    UP_TO_DATE,
+    OCR_RUNNING,
+    EXPORTED,
+    SAVED,
+    ERROR
+}
+
+data class TopIslandState(
+    val kind: TopIslandKind = TopIslandKind.IDLE,
+    val message: String = "M-Scan",
+    val eventId: Long = 0L
 )
 
 data class ScannedPageDraft(
@@ -87,13 +109,33 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     )
     val preferencesRepository = UserPreferencesRepository(application)
     val ocrEngine = OcrEngine()
-    val aiRepository: DocumentAiRepository = LocalPlaceholderAiRepository()
+    val apiKeyStore = SecureApiKeyStore(application)
+    val aiRepository: DocumentAiRepository = GeminiUserKeyAiRepository(apiKeyStore)
     val updateManager = UpdateManager(application)
+    private val networkMonitor = NetworkMonitor(application)
+
+    val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
+
+    private val _hasApiKey = MutableStateFlow(apiKeyStore.hasApiKey())
+    val hasApiKey: StateFlow<Boolean> = _hasApiKey.asStateFlow()
+
+    private val _maskedApiKey = MutableStateFlow(apiKeyStore.getMaskedPreview())
+    val maskedApiKey: StateFlow<String?> = _maskedApiKey.asStateFlow()
+
+    private val _isLibraryLoaded = MutableStateFlow(false)
+    val isLibraryLoaded: StateFlow<Boolean> = _isLibraryLoaded.asStateFlow()
+
+    private val _topIsland = MutableStateFlow(TopIslandState())
+    val topIsland: StateFlow<TopIslandState> = _topIsland.asStateFlow()
+
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
     val preferences: StateFlow<UserPreferences> = preferencesRepository.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferences())
 
     val activeDocuments: StateFlow<List<DocumentEntity>> = repository.activeDocuments
+        .onEach { _isLibraryLoaded.value = true }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val favoriteDocuments: StateFlow<List<DocumentEntity>> = repository.favoriteDocuments
@@ -167,12 +209,12 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 add("Update available: M-Scan ${upd.release.tagName} is ready to download.")
             }
             if (trashed.isNotEmpty()) {
-                add("${trashed.size} document(s) are in Trash and can be restored.")
+                add("${trashed.size} document(s) are in trash and can be restored.")
             }
             if (count == 0) {
-                add("Tap the orange Scan button to digitize your first paper document.")
+                add("Tap the center scan button to digitize your first document.")
             } else {
-                add("Library synced locally: $count document(s) indexed for instant OCR search.")
+                add("Library stored locally: $count document(s) indexed for OCR search.")
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -182,6 +224,34 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
             repository.ensureDefaultFolders()
         }
         UpdateCheckWorker.schedulePeriodicCheck(application)
+        viewModelScope.launch {
+            updateState.collect { st ->
+                when (st) {
+                    is UpdateUiState.Checking -> emitIsland(TopIslandKind.CHECKING_UPDATES, "Checking for updates")
+                    is UpdateUiState.UpToDate -> emitIsland(TopIslandKind.UP_TO_DATE, "Up to date (v${st.installedVersion})")
+                    is UpdateUiState.Available -> emitIsland(TopIslandKind.SAVED, "Update ${st.release.tagName} available")
+                    is UpdateUiState.Error -> emitIsland(TopIslandKind.ERROR, st.message)
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        networkMonitor.unregister()
+    }
+
+    fun emitIsland(kind: TopIslandKind, message: String) {
+        _topIsland.value = TopIslandState(
+            kind = kind,
+            message = message,
+            eventId = System.nanoTime()
+        )
+    }
+
+    fun resetIslandToIdle() {
+        _topIsland.value = TopIslandState(kind = TopIslandKind.IDLE, message = "M-Scan")
     }
 
     fun dismissSuccessEvent() {
@@ -192,11 +262,16 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         _statusMessage.value = null
     }
 
-    fun postStatusMessage(msg: String) {
-        _statusMessage.value = msg
+    fun clearLastError() {
+        _lastError.value = null
     }
 
-    // --- Onboarding & Preferences ---
+    fun postStatusMessage(msg: String) {
+        _statusMessage.value = msg
+        emitIsland(TopIslandKind.SAVED, msg)
+    }
+
+    // --- Onboarding, Themes & API Key ---
     fun completeOnboarding() {
         viewModelScope.launch { preferencesRepository.setOnboardingCompleted(true) }
     }
@@ -207,6 +282,39 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { preferencesRepository.setThemeMode(mode) }
+    }
+
+    fun setThemePreset(preset: MScanThemePreset) {
+        viewModelScope.launch {
+            preferencesRepository.setThemePreset(preset)
+            emitIsland(TopIslandKind.SAVED, "Theme: ${preset.displayName}")
+        }
+    }
+
+    fun setCustomThemeColors(actionHex: String, selectedHex: String) {
+        viewModelScope.launch {
+            preferencesRepository.setCustomThemeColors(actionHex, selectedHex)
+            emitIsland(TopIslandKind.SAVED, "Custom theme applied")
+        }
+    }
+
+    fun saveAiApiKey(token: String) {
+        val cleaned = token.trim()
+        if (cleaned.isEmpty()) {
+            clearAiApiKey()
+            return
+        }
+        apiKeyStore.saveApiKey(cleaned)
+        _hasApiKey.value = apiKeyStore.hasApiKey()
+        _maskedApiKey.value = apiKeyStore.getMaskedPreview()
+        emitIsland(TopIslandKind.SAVED, "API key saved securely")
+    }
+
+    fun clearAiApiKey() {
+        apiKeyStore.clearApiKey()
+        _hasApiKey.value = false
+        _maskedApiKey.value = null
+        emitIsland(TopIslandKind.SAVED, "API key removed")
     }
 
     fun setScanQuality(preset: QualityPreset) {
@@ -236,7 +344,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     fun updateGitHubRepo(owner: String, repo: String) {
         viewModelScope.launch {
             preferencesRepository.setGitHubRepository(owner, repo)
-            _statusMessage.value = "GitHub repository updated to $owner/$repo"
+            emitIsland(TopIslandKind.SAVED, "Repo updated")
         }
     }
 
@@ -263,10 +371,10 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     }
 
     // --- Folders & File Management ---
-    fun createFolder(name: String, colorHex: String = "#FF821F") {
+    fun createFolder(name: String, colorHex: String = "#FF7A1A") {
         viewModelScope.launch {
             repository.createFolder(name, colorHex)
-            _statusMessage.value = "Folder \"$name\" created"
+            emitIsland(TopIslandKind.SAVED, "Folder \"$name\" created")
         }
     }
 
@@ -277,7 +385,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     fun deleteFolder(id: Long) {
         viewModelScope.launch {
             repository.deleteFolder(id)
-            _statusMessage.value = "Folder deleted (files moved to All Files)"
+            emitIsland(TopIslandKind.SAVED, "Folder deleted")
         }
     }
 
@@ -285,6 +393,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         if (uris.isEmpty()) return
         viewModelScope.launch {
             _isBusy.value = true
+            _lastError.value = null
             try {
                 var firstId: Long? = null
                 var count = 0
@@ -293,14 +402,20 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     if (firstId == null) firstId = doc.id
                     count++
                 }
+                emitIsland(
+                    TopIslandKind.SAVED,
+                    if (count == 1) "Document imported" else "$count documents imported"
+                )
                 _successEvent.value = SuccessEvent(
                     title = "Successful",
-                    message = if (count == 1) "Document imported to your M-Scan library." else "$count documents imported to your library.",
+                    message = if (count == 1) "Document imported to your library." else "$count documents imported to your library.",
                     documentId = firstId
                 )
                 firstId?.let { onFirstImported?.invoke(it) }
             } catch (e: Exception) {
-                _statusMessage.value = "Import failed: ${e.localizedMessage ?: "Unsupported file"}"
+                val msg = "Import failed: ${e.localizedMessage ?: "Unsupported file"}"
+                _lastError.value = msg
+                emitIsland(TopIslandKind.ERROR, msg)
             } finally {
                 _isBusy.value = false
             }
@@ -311,9 +426,54 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 storageManager.exportFileToUri(File(document.filePath), targetUri)
-                _statusMessage.value = "Exported ${document.name}"
+                emitIsland(TopIslandKind.EXPORTED, "Exported ${document.name}")
             } catch (e: Exception) {
-                _statusMessage.value = "Export failed: ${e.localizedMessage ?: "Write error"}"
+                val msg = "Export failed: ${e.localizedMessage ?: "Write permission required"}"
+                _lastError.value = msg
+                emitIsland(TopIslandKind.ERROR, msg)
+            }
+        }
+    }
+
+    /**
+     * Edits document text by typing.
+     * Writes directly to local TXT files (after path confinement check) or updates document notes/text index,
+     * and supports saving directly to any user-granted SAF file URI when file permission is granted.
+     */
+    fun saveDocumentTextEdits(
+        doc: DocumentEntity,
+        editedText: String,
+        externalTargetUri: Uri? = null,
+        onSaved: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                if (externalTargetUri != null) {
+                    withContext(Dispatchers.IO) {
+                        getApplication<Application>().contentResolver
+                            .openOutputStream(externalTargetUri, "wt")
+                            ?.use { out ->
+                                out.write(editedText.toByteArray(Charsets.UTF_8))
+                                out.flush()
+                            } ?: throw SecurityException("Write permission was not granted for the selected file.")
+                    }
+                    repository.updateDocumentTextContent(doc.id, editedText)
+                    emitIsland(TopIslandKind.EXPORTED, "Saved edits with file permission")
+                } else {
+                    repository.updateDocumentTextContent(doc.id, editedText)
+                    emitIsland(
+                        TopIslandKind.SAVED,
+                        if (doc.typeEnum == DocumentFileType.TXT) "Document saved" else "Document text updated"
+                    )
+                }
+                onSaved()
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Unable to write document edits"
+                _lastError.value = msg
+                emitIsland(TopIslandKind.ERROR, msg)
+            } finally {
+                _isBusy.value = false
             }
         }
     }
@@ -321,7 +481,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     fun renameDocument(id: Long, newName: String) {
         viewModelScope.launch {
             repository.renameDocument(id, newName)
-            _statusMessage.value = "Renamed document"
+            emitIsland(TopIslandKind.SAVED, "Document renamed")
         }
     }
 
@@ -332,35 +492,38 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     fun moveDocument(id: Long, folderId: Long?) {
         viewModelScope.launch {
             repository.moveDocument(id, folderId)
-            _statusMessage.value = "Moved document"
+            emitIsland(TopIslandKind.SAVED, "Moved document")
         }
     }
 
     fun duplicateDocument(id: Long) {
         viewModelScope.launch {
             repository.duplicateDocument(id)
-            _statusMessage.value = "Duplicated document"
+            emitIsland(TopIslandKind.SAVED, "Document duplicated")
         }
     }
 
     fun moveToTrash(ids: List<Long>) {
         viewModelScope.launch {
             ids.forEach { repository.moveToTrash(it) }
-            _statusMessage.value = if (ids.size == 1) "Moved to Trash" else "${ids.size} files moved to Trash"
+            emitIsland(
+                TopIslandKind.SAVED,
+                if (ids.size == 1) "Moved to trash" else "${ids.size} files moved to trash"
+            )
         }
     }
 
     fun restoreFromTrash(id: Long) {
         viewModelScope.launch {
             repository.restoreFromTrash(id)
-            _statusMessage.value = "Document restored"
+            emitIsland(TopIslandKind.SAVED, "Document restored")
         }
     }
 
     fun permanentlyDelete(id: Long) {
         viewModelScope.launch {
             repository.permanentlyDelete(id)
-            _statusMessage.value = "Permanently deleted"
+            emitIsland(TopIslandKind.SAVED, "Deleted permanently")
         }
     }
 
@@ -376,6 +539,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         if (pages.isEmpty()) return
         viewModelScope.launch {
             _isBusy.value = true
+            if (runAutoOcr) emitIsland(TopIslandKind.OCR_RUNNING, "Saving and running OCR")
             try {
                 val quality = preferences.value.scanQuality
                 val processedFiles = pages.mapIndexed { idx, draft ->
@@ -435,14 +599,17 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     else -> throw IllegalArgumentException("Unsupported scan export format")
                 }
 
+                emitIsland(TopIslandKind.SAVED, "Scan saved as ${format.label}")
                 _successEvent.value = SuccessEvent(
                     title = "Successful",
-                    message = "Your ${pages.size}-page scan was saved as ${format.label} and indexed.",
+                    message = "Your ${pages.size}-page scan was saved as ${format.label}.",
                     documentId = savedId
                 )
                 onSaved(savedId)
             } catch (e: Exception) {
-                _statusMessage.value = "Failed to save scan: ${e.localizedMessage ?: "Processing error"}"
+                val msg = "Failed to save scan: ${e.localizedMessage ?: "Processing error"}"
+                _lastError.value = msg
+                emitIsland(TopIslandKind.ERROR, msg)
             } finally {
                 _isBusy.value = false
             }
@@ -467,6 +634,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     fileType = DocumentFileType.PDF,
                     pageCount = tempImages.size
                 )
+                emitIsland(TopIslandKind.EXPORTED, "Created ${tempImages.size}-page PDF")
                 _successEvent.value = SuccessEvent(
                     title = "Successful",
                     message = "Created validated ${tempImages.size}-page PDF from selected images.",
@@ -474,7 +642,9 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 )
                 onDone(id)
             } catch (e: Exception) {
-                _statusMessage.value = "Images to PDF failed: ${e.localizedMessage}"
+                val msg = "Images to PDF failed: ${e.localizedMessage}"
+                _lastError.value = msg
+                emitIsland(TopIslandKind.ERROR, msg)
             } finally {
                 _isBusy.value = false
             }
@@ -496,6 +666,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     pageCount = pageCount,
                     ocrText = text
                 )
+                emitIsland(TopIslandKind.EXPORTED, "Created PDF from text")
                 _successEvent.value = SuccessEvent(
                     title = "Successful",
                     message = "Created $pageCount-page PDF from text.",
@@ -503,7 +674,9 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 )
                 onDone(id)
             } catch (e: Exception) {
-                _statusMessage.value = "Text to PDF failed: ${e.localizedMessage}"
+                val msg = "Text to PDF failed: ${e.localizedMessage}"
+                _lastError.value = msg
+                emitIsland(TopIslandKind.ERROR, msg)
             } finally {
                 _isBusy.value = false
             }
@@ -523,6 +696,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     fileType = DocumentFileType.PDF,
                     pageCount = pageCount
                 )
+                emitIsland(TopIslandKind.EXPORTED, "Merged ${files.size} PDFs")
                 _successEvent.value = SuccessEvent(
                     title = "Successful",
                     message = "Merged ${files.size} PDFs into a $pageCount-page document.",
@@ -530,7 +704,9 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 )
                 onDone(id)
             } catch (e: Exception) {
-                _statusMessage.value = "Merge failed: ${e.localizedMessage}"
+                val msg = "Merge failed: ${e.localizedMessage}"
+                _lastError.value = msg
+                emitIsland(TopIslandKind.ERROR, msg)
             } finally {
                 _isBusy.value = false
             }
@@ -544,7 +720,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 val source = File(doc.filePath)
                 val maxPages = PdfEngine.getPageCount(source).coerceAtLeast(doc.pageCount)
                 val pages = PdfEngine.parsePageSelection(pageExpr, maxPages)
-                if (pages.isEmpty()) throw IllegalArgumentException("Enter valid page numbers between 1 and $maxPages (e.g., 1-2, 4).")
+                if (pages.isEmpty()) throw IllegalArgumentException("Enter valid page numbers between 1 and $maxPages.")
                 val outPdf = storageManager.createTargetFile(outputTitle.ifBlank { "${doc.name.substringBeforeLast('.')}_Split" }, "pdf")
                 val (_, count) = PdfEngine.splitOrExtractPdf(source, pages, outPdf, preferences.value.pdfQuality)
                 val id = repository.registerSavedFile(
@@ -554,14 +730,17 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     pageCount = count,
                     folderId = doc.folderId
                 )
+                emitIsland(TopIslandKind.EXPORTED, "Extracted $count page(s)")
                 _successEvent.value = SuccessEvent(
                     title = "Successful",
-                    message = "Extracted $count page(s) into a new validated PDF.",
+                    message = "Extracted $count page(s) into a new PDF.",
                     documentId = id
                 )
                 onDone(id)
             } catch (e: Exception) {
-                _statusMessage.value = "Split failed: ${e.localizedMessage}"
+                val msg = "Split failed: ${e.localizedMessage}"
+                _lastError.value = msg
+                emitIsland(TopIslandKind.ERROR, msg)
             } finally {
                 _isBusy.value = false
             }
@@ -585,6 +764,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     folderId = doc.folderId,
                     ocrText = doc.ocrText
                 )
+                emitIsland(TopIslandKind.SAVED, "Saved edited PDF")
                 _successEvent.value = SuccessEvent(
                     title = "Successful",
                     message = "Saved edited PDF ($count pages) with your changes applied.",
@@ -592,7 +772,9 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 )
                 onDone(id)
             } catch (e: Exception) {
-                _statusMessage.value = "PDF edit failed: ${e.localizedMessage}"
+                val msg = "PDF edit failed: ${e.localizedMessage}"
+                _lastError.value = msg
+                emitIsland(TopIslandKind.ERROR, msg)
             } finally {
                 _isBusy.value = false
             }
@@ -616,6 +798,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 )
                 val beforeStr = DocumentStorageManager.formatBytes(result.originalBytes)
                 val afterStr = DocumentStorageManager.formatBytes(result.compressedBytes)
+                emitIsland(TopIslandKind.EXPORTED, "Compressed to $afterStr")
                 _successEvent.value = SuccessEvent(
                     title = "Successful",
                     message = "Compressed PDF from $beforeStr to $afterStr.",
@@ -623,7 +806,9 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 )
                 onDone(id)
             } catch (e: Exception) {
-                _statusMessage.value = "Compression failed: ${e.localizedMessage}"
+                val msg = "Compression failed: ${e.localizedMessage}"
+                _lastError.value = msg
+                emitIsland(TopIslandKind.ERROR, msg)
             } finally {
                 _isBusy.value = false
             }
@@ -648,13 +833,16 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     )
                     if (firstId == null) firstId = id
                 }
+                emitIsland(TopIslandKind.EXPORTED, "Exported ${files.size} ${type.label} image(s)")
                 _successEvent.value = SuccessEvent(
                     title = "Successful",
                     message = "Exported ${files.size} ${type.label} image(s) to your library.",
                     documentId = firstId
                 )
             } catch (e: Exception) {
-                _statusMessage.value = "PDF conversion failed: ${e.localizedMessage}"
+                val msg = "PDF conversion failed: ${e.localizedMessage}"
+                _lastError.value = msg
+                emitIsland(TopIslandKind.ERROR, msg)
             } finally {
                 _isBusy.value = false
             }
@@ -664,6 +852,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     // --- OCR ---
     fun runOcrForDocument(doc: DocumentEntity, languageCode: String = preferences.value.ocrLanguageCode) {
         viewModelScope.launch {
+            emitIsland(TopIslandKind.OCR_RUNNING, "Extracting OCR text")
             _ocrState.value = OcrUiState(
                 documentId = doc.id,
                 isRunning = true,
@@ -684,17 +873,20 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     languageCode = result.languageCode,
                     pagesProcessed = result.pageCountProcessed
                 )
-                if (result.text.isBlank()) {
-                    _statusMessage.value = "OCR finished: no readable Latin text detected."
-                }
+                emitIsland(
+                    TopIslandKind.SAVED,
+                    if (result.text.isBlank()) "OCR done (no text found)" else "OCR extracted"
+                )
             } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "OCR failed"
                 _ocrState.value = OcrUiState(
                     documentId = doc.id,
                     isRunning = false,
                     extractedText = doc.ocrText,
                     languageCode = languageCode,
-                    error = e.localizedMessage ?: "OCR failed"
+                    error = msg
                 )
+                emitIsland(TopIslandKind.ERROR, msg)
             }
         }
     }
@@ -703,13 +895,13 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         _ocrState.value = _ocrState.value.copy(extractedText = editedText)
         viewModelScope.launch {
             repository.updateOcrText(docId, editedText, languageCode)
-            _statusMessage.value = "Extracted OCR text saved to search index"
+            emitIsland(TopIslandKind.SAVED, "OCR text saved")
         }
     }
 
     fun exportOcrAsTxt(docName: String, text: String) {
         if (text.isBlank()) {
-            _statusMessage.value = "No text to export"
+            emitIsland(TopIslandKind.ERROR, "No text to export")
             return
         }
         viewModelScope.launch {
@@ -723,13 +915,16 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     pageCount = 1,
                     ocrText = text
                 )
+                emitIsland(TopIslandKind.EXPORTED, "Exported ${file.name}")
                 _successEvent.value = SuccessEvent(
                     title = "Successful",
-                    message = "Exported OCR text as ${file.name}.",
+                    message = "Exported text as ${file.name}.",
                     documentId = id
                 )
             } catch (e: Exception) {
-                _statusMessage.value = "TXT export failed: ${e.localizedMessage}"
+                val msg = "TXT export failed: ${e.localizedMessage}"
+                _lastError.value = msg
+                emitIsland(TopIslandKind.ERROR, msg)
             }
         }
     }
@@ -737,9 +932,11 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     // --- AI Document Assistant ---
     fun analyzeDocumentWithAi(doc: DocumentEntity) {
         viewModelScope.launch {
+            val prevChat = if (_aiState.value.selectedDocumentId == doc.id) _aiState.value.chatMessages else emptyList()
             _aiState.value = AiScreenState(
                 selectedDocumentId = doc.id,
-                isLoadingSummary = true
+                isLoadingSummary = true,
+                chatMessages = prevChat
             )
             try {
                 val summary = aiRepository.analyzeDocument(doc.name, doc.ocrText)
@@ -759,6 +956,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     fun askAiAboutDocument(doc: DocumentEntity, question: String) {
         val trimmed = question.trim()
         if (trimmed.isEmpty()) return
+        if (!_hasApiKey.value || !isOnline.value) return
         viewModelScope.launch {
             val userMsg = AiChatMessage(isUser = true, text = trimmed)
             val updatedHistory = _aiState.value.chatMessages + userMsg
@@ -774,10 +972,12 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     isAnswering = false
                 )
             } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Unable to reach AI service"
                 _aiState.value = _aiState.value.copy(
                     isAnswering = false,
-                    error = e.localizedMessage ?: "Unable to answer question"
+                    error = msg
                 )
+                emitIsland(TopIslandKind.ERROR, msg)
             }
         }
     }

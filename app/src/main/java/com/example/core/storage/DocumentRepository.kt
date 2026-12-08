@@ -148,6 +148,36 @@ class DocumentRepository(
         documentDao.updateOcrText(id, ocrText, language)
     }
 
+    /**
+     * Saves user-typed document edits.
+     * - For TXT files inside M-Scan's app-private storage, writes directly to disk after path confinement check.
+     * - For non-TXT documents, updates the searchable text/notes layer in Room.
+     */
+    suspend fun updateDocumentTextContent(id: Long, newText: String): Boolean {
+        val doc = documentDao.getDocumentById(id) ?: return false
+        val targetFile = File(doc.filePath)
+        val baseDir = storageManager.documentsDir.parentFile?.canonicalPath ?: return false
+        val targetCanonical = targetFile.canonicalPath
+        if (!targetCanonical.startsWith(baseDir + File.separator)) {
+            throw SecurityException("Write permission denied outside app document directory.")
+        }
+        if (doc.typeEnum == DocumentFileType.TXT) {
+            if (!targetFile.exists() || !targetFile.canWrite()) {
+                throw SecurityException("File is read-only. Grant write permission via the system file picker.")
+            }
+            targetFile.writeText(newText, Charsets.UTF_8)
+            documentDao.updateFileSizeAndOcrText(
+                id = id,
+                fileSizeBytes = targetFile.length(),
+                ocrText = newText
+            )
+            return true
+        } else {
+            documentDao.updateOcrText(id, newText, doc.ocrLanguage)
+            return true
+        }
+    }
+
     suspend fun moveToTrash(id: Long) {
         documentDao.softDelete(id)
     }
