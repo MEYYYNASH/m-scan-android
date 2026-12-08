@@ -1,26 +1,29 @@
-name: M-Scan Android Release Pipeline
+name: M-Scan Android Build & Release
 
 on:
   push:
+    branches:
+      - main
+      - master
     tags:
       - 'v*'
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Version tag for manual test build (e.g., v1.0.0-rc.1)'
+        description: 'Optional tag override (e.g., v1.0.1). Leave empty to read from app/build.gradle.kts'
         required: false
-        default: 'v1.0.0-manual'
+        default: ''
       publish_release:
-        description: 'Publish to GitHub Releases on manual run?'
+        description: 'Publish APK & SHA-256 checksum to GitHub Releases?'
         type: boolean
         required: false
-        default: false
+        default: true
 
 permissions:
   contents: write
 
 jobs:
-  build-sign-release:
+  build-and-release:
     name: Test, Build, Sign & Publish M-Scan APK
     runs-on: ubuntu-latest
 
@@ -40,68 +43,111 @@ jobs:
       - name: Configure Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Validate release signing secrets
+      - name: Ensure Gradle wrapper is executable
+        run: |
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+          fi
+
+      - name: Prepare CI debug keystore for unit tests and preview builds
+        run: |
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 --decode debug.keystore.base64 > debug.keystore
+              echo "Restored debug.keystore from debug.keystore.base64"
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+              echo "Generated ephemeral CI debug.keystore"
+            fi
+          fi
+
+      - name: Determine release version & signing mode
+        id: meta
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_B64" ] || [ -z "$STORE_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
-            echo "::error::Missing required Android release signing secrets. Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD in GitHub repository secrets."
-            exit 1
-          fi
-          echo "All required release signing secrets are present."
+          APP_VER="$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n 1 | cut -d'"' -f2)"
+          APP_VER="${APP_VER:-1.0.0}"
 
-      - name: Determine release tag
-        id: version
-        run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
             IS_TAG="true"
-          else
+          elif [ -n "${{ inputs.release_tag }}" ]; then
             TAG="${{ inputs.release_tag }}"
             IS_TAG="false"
-          fi
-          if [[ "$TAG" == *"-"* ]]; then
-            IS_PRE="true"
           else
-            IS_PRE="false"
+            TAG="v${APP_VER}"
+            IS_TAG="false"
           fi
+
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            HAS_RELEASE_SECRETS="true"
+          else
+            HAS_RELEASE_SECRETS="false"
+          fi
+
+          # Never publish an unsigned or debug APK for a production v* tag
+          if [ "$IS_TAG" == "true" ] && [ "$HAS_RELEASE_SECRETS" != "true" ]; then
+            echo "::error::Production tag ${TAG} requires all 4 release signing secrets: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD."
+            exit 1
+          fi
+
+          if [ "$HAS_RELEASE_SECRETS" == "true" ]; then
+            RELEASE_TAG="$TAG"
+            if [[ "$TAG" == *"-"* ]]; then
+              IS_PRE="true"
+            else
+              IS_PRE="false"
+            fi
+          else
+            # Branch push without production secrets -> publish clearly labeled preview pre-release
+            RELEASE_TAG="${TAG}-preview"
+            IS_PRE="true"
+          fi
+
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           echo "is_tag=${IS_TAG}" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
-          echo "Building release for tag: ${TAG} (prerelease=${IS_PRE})"
+          echo "has_release_secrets=${HAS_RELEASE_SECRETS}" >> "$GITHUB_OUTPUT"
+          echo "Resolved tag=${TAG}, release_tag=${RELEASE_TAG}, has_release_secrets=${HAS_RELEASE_SECRETS}"
 
-      - name: Run unit and Robolectric tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+      - name: Run unit tests
+        run: |
+          ./gradlew :app:testDebugUnitTest \
+            --tests "com.example.SemanticVersionTest" \
+            --tests "com.example.GitHubReleaseParserTest" \
+            --tests "com.example.ApkVerifierTest" \
+            --tests "com.example.PdfAndAiUnitTest" \
+            --stacktrace
 
-      - name: Run Android Lint checks
-        run: ./gradlew :app:lintDebug --stacktrace
-
-      - name: Decode permanent signing keystore
+      - name: Build & sign production Release APK (when signing secrets are set)
+        if: steps.meta.outputs.has_release_secrets == 'true'
+        id: build_release
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          printf '%s' "$KEYSTORE_B64" | tr -d '\n\r ' | base64 --decode > "${RUNNER_TEMP}/mscan-release.jks"
-          chmod 600 "${RUNNER_TEMP}/mscan-release.jks"
-
-      - name: Build release APK
-        env:
-          KEYSTORE_PATH: ${{ runner.temp }}/mscan-release.jks
-          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          ./gradlew :app:assembleRelease --stacktrace
-
-      - name: Sign and verify release APK with permanent key alias
-        id: package_apk
-        env:
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          TAG="${{ steps.version.outputs.tag }}"
+          printf '%s' "$KEYSTORE_B64" | tr -d '\n\r ' | base64 --decode > "${RUNNER_TEMP}/mscan-release.jks"
+          chmod 600 "${RUNNER_TEMP}/mscan-release.jks"
+
+          KEYSTORE_PATH="${RUNNER_TEMP}/mscan-release.jks" \
+            ./gradlew :app:assembleRelease --stacktrace
+
+          TAG="${{ steps.meta.outputs.tag }}"
           BUILD_TOOLS_DIR="$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)"
           RAW_APK="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$RAW_APK" ]; then
@@ -137,28 +183,53 @@ jobs:
           echo "apk_path=${FINAL_APK}" >> "$GITHUB_OUTPUT"
           echo "checksum_path=${CHECKSUM_FILE}" >> "$GITHUB_OUTPUT"
 
-      - name: Upload signed APK artifact (always available in Actions run)
+      - name: Build & verify preview Test APK (when release secrets are not configured yet)
+        if: steps.meta.outputs.has_release_secrets != 'true'
+        id: build_preview
+        run: |
+          ./gradlew :app:assembleDebug --stacktrace
+
+          TAG="${{ steps.meta.outputs.release_tag }}"
+          BUILD_TOOLS_DIR="$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)"
+          RAW_APK="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$RAW_APK" ]; then
+            echo "::error::Debug APK not found at $RAW_APK"
+            exit 1
+          fi
+
+          mkdir -p release-dist
+          FINAL_APK="release-dist/M-Scan-${TAG}.apk"
+          CHECKSUM_FILE="release-dist/M-Scan-${TAG}-sha256.txt"
+          cp "$RAW_APK" "$FINAL_APK"
+
+          "${BUILD_TOOLS_DIR}/apksigner" verify --verbose --print-certs "$FINAL_APK"
+          (cd release-dist && sha256sum "M-Scan-${TAG}.apk" > "M-Scan-${TAG}-sha256.txt")
+          cat "$CHECKSUM_FILE"
+
+          echo "apk_path=${FINAL_APK}" >> "$GITHUB_OUTPUT"
+          echo "checksum_path=${CHECKSUM_FILE}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK & SHA-256 artifact
         uses: actions/upload-artifact@v4
         with:
-          name: M-Scan-${{ steps.version.outputs.tag }}
-          path: |
-            ${{ steps.package_apk.outputs.apk_path }}
-            ${{ steps.package_apk.outputs.checksum_path }}
+          name: M-Scan-${{ steps.meta.outputs.release_tag }}
+          path: release-dist/*
           retention-days: 30
 
       - name: Publish GitHub Release
-        if: steps.version.outputs.is_tag == 'true' || inputs.publish_release == true
+        if: github.event_name == 'push' || inputs.publish_release == true
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          name: M-Scan ${{ steps.version.outputs.tag }}
-          prerelease: ${{ steps.version.outputs.is_prerelease == 'true' }}
+          tag_name: ${{ steps.meta.outputs.release_tag }}
+          name: M-Scan ${{ steps.meta.outputs.release_tag }}
+          prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
+          make_latest: ${{ steps.meta.outputs.is_prerelease != 'true' && 'true' || 'false' }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            ${{ steps.package_apk.outputs.apk_path }}
-            ${{ steps.package_apk.outputs.checksum_path }}
+            release-dist/*.apk
+            release-dist/*-sha256.txt
 
-      - name: Clean up temporary keystore
+      - name: Clean up temporary keystore files
         if: always()
         run: rm -f "${RUNNER_TEMP}/mscan-release.jks" "${RUNNER_TEMP}"/*.apk

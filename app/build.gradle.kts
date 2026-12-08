@@ -19,7 +19,7 @@ android {
     versionCode = 1
     versionName = "1.0.0"
 
-    buildConfigField("String", "GITHUB_OWNER", "\"meyastra\"")
+    buildConfigField("String", "GITHUB_OWNER", "\"MEYYYNASH\"")
     buildConfigField("String", "GITHUB_REPO", "\"m-scan-android\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

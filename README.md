@@ -5,7 +5,7 @@
 M-Scan is a native Kotlin + Jetpack Compose Android application for document scanning, on-device OCR text extraction, PDF creation and editing, local library management, and cryptographically verified GitHub Release updates.
 
 - **Package / Application ID:** `com.meyastra.mscan`
-- **Recommended GitHub Repository Name:** `m-scan-android` (e.g. `https://github.com/meyastra/m-scan-android`)
+- **GitHub Repository:** `https://github.com/MEYYYNASH/m-scan-android`
 - **Minimum Android Version:** Android 8.0 (API 26)
 
 ---
@@ -16,7 +16,7 @@ M-Scan is a native Kotlin + Jetpack Compose Android application for document sca
 2. **PDF Studio & Reader** — Pinch-to-zoom PDF reader, page thumbnails, full-screen view, Images-to-PDF, Text-to-PDF, Merge PDF, Split/Extract pages, Rotate/Reorder/Delete pages, touch-drawn E-Signature, Watermarks, Text Annotations, Page Numbers, Compress PDF, and PDF-to-Images export (with `%PDF-` + `PdfRenderer` validation on every export).
 3. **On-Device OCR (Google ML Kit)** — Offline Latin/English text recognition preserving paragraph blocks, editable text, TXT export, and full-text Room search indexing. Includes an honest language availability indicator (Khmer is not supported by Google ML Kit v2 and is transparently labeled as planned for Tesseract `khm.traineddata`).
 4. **Local File Manager & Global Search** — Room + DataStore local-first architecture, folders with live size/file stats, favorites, Trash with restore, grid/list layout, multi-select bulk actions, SAF import/export, and global search across file names, folders, and OCR text.
-5. **Verified In-App GitHub Release Updater** — Queries `GET https://api.github.com/repos/{OWNER}/{REPO}/releases/latest` directly inside the app (no browser redirect), parses semantic versions (`1.0.0`, `1.0.1`, `1.1.0`, `2.0.0`), downloads the `.apk` and `.sha256.txt` release assets, and verifies **all 4 security checks** before enabling **Install update**:
+5. **Verified In-App GitHub Release Updater** — Queries `GET https://api.github.com/repos/MEYYYNASH/m-scan-android/releases/latest` directly inside the app (no browser redirect), parses semantic versions (`1.0.0`, `1.0.1`, `1.1.0`, `2.0.0`), downloads the `.apk` and `.sha256.txt` release assets, and verifies **all 4 security checks** before enabling **Install update**:
    - File size matches GitHub Release metadata
    - SHA-256 digest matches release `.sha256.txt` checksum
    - APK package ID matches `com.meyastra.mscan`
@@ -28,16 +28,16 @@ M-Scan is a native Kotlin + Jetpack Compose Android application for document sca
 
 > **CRITICAL:** Generate ONE permanent upload/release keystore and back it up securely outside Git (e.g., encrypted password manager). **Never commit `.jks` files or passwords to Git.** If you lose or change your signing key, Android will refuse to install future APKs over existing installations.
 
-### 1. Create Your GitHub Repository
+### 1. Push to Your GitHub Repository
 
-Create a repository named **`m-scan-android`** (or update `GITHUB_OWNER` and `GITHUB_REPO` in `app/build.gradle.kts` and in M-Scan **Profile → App Updates → Configure**).
+Every push to `main` automatically runs `.github/workflows/android-release.yml`!
 
 ```bash
 git init
 git add .
 git commit -m "Initial M-Scan v1.0.0 release"
 git branch -M main
-git remote add origin https://github.com/<YOUR_GITHUB_USERNAME>/m-scan-android.git
+git remote add origin https://github.com/MEYYYNASH/m-scan-android.git
 git push -u origin main
 ```
 
