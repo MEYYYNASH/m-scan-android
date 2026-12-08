@@ -71,18 +71,53 @@ import com.example.ui.theme.MScanRadii
 import kotlinx.coroutines.delay
 
 /**
- * Clean calm editorial canvas backdrop (#F8FAFC Paper light / #111827 Ink dark).
+ * Atmospheric frosted-glass backdrop: silky Ink/Paper base wash with soft ambient
+ * light blooms so translucent glass cards visibly float with depth and clarity.
  */
 @Composable
 fun MScanGlassBackdrop(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val bg = MaterialTheme.colorScheme.background
+    val ext = LocalMScanColors.current
+    val bgTop = if (ext.isDark) Color(0xFF0A0F1D) else Color(0xFFF8FAFC)
+    val bgBottom = if (ext.isDark) Color(0xFF111827) else Color(0xFFEEF3FA)
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(bg),
+            .drawWithCache {
+                val baseWash = Brush.verticalGradient(
+                    colors = listOf(bgTop, bgBottom)
+                )
+                val primaryCenter = Offset(size.width * 0.14f, size.height * 0.12f)
+                val primaryRadius = (size.maxDimension * 0.58f).coerceAtLeast(1f)
+                val primaryBloom = Brush.radialGradient(
+                    colors = listOf(ext.orbPrimary, Color.Transparent),
+                    center = primaryCenter,
+                    radius = primaryRadius
+                )
+                val secondaryCenter = Offset(size.width * 0.88f, size.height * 0.20f)
+                val secondaryRadius = (size.maxDimension * 0.52f).coerceAtLeast(1f)
+                val secondaryBloom = Brush.radialGradient(
+                    colors = listOf(ext.orbSecondary, Color.Transparent),
+                    center = secondaryCenter,
+                    radius = secondaryRadius
+                )
+                val tertiaryCenter = Offset(size.width * 0.48f, size.height * 0.84f)
+                val tertiaryRadius = (size.maxDimension * 0.62f).coerceAtLeast(1f)
+                val tertiaryBloom = Brush.radialGradient(
+                    colors = listOf(ext.orbTertiary, Color.Transparent),
+                    center = tertiaryCenter,
+                    radius = tertiaryRadius
+                )
+                onDrawBehind {
+                    drawRect(baseWash)
+                    drawRect(primaryBloom)
+                    drawRect(secondaryBloom)
+                    drawRect(tertiaryBloom)
+                }
+            },
         content = content
     )
 }
@@ -104,7 +139,10 @@ fun MScanRouteBackdrop(
 }
 
 /**
- * Clean flat editorial container with 1dp hairline border and crisp Paper/Ink contrast.
+ * Architectural frosted-glass container featuring:
+ * - Translucent vertical glass fill gradient catching overhead ambient light
+ * - Directional top-left specular rim highlight fading toward the bottom-right edge
+ * - Soft ambient drop shadow when shadowElevation > 0.dp
  */
 @Composable
 fun GlassSurface(
@@ -119,16 +157,52 @@ fun GlassSurface(
 ) {
     val ext = LocalMScanColors.current
     val resolvedFill = fillColor ?: if (strong) ext.glassSurfaceStrong else ext.glassSurface
-    val resolvedBorder = borderColor ?: ext.glassBorder
-    val borderStroke = remember(borderWidth, resolvedBorder) {
-        BorderStroke(borderWidth, resolvedBorder)
+    val topSheen = if (ext.isDark) {
+        Color(
+            red = (resolvedFill.red + 0.055f).coerceAtMost(1f),
+            green = (resolvedFill.green + 0.065f).coerceAtMost(1f),
+            blue = (resolvedFill.blue + 0.085f).coerceAtMost(1f),
+            alpha = (resolvedFill.alpha + 0.08f).coerceAtMost(1f)
+        )
+    } else {
+        Color(
+            red = (resolvedFill.red + 0.04f).coerceAtMost(1f),
+            green = (resolvedFill.green + 0.04f).coerceAtMost(1f),
+            blue = (resolvedFill.blue + 0.04f).coerceAtMost(1f),
+            alpha = (resolvedFill.alpha + 0.14f).coerceAtMost(0.98f)
+        )
+    }
+    val fillBrush = remember(resolvedFill, topSheen) {
+        Brush.verticalGradient(colors = listOf(topSheen, resolvedFill))
+    }
+
+    val baseEdge = borderColor ?: ext.glassBorder
+    val leadingEdge = borderColor?.copy(alpha = (borderColor.alpha + 0.26f).coerceAtMost(1f))
+        ?: ext.glassTopHighlight
+    val trailingEdge = baseEdge.copy(alpha = (baseEdge.alpha * 0.55f).coerceAtLeast(0.08f))
+    val specularBorder = remember(leadingEdge, baseEdge, trailingEdge) {
+        Brush.linearGradient(
+            colors = listOf(leadingEdge, baseEdge, trailingEdge)
+        )
+    }
+
+    val shadowModifier = if (shadowElevation > 0.dp) {
+        Modifier.shadow(
+            elevation = shadowElevation,
+            shape = shape,
+            ambientColor = ext.glassShadow,
+            spotColor = ext.glassShadow
+        )
+    } else {
+        Modifier
     }
 
     Box(
         modifier = modifier
+            .then(shadowModifier)
             .clip(shape)
-            .background(color = resolvedFill, shape = shape)
-            .border(borderStroke, shape),
+            .background(brush = fillBrush, shape = shape)
+            .border(width = borderWidth, brush = specularBorder, shape = shape),
         content = content
     )
 }
@@ -319,43 +393,68 @@ fun GlassErrorCard(
     onFix: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ext = LocalMScanColors.current
+    val errColor = MaterialTheme.colorScheme.error
+    val tintedFill = Color(
+        red = (ext.glassSurfaceStrong.red * 0.92f + errColor.red * 0.08f).coerceIn(0f, 1f),
+        green = (ext.glassSurfaceStrong.green * 0.92f + errColor.green * 0.08f).coerceIn(0f, 1f),
+        blue = (ext.glassSurfaceStrong.blue * 0.92f + errColor.blue * 0.08f).coerceIn(0f, 1f),
+        alpha = ext.glassSurfaceStrong.alpha
+    )
     GlassSurface(
         modifier = modifier.fillMaxWidth(),
         shape = MScanRadii.CardShape,
-        borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+        strong = true,
+        fillColor = tintedFill,
+        borderColor = errColor.copy(alpha = 0.42f),
+        borderWidth = 1.1.dp,
+        shadowElevation = 12.dp
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = MScanIcons.AlertCircle,
-                    contentDescription = "Error",
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(10.dp))
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(MScanRadii.SmallShape)
+                        .background(errColor.copy(alpha = 0.14f))
+                        .border(1.dp, errColor.copy(alpha = 0.28f), MScanRadii.SmallShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = MScanIcons.AlertCircle,
+                        contentDescription = "Error",
+                        tint = errColor,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
             Button(
                 onClick = onFix,
                 shape = MScanRadii.PillShape,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
+                    containerColor = ext.actionAccent,
+                    contentColor = ext.onActionAccent
                 ),
                 modifier = Modifier.height(48.dp)
             ) {
-                Text(fixLabel, style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = fixLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
             }
         }
     }

@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -394,7 +395,13 @@ fun MScanBottomIsland(
                                             .background(tabBg)
                                             .then(
                                                 if (isSelected) {
-                                                    Modifier.border(1.dp, ext.glassBorder, CircleShape)
+                                                    Modifier.border(
+                                                        1.dp,
+                                                        Brush.linearGradient(
+                                                            listOf(ext.glassTopHighlight, ext.glassBorder)
+                                                        ),
+                                                        CircleShape
+                                                    )
                                                 } else Modifier
                                             )
                                             .pressScale {
@@ -447,29 +454,33 @@ private fun IslandQuickActionTile(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalMScanColors.current
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
-            .background(ext.glassSurfaceStrong)
-            .border(1.dp, ext.glassBorder, RoundedCornerShape(22.dp))
-            .pressScale(onClick = onClick)
-            .padding(vertical = 14.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+    GlassSurface(
+        shape = RoundedCornerShape(22.dp),
+        strong = true,
+        shadowElevation = 6.dp,
+        modifier = modifier.pressScale(onClick = onClick)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 14.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }

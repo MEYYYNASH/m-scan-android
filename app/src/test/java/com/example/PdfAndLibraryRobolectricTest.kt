@@ -302,4 +302,54 @@ class PdfAndLibraryRobolectricTest {
         }
         assertTrue(vm.isLibraryLoaded.value)
     }
+
+    @Test
+    fun `AppCheckInitializer selects reCAPTCHA on physical device even with stale SDK secret and keeps Debug for harness extra`() {
+        val pKey = "test_persistence_key"
+        val debugPrefs = context.getSharedPreferences(
+            "com.google.firebase.appcheck.debug.store.$pKey",
+            Context.MODE_PRIVATE
+        )
+        val statePrefs = context.getSharedPreferences(
+            "com.meyastra.mscan.appcheck_state",
+            Context.MODE_PRIVATE
+        )
+        debugPrefs.edit().clear().commit()
+        statePrefs.edit().clear().commit()
+
+        // Simulate stale random UUID written by Firebase SDK on first run on a physical device
+        debugPrefs.edit()
+            .putString("com.google.firebase.appcheck.debug.DEBUG_SECRET", "unregistered-random-uuid")
+            .commit()
+
+        val physicalChoice = com.example.core.ai.resolveAndPrepareAppCheckProvider(
+            context = context,
+            persistenceKey = pKey,
+            intent = null,
+            isDebugBuild = true,
+            isEmulator = false,
+            siteKey = "6LcLGEIuAAAAAGicjZ_71qNOlhZYJutufWyNRybS"
+        )
+        assertEquals(com.example.core.ai.AppCheckProviderChoice.RECAPTCHA, physicalChoice)
+        assertFalse(debugPrefs.contains("com.google.firebase.appcheck.debug.DEBUG_SECRET"))
+
+        // Harness launches with Intent extra should persist synchronously and use Debug
+        val harnessIntent = android.content.Intent().putExtra(
+            "FIREBASE_APPCHECK_DEBUG_TOKEN",
+            "11111111-2222-3333-4444-555555555555"
+        )
+        val harnessChoice = com.example.core.ai.resolveAndPrepareAppCheckProvider(
+            context = context,
+            persistenceKey = pKey,
+            intent = harnessIntent,
+            isDebugBuild = true,
+            isEmulator = false,
+            siteKey = "6LcLGEIuAAAAAGicjZ_71qNOlhZYJutufWyNRybS"
+        )
+        assertEquals(com.example.core.ai.AppCheckProviderChoice.DEBUG, harnessChoice)
+        assertEquals(
+            "11111111-2222-3333-4444-555555555555",
+            debugPrefs.getString("com.google.firebase.appcheck.debug.DEBUG_SECRET", null)
+        )
+    }
 }

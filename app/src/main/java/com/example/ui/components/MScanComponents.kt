@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,7 +57,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -105,7 +109,8 @@ import kotlin.math.sin
 // Brand mark & wordmark live in MScanBrandMark.kt
 
 /**
- * Calm editorial folio summary card for Project Files and My Scans on Home.
+ * Signature smoked-glass obsidian folio summary card for Project Files and My Scans on Home,
+ * accented by a subtle Signal Orange folded-corner atmospheric glow and specular bevel.
  */
 @Composable
 fun GlassFolderSummaryCard(
@@ -115,19 +120,47 @@ fun GlassFolderSummaryCard(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalMScanColors.current
-    val cardBg = if (ext.isDark) Color(0xFF1E293B) else com.example.ui.theme.MScanInk
-    val cardBorder = if (ext.isDark) Color(0xFF334155) else Color(0xFF1F2937)
+    val baseTop = if (ext.isDark) Color(0xCC1E293E) else Color(0xED172133)
+    val baseBottom = if (ext.isDark) Color(0xBA111827) else Color(0xF00F172A)
+    val specularRim = remember(ext.isDark) {
+        Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = if (ext.isDark) 0.30f else 0.24f),
+                Color.White.copy(alpha = 0.10f),
+                Color.White.copy(alpha = 0.05f)
+            )
+        )
+    }
+    val cornerGlowTint = ext.actionAccent.copy(alpha = if (ext.isDark) 0.18f else 0.16f)
     val heroFg = com.example.ui.theme.MScanPaper
     val heroSubtleFg = com.example.ui.theme.MScanMutedDark
-    val heroChipBg = Color.White.copy(alpha = 0.10f)
+    val heroChipBg = Color.White.copy(alpha = 0.11f)
+    val heroChipBorder = Color.White.copy(alpha = 0.18f)
     val heroDivider = Color.White.copy(alpha = 0.12f)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .shadow(
+                elevation = 16.dp,
+                shape = MScanRadii.HeroShape,
+                ambientColor = ext.glassShadow,
+                spotColor = ext.glassShadow
+            )
             .clip(MScanRadii.HeroShape)
-            .background(cardBg)
-            .border(1.dp, cardBorder, MScanRadii.HeroShape)
+            .drawWithCache {
+                val folioBase = Brush.verticalGradient(colors = listOf(baseTop, baseBottom))
+                val cornerGlow = Brush.radialGradient(
+                    colors = listOf(cornerGlowTint, Color.Transparent),
+                    center = Offset(size.width * 0.94f, size.height * 0.06f),
+                    radius = (size.maxDimension * 0.62f).coerceAtLeast(1f)
+                )
+                onDrawBehind {
+                    drawRect(folioBase)
+                    drawRect(cornerGlow)
+                }
+            }
+            .border(1.dp, specularRim, MScanRadii.HeroShape)
     ) {
         Column(modifier = Modifier.padding(20.dp)) {
             if (folders.isEmpty()) {
@@ -143,13 +176,15 @@ fun GlassFolderSummaryCard(
                     )
                     Row(
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(MScanRadii.PillShape)
                             .background(heroChipBg)
+                            .border(1.dp, heroChipBorder, MScanRadii.PillShape)
                             .pressScale(onClick = onCreateFolderClick)
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
                             .testTag("home_add_folder_button"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(MScanIcons.Plus, "New folder", tint = heroFg, modifier = Modifier.size(15.dp))
                         Text("New", style = MaterialTheme.typography.labelMedium, color = heroFg)
@@ -181,6 +216,7 @@ fun GlassFolderSummaryCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clip(MScanRadii.SmallShape)
                             .pressScale { onFolderClick(folder) }
                             .padding(vertical = 4.dp),
@@ -190,7 +226,8 @@ fun GlassFolderSummaryCard(
                             modifier = Modifier
                                 .size(42.dp)
                                 .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                                .background(heroChipBg),
+                                .background(heroChipBg)
+                                .border(1.dp, heroChipBorder, androidx.compose.foundation.shape.RoundedCornerShape(14.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -229,13 +266,15 @@ fun GlassFolderSummaryCard(
                 ) {
                     Row(
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(MScanRadii.PillShape)
                             .background(heroChipBg)
+                            .border(1.dp, heroChipBorder, MScanRadii.PillShape)
                             .pressScale(onClick = onCreateFolderClick)
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
                             .testTag("home_add_folder_button"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(MScanIcons.Plus, "New folder", tint = heroFg, modifier = Modifier.size(14.dp))
                         Text("New folder", style = MaterialTheme.typography.labelMedium, color = heroFg)

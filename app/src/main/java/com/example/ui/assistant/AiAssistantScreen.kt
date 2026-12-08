@@ -87,10 +87,10 @@ fun AiAssistantScreen(
         mutableStateOf(initialDocumentId ?: activeDocs.firstOrNull()?.id)
     }
 
-    val headerGradient = remember(ext.selectedTint, ext.isDark) {
+    val headerGradient = remember(ext.actionAccent, ext.isDark) {
         Brush.verticalGradient(
             colors = listOf(
-                ext.selectedTint.copy(alpha = if (ext.isDark) 0.52f else 0.85f),
+                ext.actionAccent.copy(alpha = if (ext.isDark) 0.11f else 0.06f),
                 Color.Transparent
             )
         )
@@ -163,36 +163,39 @@ fun AiAssistantScreen(
             ) {
                 items(AiHubTab.entries, key = { it.name }) { tab ->
                     val selected = tab == activeTab
-                    Box(
+                    GlassSurface(
+                        shape = MScanRadii.PillShape,
+                        strong = !selected,
+                        fillColor = if (selected) ext.actionAccent else null,
+                        borderColor = if (selected) Color.White.copy(alpha = 0.25f) else null,
+                        shadowElevation = if (selected) 8.dp else 4.dp,
                         modifier = Modifier
                             .height(48.dp)
-                            .clip(MScanRadii.PillShape)
-                            .background(if (selected) ext.actionAccent else ext.glassSurfaceStrong)
-                            .border(
-                                1.dp,
-                                if (selected) Color.Transparent else ext.glassBorder,
-                                MScanRadii.PillShape
-                            )
                             .pressScale { activeTabName = tab.name }
-                            .padding(horizontal = 16.dp)
-                            .testTag(tab.testTag),
-                        contentAlignment = Alignment.Center
+                            .testTag(tab.testTag)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        Box(
+                            modifier = Modifier
+                                .height(48.dp)
+                                .padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.label,
-                                tint = if (selected) ext.onActionAccent else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = tab.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) ext.onActionAccent else MaterialTheme.colorScheme.onSurface
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label,
+                                    tint = if (selected) ext.onActionAccent else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) ext.onActionAccent else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                 }
