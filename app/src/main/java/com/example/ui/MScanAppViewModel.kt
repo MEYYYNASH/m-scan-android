@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.ai.AiChatMessage
+import com.example.core.ai.AiProgressMath
 import com.example.core.ai.AudioRecorderHelper
 import com.example.core.ai.DeepResearchClient
 import com.example.core.ai.DeepResearchUiState
@@ -52,6 +53,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,6 +67,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -108,6 +111,8 @@ data class ScannedPageDraft(
 data class AiScreenState(
     val selectedDocumentId: Long? = null,
     val isLoadingSummary: Boolean = false,
+    val progressFraction: Float = 0f,
+    val progressStage: String = "",
     val summary: DocumentAiSummary? = null,
     val chatMessages: List<AiChatMessage> = emptyList(),
     val streamingAnswer: String = "",
@@ -118,6 +123,8 @@ data class AiScreenState(
 data class UploadedFileAiState(
     val payload: UploadedDocumentPayload? = null,
     val isAnalyzing: Boolean = false,
+    val progressFraction: Float = 0f,
+    val progressStage: String = "",
     val analysis: UploadedFileAnalysis? = null,
     val chatMessages: List<AiChatMessage> = emptyList(),
     val streamingAnswer: String = "",
@@ -132,10 +139,13 @@ data class AudioTranscriptionUiState(
     val amplitude: Float = 0f,
     val elapsedSeconds: Int = 0,
     val isTranscribing: Boolean = false,
+    val transcribingProgress: Float = 0f,
+    val transcribingStage: String = "",
     val isLiveCaptioningChunk: Boolean = false,
     val transcriptText: String = "",
     val aiReplyPrompt: String = "",
     val aiReplyText: String = "",
+    val aiReplyProgress: Float = 0f,
     val isReplyingWithAi: Boolean = false,
     val aiReplyError: String? = null,
     val error: String? = null
@@ -144,6 +154,8 @@ data class AudioTranscriptionUiState(
 data class OcrUiState(
     val documentId: Long? = null,
     val isRunning: Boolean = false,
+    val progressFraction: Float = 0f,
+    val progressStage: String = "",
     val extractedText: String = "",
     val languageCode: String = "en",
     val pagesProcessed: Int = 0,
@@ -262,18 +274,22 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
 
     private val _ocrState = MutableStateFlow(OcrUiState())
     val ocrState: StateFlow<OcrUiState> = _ocrState.asStateFlow()
+    private var ocrJob: Job? = null
 
     private val _aiState = MutableStateFlow(AiScreenState())
     val aiState: StateFlow<AiScreenState> = _aiState.asStateFlow()
+    private var analyzeDocumentJob: Job? = null
 
     private val _uploadedFileAiState = MutableStateFlow(UploadedFileAiState())
     val uploadedFileAiState: StateFlow<UploadedFileAiState> = _uploadedFileAiState.asStateFlow()
+    private var analyzeUploadedFileJob: Job? = null
 
     val liveTranslationState: StateFlow<LiveTranslationUiState> = liveTranslationClient.state
 
     private val _audioTranscriptionState = MutableStateFlow(AudioTranscriptionUiState())
     val audioTranscriptionState: StateFlow<AudioTranscriptionUiState> = _audioTranscriptionState.asStateFlow()
     private var transcriptionMeterJob: Job? = null
+    private var transcriptionTaskJob: Job? = null
 
     private val _deepResearchState = MutableStateFlow(DeepResearchUiState())
     val deepResearchState: StateFlow<DeepResearchUiState> = _deepResearchState.asStateFlow()
@@ -325,6 +341,10 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         liveTranslationClient.release()
         transcriptionRecorder.cancelRecording()
         transcriptionMeterJob?.cancel()
+        transcriptionTaskJob?.cancel()
+        analyzeDocumentJob?.cancel()
+        analyzeUploadedFileJob?.cancel()
+        ocrJob?.cancel()
         deepResearchJob?.cancel()
         networkMonitor.unregister()
     }
@@ -1087,7 +1107,8 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun runOcrForDocument(doc: DocumentEntity, languageCode: String = preferences.value.ocrLanguageCode) {
-        viewModelScope.launch {
+        ocrJob?.cancel()
+        ocrJob = viewModelScope.launch {
             emitIsland(
                 TopIslandKind.OCR_RUNNING,
                 if (languageCode == "km") "Running Khmer AI Vision OCR" else "Extracting OCR text"
@@ -1095,9 +1116,21 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
             _ocrState.value = OcrUiState(
                 documentId = doc.id,
                 isRunning = true,
+                progressFraction = 0.08f,
+                progressStage = if (languageCode == "km") "Initializing Khmer AI Vision..." else "Initializing ML Kit OCR...",
                 extractedText = doc.ocrText,
                 languageCode = languageCode
             )
+            val tickerJob = launch {
+                while (isActive && _ocrState.value.isRunning) {
+                    delay(450)
+                    val cur = _ocrState.value
+                    val nextPct = AiProgressMath.asymptoticTick(cur.progressFraction, ceiling = 0.88f, stepRatio = 0.12f)
+                    if (nextPct > cur.progressFraction) {
+                        _ocrState.value = cur.copy(progressFraction = nextPct)
+                    }
+                }
+            }
             try {
                 val visionExtractor: (suspend (ByteArray) -> String)? = if (languageCode == "km") {
                     if (!isOnline.value) {
@@ -1111,7 +1144,19 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     file = File(doc.filePath),
                     isPdf = doc.typeEnum == DocumentFileType.PDF,
                     languageCode = languageCode,
-                    visionExtractor = visionExtractor
+                    visionExtractor = visionExtractor,
+                    onProgress = { pct, stage ->
+                        val cur = _ocrState.value
+                        _ocrState.value = cur.copy(
+                            progressFraction = maxOf(cur.progressFraction, AiProgressMath.clampFraction(pct)),
+                            progressStage = stage
+                        )
+                    }
+                )
+                tickerJob.cancel()
+                _ocrState.value = _ocrState.value.copy(
+                    progressFraction = 0.99f,
+                    progressStage = "Saving OCR history..."
                 )
                 repository.updateOcrText(
                     id = doc.id,
@@ -1124,6 +1169,8 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 _ocrState.value = OcrUiState(
                     documentId = doc.id,
                     isRunning = false,
+                    progressFraction = 1.0f,
+                    progressStage = "Complete",
                     extractedText = result.text,
                     languageCode = result.languageCode,
                     pagesProcessed = result.pageCountProcessed
@@ -1132,11 +1179,17 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     TopIslandKind.SAVED,
                     if (result.text.isBlank()) "OCR done (no text found)" else "OCR extracted"
                 )
+            } catch (e: CancellationException) {
+                tickerJob.cancel()
+                throw e
             } catch (e: Exception) {
+                tickerJob.cancel()
                 val msg = e.localizedMessage ?: "OCR failed"
                 _ocrState.value = OcrUiState(
                     documentId = doc.id,
                     isRunning = false,
+                    progressFraction = 0f,
+                    progressStage = "",
                     extractedText = doc.ocrText,
                     languageCode = languageCode,
                     error = msg
@@ -1253,28 +1306,58 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
 
     // --- AI Hub: Library Documents & Uploaded Office/PDF Files ---
     fun analyzeDocumentWithAi(doc: DocumentEntity) {
-        viewModelScope.launch {
+        analyzeDocumentJob?.cancel()
+        analyzeDocumentJob = viewModelScope.launch {
             val prevChat = if (_aiState.value.selectedDocumentId == doc.id) _aiState.value.chatMessages else emptyList()
             _aiState.value = AiScreenState(
                 selectedDocumentId = doc.id,
                 isLoadingSummary = true,
+                progressFraction = 0.08f,
+                progressStage = "Preparing ${doc.name}...",
                 chatMessages = prevChat
             )
+            val tickerJob = launch {
+                while (isActive && _aiState.value.isLoadingSummary) {
+                    delay(340)
+                    val cur = _aiState.value
+                    val nextPct = AiProgressMath.asymptoticTick(cur.progressFraction, ceiling = 0.88f, stepRatio = 0.13f)
+                    if (nextPct > cur.progressFraction) {
+                        _aiState.value = cur.copy(progressFraction = nextPct)
+                    }
+                }
+            }
             try {
                 val summary = if (!isOnline.value) {
+                    _aiState.value = _aiState.value.copy(
+                        progressFraction = 0.45f,
+                        progressStage = "Scanning document text offline..."
+                    )
                     com.example.core.ai.LocalPlaceholderAiRepository().analyzeDocument(doc.name, doc.ocrText)
                 } else {
-                    firebaseAiRepo.analyzeDocument(doc.name, doc.ocrText)
+                    firebaseAiRepo.analyzeDocument(doc.name, doc.ocrText) { pct, stage ->
+                        val cur = _aiState.value
+                        _aiState.value = cur.copy(
+                            progressFraction = maxOf(cur.progressFraction, AiProgressMath.clampFraction(pct)),
+                            progressStage = stage
+                        )
+                    }
                 }
+                tickerJob.cancel()
                 _aiState.value = _aiState.value.copy(
                     isLoadingSummary = false,
+                    progressFraction = 1.0f,
+                    progressStage = "Analysis complete",
                     summary = summary
                 )
             } catch (e: CancellationException) {
+                tickerJob.cancel()
                 throw e
             } catch (e: Exception) {
+                tickerJob.cancel()
                 _aiState.value = _aiState.value.copy(
                     isLoadingSummary = false,
+                    progressFraction = 0f,
+                    progressStage = "",
                     error = e.localizedMessage ?: "AI analysis failed"
                 )
             }
@@ -1329,25 +1412,64 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
             )
             return
         }
-        viewModelScope.launch {
-            _uploadedFileAiState.value = UploadedFileAiState(isAnalyzing = true)
+        analyzeUploadedFileJob?.cancel()
+        analyzeUploadedFileJob = viewModelScope.launch {
+            _uploadedFileAiState.value = UploadedFileAiState(
+                isAnalyzing = true,
+                progressFraction = 0.06f,
+                progressStage = "Opening selected file..."
+            )
             emitIsland(TopIslandKind.OCR_RUNNING, "Analyzing uploaded file")
+            val tickerJob = launch {
+                while (isActive && _uploadedFileAiState.value.isAnalyzing) {
+                    delay(350)
+                    val cur = _uploadedFileAiState.value
+                    val nextPct = AiProgressMath.asymptoticTick(cur.progressFraction, ceiling = 0.89f, stepRatio = 0.12f)
+                    if (nextPct > cur.progressFraction) {
+                        _uploadedFileAiState.value = cur.copy(progressFraction = nextPct)
+                    }
+                }
+            }
             try {
-                val payload = OfficeFileExtractor.loadFromUri(getApplication(), uri)
-                _uploadedFileAiState.value = UploadedFileAiState(payload = payload, isAnalyzing = true)
-                val analysis = firebaseAiRepo.analyzeUploadedFile(payload)
+                val payload = OfficeFileExtractor.loadFromUri(getApplication(), uri) { pct, stage ->
+                    val cur = _uploadedFileAiState.value
+                    _uploadedFileAiState.value = cur.copy(
+                        progressFraction = maxOf(cur.progressFraction, AiProgressMath.clampFraction(pct)),
+                        progressStage = stage
+                    )
+                }
+                _uploadedFileAiState.value = _uploadedFileAiState.value.copy(
+                    payload = payload,
+                    isAnalyzing = true,
+                    progressFraction = maxOf(_uploadedFileAiState.value.progressFraction, 0.38f),
+                    progressStage = "Preparing ${payload.fileName} for Gemini AI..."
+                )
+                val analysis = firebaseAiRepo.analyzeUploadedFile(payload) { pct, stage ->
+                    val cur = _uploadedFileAiState.value
+                    _uploadedFileAiState.value = cur.copy(
+                        progressFraction = maxOf(cur.progressFraction, AiProgressMath.clampFraction(pct)),
+                        progressStage = stage
+                    )
+                }
+                tickerJob.cancel()
                 _uploadedFileAiState.value = UploadedFileAiState(
                     payload = payload,
                     isAnalyzing = false,
+                    progressFraction = 1.0f,
+                    progressStage = "Analysis complete",
                     analysis = analysis
                 )
                 emitIsland(TopIslandKind.SAVED, "Analyzed ${payload.fileName}")
             } catch (e: CancellationException) {
+                tickerJob.cancel()
                 throw e
             } catch (e: Exception) {
+                tickerJob.cancel()
                 val msg = e.localizedMessage ?: "Failed to analyze selected file."
                 _uploadedFileAiState.value = _uploadedFileAiState.value.copy(
                     isAnalyzing = false,
+                    progressFraction = 0f,
+                    progressStage = "",
                     error = msg
                 )
                 emitIsland(TopIslandKind.ERROR, msg)
@@ -1397,6 +1519,8 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearUploadedFileAnalysis() {
+        analyzeUploadedFileJob?.cancel()
+        analyzeUploadedFileJob = null
         _uploadedFileAiState.value = UploadedFileAiState()
     }
 
@@ -1513,21 +1637,37 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
 
     fun stopAndTranscribeAudioRecording() {
         if (!_audioTranscriptionState.value.isRecording) return
-        viewModelScope.launch {
+        transcriptionTaskJob?.cancel()
+        transcriptionTaskJob = viewModelScope.launch {
             transcriptionMeterJob?.cancel()
             _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                 isRecording = false,
                 amplitude = 0f,
                 isTranscribing = true,
+                transcribingProgress = 0.20f,
+                transcribingStage = "Finalizing live audio segments...",
                 error = null
             )
             emitIsland(TopIslandKind.OCR_RUNNING, "Finalizing live captions")
+            val tickerJob = launch {
+                while (isActive && _audioTranscriptionState.value.isTranscribing) {
+                    delay(350)
+                    val cur = _audioTranscriptionState.value
+                    val nextPct = AiProgressMath.asymptoticTick(cur.transcribingProgress, ceiling = 0.90f, stepRatio = 0.13f)
+                    if (nextPct > cur.transcribingProgress) {
+                        _audioTranscriptionState.value = cur.copy(transcribingProgress = nextPct)
+                    }
+                }
+            }
             try {
                 transcriptionRecorder.awaitLiveSegmentsDrain()
                 val currentLive = _audioTranscriptionState.value.transcriptText.trim()
                 if (currentLive.isNotBlank()) {
+                    tickerJob.cancel()
                     _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                         isTranscribing = false,
+                        transcribingProgress = 1.0f,
+                        transcribingStage = "Live captions ready",
                         isLiveCaptioningChunk = false,
                         transcriptText = currentLive
                     )
@@ -1535,30 +1675,48 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     return@launch
                 }
 
+                _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                    transcribingProgress = maxOf(_audioTranscriptionState.value.transcribingProgress, 0.30f),
+                    transcribingStage = "Encoding recorded audio..."
+                )
                 val wavBytes = transcriptionRecorder.getFullRecordedWavOrNull()
                     ?: throw IllegalStateException("No speech was detected in the recording.")
                 val transcript = firebaseAiRepo.transcribeAudioStreaming(
                     audioBytes = wavBytes,
                     mimeType = "audio/wav",
                     languageHint = _audioTranscriptionState.value.languageHint,
+                    onProgress = { pct, stage ->
+                        val cur = _audioTranscriptionState.value
+                        _audioTranscriptionState.value = cur.copy(
+                            transcribingProgress = maxOf(cur.transcribingProgress, AiProgressMath.clampFraction(pct)),
+                            transcribingStage = stage
+                        )
+                    },
                     onChunk = { partial ->
                         _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                             transcriptText = partial
                         )
                     }
                 )
+                tickerJob.cancel()
                 _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                     isTranscribing = false,
+                    transcribingProgress = 1.0f,
+                    transcribingStage = "Transcription complete",
                     isLiveCaptioningChunk = false,
                     transcriptText = transcript
                 )
                 emitIsland(TopIslandKind.SAVED, "Audio transcribed")
             } catch (e: CancellationException) {
+                tickerJob.cancel()
                 throw e
             } catch (e: Exception) {
+                tickerJob.cancel()
                 val msg = e.localizedMessage ?: "Audio transcription failed."
                 _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                     isTranscribing = false,
+                    transcribingProgress = 0f,
+                    transcribingStage = "",
                     isLiveCaptioningChunk = false,
                     error = msg
                 )
@@ -1574,42 +1732,72 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
             )
             return
         }
-        viewModelScope.launch {
+        transcriptionTaskJob?.cancel()
+        transcriptionTaskJob = viewModelScope.launch {
             _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                 isRecording = false,
                 isTranscribing = true,
+                transcribingProgress = 0.12f,
+                transcribingStage = "Loading audio file...",
                 transcriptText = "",
                 aiReplyText = "",
+                aiReplyProgress = 0f,
                 aiReplyError = null,
                 error = null
             )
             emitIsland(TopIslandKind.OCR_RUNNING, "Transcribing audio file")
+            val tickerJob = launch {
+                while (isActive && _audioTranscriptionState.value.isTranscribing) {
+                    delay(350)
+                    val cur = _audioTranscriptionState.value
+                    val nextPct = AiProgressMath.asymptoticTick(cur.transcribingProgress, ceiling = 0.90f, stepRatio = 0.12f)
+                    if (nextPct > cur.transcribingProgress) {
+                        _audioTranscriptionState.value = cur.copy(transcribingProgress = nextPct)
+                    }
+                }
+            }
             try {
                 val payload = AudioRecorderHelper.loadAudioFromUri(getApplication(), uri)
                 _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
-                    sourceLabel = payload.fileName
+                    sourceLabel = payload.fileName,
+                    transcribingProgress = maxOf(_audioTranscriptionState.value.transcribingProgress, 0.28f),
+                    transcribingStage = "Preparing ${payload.fileName}..."
                 )
                 val transcript = firebaseAiRepo.transcribeAudioStreaming(
                     audioBytes = payload.bytes,
                     mimeType = payload.mimeType,
                     languageHint = _audioTranscriptionState.value.languageHint,
+                    onProgress = { pct, stage ->
+                        val cur = _audioTranscriptionState.value
+                        _audioTranscriptionState.value = cur.copy(
+                            transcribingProgress = maxOf(cur.transcribingProgress, AiProgressMath.clampFraction(pct)),
+                            transcribingStage = stage
+                        )
+                    },
                     onChunk = { partial ->
                         _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                             transcriptText = partial
                         )
                     }
                 )
+                tickerJob.cancel()
                 _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                     isTranscribing = false,
+                    transcribingProgress = 1.0f,
+                    transcribingStage = "Transcription complete",
                     transcriptText = transcript
                 )
                 emitIsland(TopIslandKind.SAVED, "Transcribed ${payload.fileName}")
             } catch (e: CancellationException) {
+                tickerJob.cancel()
                 throw e
             } catch (e: Exception) {
+                tickerJob.cancel()
                 val msg = e.localizedMessage ?: "Unable to transcribe audio file."
                 _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                     isTranscribing = false,
+                    transcribingProgress = 0f,
+                    transcribingStage = "",
                     error = msg
                 )
                 emitIsland(TopIslandKind.ERROR, msg)
@@ -1631,30 +1819,54 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
             _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                 aiReplyPrompt = trimmedPrompt,
                 aiReplyText = "",
+                aiReplyProgress = 0.14f,
                 isReplyingWithAi = true,
                 aiReplyError = null
             )
+            val tickerJob = launch {
+                while (isActive && _audioTranscriptionState.value.isReplyingWithAi) {
+                    delay(320)
+                    val cur = _audioTranscriptionState.value
+                    val nextPct = AiProgressMath.asymptoticTick(cur.aiReplyProgress, ceiling = 0.90f, stepRatio = 0.14f)
+                    if (nextPct > cur.aiReplyProgress) {
+                        _audioTranscriptionState.value = cur.copy(aiReplyProgress = nextPct)
+                    }
+                }
+            }
             try {
                 val reply = firebaseAiRepo.replyToTranscriptStreaming(
                     transcriptText = transcript,
                     instruction = trimmedPrompt,
                     languageHint = _audioTranscriptionState.value.languageHint,
                     onChunk = { partial ->
-                        _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
-                            aiReplyText = partial
+                        val cur = _audioTranscriptionState.value
+                        val pct = AiProgressMath.streamProgress(
+                            base = 0.34f,
+                            maxCap = 0.95f,
+                            charsReceived = partial.length,
+                            expectedChars = 700
+                        )
+                        _audioTranscriptionState.value = cur.copy(
+                            aiReplyText = partial,
+                            aiReplyProgress = maxOf(cur.aiReplyProgress, pct)
                         )
                     }
                 )
+                tickerJob.cancel()
                 _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                     aiReplyText = reply,
+                    aiReplyProgress = 1.0f,
                     isReplyingWithAi = false
                 )
             } catch (ce: CancellationException) {
+                tickerJob.cancel()
                 throw ce
             } catch (e: Exception) {
+                tickerJob.cancel()
                 val msg = e.localizedMessage ?: "AI reply failed."
                 _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                     isReplyingWithAi = false,
+                    aiReplyProgress = 0f,
                     aiReplyError = msg
                 )
                 emitIsland(TopIslandKind.ERROR, msg)
@@ -1666,6 +1878,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
             aiReplyPrompt = "",
             aiReplyText = "",
+            aiReplyProgress = 0f,
             aiReplyError = null
         )
     }
@@ -1683,6 +1896,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         val apiKey = apiKeyStore.getApiKey()
         deepResearchJob?.cancel()
         deepResearchJob = viewModelScope.launch {
+            val startMs = System.currentTimeMillis()
             _deepResearchState.value = DeepResearchUiState(
                 query = trimmed,
                 isRunning = true,
@@ -1692,39 +1906,60 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 } else {
                     "Starting Deep Research..."
                 },
-                elapsedSeconds = 0
+                elapsedSeconds = 0,
+                progressFraction = 0.08f
             )
             emitIsland(TopIslandKind.OCR_RUNNING, "Running Deep Research")
+            val tickerJob = launch {
+                while (isActive && _deepResearchState.value.isRunning) {
+                    delay(500)
+                    val cur = _deepResearchState.value
+                    val liveElapsed = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
+                    val nextPct = AiProgressMath.asymptoticTick(cur.progressFraction, ceiling = 0.88f, stepRatio = 0.08f)
+                    _deepResearchState.value = cur.copy(
+                        elapsedSeconds = maxOf(cur.elapsedSeconds, liveElapsed),
+                        progressFraction = maxOf(cur.progressFraction, nextPct)
+                    )
+                }
+            }
             try {
                 val result = deepResearchClient.runResearch(
                     apiKey = apiKey,
                     query = trimmed,
-                    onProgress = { phaseIdx, label, elapsed ->
-                        _deepResearchState.value = _deepResearchState.value.copy(
-                            phaseIndex = phaseIdx,
+                    onProgress = { phaseIdx, label, elapsed, pct ->
+                        val cur = _deepResearchState.value
+                        _deepResearchState.value = cur.copy(
+                            phaseIndex = maxOf(cur.phaseIndex, phaseIdx),
                             phaseLabel = label,
-                            elapsedSeconds = elapsed
+                            elapsedSeconds = maxOf(cur.elapsedSeconds, elapsed),
+                            progressFraction = maxOf(cur.progressFraction, AiProgressMath.clampFraction(pct))
                         )
                     }
                 )
+                tickerJob.cancel()
                 _deepResearchState.value = _deepResearchState.value.copy(
                     isRunning = false,
                     phaseIndex = 3,
                     phaseLabel = "Completed in ${result.durationSeconds}s",
+                    progressFraction = 1.0f,
                     result = result,
                     error = null
                 )
                 emitIsland(TopIslandKind.SAVED, "Deep Research complete")
             } catch (e: CancellationException) {
+                tickerJob.cancel()
                 _deepResearchState.value = _deepResearchState.value.copy(
                     isRunning = false,
+                    progressFraction = 0f,
                     phaseLabel = "Cancelled"
                 )
                 throw e
             } catch (e: Exception) {
+                tickerJob.cancel()
                 val msg = e.localizedMessage ?: "Deep Research failed."
                 _deepResearchState.value = _deepResearchState.value.copy(
                     isRunning = false,
+                    progressFraction = 0f,
                     error = msg
                 )
                 emitIsland(TopIslandKind.ERROR, msg)
@@ -1737,6 +1972,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         deepResearchJob = null
         _deepResearchState.value = _deepResearchState.value.copy(
             isRunning = false,
+            progressFraction = 0f,
             phaseLabel = "Cancelled"
         )
         emitIsland(TopIslandKind.SAVED, "Deep Research cancelled")

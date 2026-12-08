@@ -2,6 +2,8 @@ package com.example.ui.assistant
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -23,11 +25,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -46,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.ai.AiProgressMath
 import com.example.ui.MScanAppViewModel
 import com.example.ui.components.GlassEmptyState
 import com.example.ui.components.GlassErrorCard
@@ -53,6 +58,7 @@ import com.example.ui.components.GlassSurface
 import com.example.ui.components.MScanIcons
 import com.example.ui.components.pressScale
 import com.example.ui.theme.LocalMScanColors
+import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MScanRadii
 
 private val RESEARCH_STEPS = listOf(
@@ -215,12 +221,22 @@ fun DeepResearchTab(
         // Live progress timeline while running
         if (state.isRunning) {
             item(key = "research_progress_timeline") {
+                val reducedMotion = LocalReducedMotion.current
+                val animatedFraction by animateFloatAsState(
+                    targetValue = AiProgressMath.clampFraction(state.progressFraction),
+                    animationSpec = if (reducedMotion) tween(0) else tween(240),
+                    label = "research_progress_fraction"
+                )
+                val percentInt = AiProgressMath.toPercent(animatedFraction)
                 GlassSurface(
                     shape = MScanRadii.CardShape,
-                    strong = false,
+                    strong = true,
                     borderColor = ext.actionAccent.copy(alpha = 0.50f),
                     borderWidth = 1.2.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    shadowElevation = 10.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("research_progress_card")
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),
@@ -232,28 +248,70 @@ fun DeepResearchTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
+                                modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.2.dp,
-                                    color = ext.actionAccent
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(MScanRadii.SmallShape)
+                                        .background(ext.selectedTint),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = MScanIcons.Globe,
+                                        contentDescription = null,
+                                        tint = ext.onSelectedTint,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                                 Text(
-                                    text = "Autonomous research in progress",
-                                    style = MaterialTheme.typography.titleSmall
+                                    text = "Autonomous research",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
                                 )
                             }
-                            Text(
-                                text = "${state.elapsedSeconds}s",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = ext.actionAccent
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "${state.elapsedSeconds}s",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Surface(
+                                    shape = MScanRadii.PillShape,
+                                    color = ext.actionAccent
+                                ) {
+                                    Text(
+                                        text = "$percentInt%",
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = ext.onActionAccent,
+                                        modifier = Modifier
+                                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                                            .testTag("research_progress_percent")
+                                    )
+                                }
+                            }
                         }
 
+                        LinearProgressIndicator(
+                            progress = { animatedFraction },
+                            color = ext.actionAccent,
+                            trackColor = ext.glassEdge,
+                            strokeCap = StrokeCap.Round,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(9.dp)
+                                .clip(MScanRadii.PillShape)
+                        )
+
                         Text(
-                            text = state.phaseLabel,
+                            text = state.phaseLabel.ifBlank { "Analyzing sources..." },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

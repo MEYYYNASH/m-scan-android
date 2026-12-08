@@ -51,10 +51,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.ai.AiProgressMath
 import com.example.core.database.DocumentFileType
 import com.example.core.scanner.OcrAvailabilityStatus
 import com.example.core.scanner.OcrLanguageCatalog
 import com.example.ui.MScanAppViewModel
+import com.example.ui.components.GlassAiProgressCard
 import com.example.ui.components.GlassErrorCard
 import com.example.ui.components.GlassSurface
 import com.example.ui.components.MScanIcons
@@ -278,13 +280,10 @@ fun OcrScreen(
                         .testTag("ocr_extract_button")
                 ) {
                     if (ocrState.isRunning) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = ext.onActionAccent
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text("Extracting text...")
+                        val ocrPct = AiProgressMath.toPercent(ocrState.progressFraction)
+                        Icon(MScanIcons.OcrText, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Extracting text ($ocrPct%)...")
                     } else {
                         Icon(MScanIcons.OcrText, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
@@ -296,6 +295,18 @@ fun OcrScreen(
                             }
                         )
                     }
+                }
+            }
+
+            if (ocrState.isRunning) {
+                item(key = "ocr_progress_card") {
+                    GlassAiProgressCard(
+                        title = if (ocrState.languageCode == "km") "Khmer AI Vision OCR" else "Extracting document text",
+                        progressFraction = ocrState.progressFraction,
+                        stageLabel = ocrState.progressStage.ifBlank { "Processing pages..." },
+                        icon = MScanIcons.OcrText,
+                        testTagPrefix = "ocr_progress"
+                    )
                 }
             }
 

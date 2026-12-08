@@ -28,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -43,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -51,7 +53,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.ai.AiProgressMath
 import com.example.ui.MScanAppViewModel
+import com.example.ui.components.GlassAiProgressCard
 import com.example.ui.components.GlassEmptyState
 import com.example.ui.components.GlassErrorCard
 import com.example.ui.components.GlassSurface
@@ -236,21 +240,13 @@ fun TranscribeAudioTab(
                             }
                         }
                     } else if (state.isTranscribing) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.2.dp,
-                                color = ext.actionAccent
-                            )
-                            Text(
-                                text = "Transcribing ${state.sourceLabel.ifBlank { "audio" }}...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        val pct = AiProgressMath.toPercent(state.transcribingProgress)
+                        Text(
+                            text = "Processing ${state.sourceLabel.ifBlank { "audio" }} — $pct%",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = ext.actionAccent,
+                            modifier = Modifier.testTag("transcribe_progress_percent")
+                        )
                     } else {
                         Text(
                             text = "Live real-time captions from mic or upload an audio file (MP3, M4A, WAV, OGG)",
@@ -300,6 +296,18 @@ fun TranscribeAudioTab(
                         }
                     }
                 }
+            }
+        }
+
+        if (state.isTranscribing) {
+            item(key = "transcribe_progress_card") {
+                GlassAiProgressCard(
+                    title = state.sourceLabel.ifBlank { "Audio transcription" },
+                    progressFraction = state.transcribingProgress,
+                    stageLabel = state.transcribingStage.ifBlank { "Transcribing speech with Gemini AI..." },
+                    icon = MScanIcons.AudioWave,
+                    testTagPrefix = "ai_transcribe_progress"
+                )
             }
         }
 
@@ -554,6 +562,44 @@ fun TranscribeAudioTab(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error
                                 )
+                            }
+
+                            if (state.isReplyingWithAi) {
+                                val replyPct = AiProgressMath.toPercent(state.aiReplyProgress)
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (state.aiReplyText.isBlank()) "Generating AI reply..." else "Streaming AI reply...",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "$replyPct%",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = ext.actionAccent
+                                        )
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { AiProgressMath.clampFraction(state.aiReplyProgress) },
+                                        color = ext.actionAccent,
+                                        trackColor = ext.glassEdge,
+                                        strokeCap = StrokeCap.Round,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(7.dp)
+                                            .clip(MScanRadii.PillShape)
+                                    )
+                                }
                             }
 
                             if (state.aiReplyText.isNotBlank()) {

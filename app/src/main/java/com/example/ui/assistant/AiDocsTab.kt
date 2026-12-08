@@ -61,9 +61,9 @@ import com.example.core.ai.AiChatMessage
 import com.example.core.database.DocumentFileType
 import com.example.core.storage.DocumentStorageManager
 import com.example.ui.MScanAppViewModel
+import com.example.ui.components.GlassAiProgressCard
 import com.example.ui.components.GlassEmptyState
 import com.example.ui.components.GlassErrorCard
-import com.example.ui.components.GlassSkeletonCard
 import com.example.ui.components.GlassSurface
 import com.example.ui.components.MScanIcons
 import com.example.ui.components.pressScale
@@ -282,10 +282,13 @@ fun AiDocsTab(
             if (isUsingUploadedFile) {
                 item(key = "uploaded_analysis_card") {
                     if (uploadedState.isAnalyzing) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            GlassSkeletonCard(height = 110.dp)
-                            GlassSkeletonCard(height = 84.dp)
-                        }
+                        GlassAiProgressCard(
+                            title = uploadedState.payload?.fileName?.let { "Analyzing $it" } ?: "Analyzing uploaded file",
+                            progressFraction = uploadedState.progressFraction,
+                            stageLabel = uploadedState.progressStage.ifBlank { "Processing document with Gemini AI..." },
+                            icon = MScanIcons.Sparkle,
+                            testTagPrefix = "ai_uploaded_progress"
+                        )
                     } else {
                         val analysis = uploadedState.analysis
                         val payload = uploadedState.payload
@@ -413,10 +416,13 @@ fun AiDocsTab(
                             subtitle = "Tap Upload above to analyze any PDF, Word, Excel, or PowerPoint file with Gemini AI."
                         )
                     } else if (aiState.isLoadingSummary) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            GlassSkeletonCard(height = 110.dp)
-                            GlassSkeletonCard(height = 80.dp)
-                        }
+                        GlassAiProgressCard(
+                            title = "Analyzing ${selectedDoc.name}",
+                            progressFraction = aiState.progressFraction,
+                            stageLabel = aiState.progressStage.ifBlank { "Generating AI summary..." },
+                            icon = MScanIcons.Sparkle,
+                            testTagPrefix = "ai_doc_progress"
+                        )
                     } else {
                         val summary = aiState.summary
                         GlassSurface(

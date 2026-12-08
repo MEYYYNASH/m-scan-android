@@ -191,9 +191,17 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
     override suspend fun analyzeDocument(
         documentName: String,
         extractedText: String
+    ): DocumentAiSummary = analyzeDocument(documentName, extractedText) { _, _ -> }
+
+    suspend fun analyzeDocument(
+        documentName: String,
+        extractedText: String,
+        onProgress: (Float, String) -> Unit
     ): DocumentAiSummary {
+        onProgress(0.14f, "Preparing document text...")
         val cleanText = extractedText.trim()
         if (cleanText.isEmpty()) {
+            onProgress(1f, "Ready")
             return DocumentAiSummary(
                 documentType = "Scanned document",
                 clientOrParty = "Run OCR first",
@@ -215,6 +223,7 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             appendLine(cleanText.take(16_000))
         }
 
+        onProgress(0.28f, "Sending document to Gemini AI...")
         val jsonString = runWithFallback(
             primary = primarySummaryModel,
             fallback = fallbackSummaryModel
@@ -224,6 +233,13 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     buffer.append(delta)
+                    val pct = AiProgressMath.streamProgress(
+                        base = 0.44f,
+                        maxCap = 0.90f,
+                        charsReceived = buffer.length,
+                        expectedChars = 1100
+                    )
+                    onProgress(pct, "Generating summary & keywords...")
                 }
             }
             buffer.toString()
@@ -233,6 +249,7 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             throw IllegalStateException("AI returned an empty summary.")
         }
 
+        onProgress(0.95f, "Structuring insights...")
         val obj = JSONObject(jsonString)
         val keywords = jsonArrayToList(obj.optJSONArray("keywords"))
         val dates = jsonArrayToList(obj.optJSONArray("importantDates"))
@@ -312,7 +329,11 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
     /**
      * Analyzes an uploaded PDF, DOCX, XLSX, PPTX, TXT, CSV, or image using Firebase AI Logic.
      */
-    suspend fun analyzeUploadedFile(payload: UploadedDocumentPayload): UploadedFileAnalysis {
+    suspend fun analyzeUploadedFile(
+        payload: UploadedDocumentPayload,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): UploadedFileAnalysis {
+        onProgress(0.42f, "Sending ${payload.fileName} to Gemini AI...")
         val requestContent = buildFilePromptContent(
             payload = payload,
             instruction = buildString {
@@ -331,6 +352,13 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     buffer.append(delta)
+                    val pct = AiProgressMath.streamProgress(
+                        base = 0.52f,
+                        maxCap = 0.90f,
+                        charsReceived = buffer.length,
+                        expectedChars = 1500
+                    )
+                    onProgress(pct, "Analyzing takeaways & key figures...")
                 }
             }
             buffer.toString()
@@ -340,6 +368,7 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             throw IllegalStateException("AI returned an empty analysis for ${payload.fileName}.")
         }
 
+        onProgress(0.95f, "Formatting structured report...")
         val obj = JSONObject(jsonString)
         return UploadedFileAnalysis(
             fileName = payload.fileName,
@@ -401,6 +430,7 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
         audioBytes: ByteArray,
         mimeType: String,
         languageHint: String = "Khmer (ភាសាខ្មែរ) and English",
+        onProgress: (Float, String) -> Unit = { _, _ -> },
         onChunk: (String) -> Unit
     ): String {
         if (audioBytes.isEmpty()) {
@@ -410,6 +440,7 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             throw IllegalArgumentException("Audio file exceeds the 20 MB limit.")
         }
 
+        onProgress(0.32f, "Uploading audio to Gemini AI...")
         val prompt = content {
             inlineData(audioBytes, mimeType)
             text(
@@ -429,7 +460,15 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     accumulated.append(delta)
-                    onChunk(accumulated.toString())
+                    val partial = accumulated.toString()
+                    onChunk(partial)
+                    val pct = AiProgressMath.streamProgress(
+                        base = 0.40f,
+                        maxCap = 0.94f,
+                        charsReceived = partial.length,
+                        expectedChars = 900
+                    )
+                    onProgress(pct, "Transcribing speech...")
                 }
             }
             accumulated.toString().trim()
@@ -438,6 +477,7 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
         if (transcript.isBlank()) {
             throw IllegalStateException("No speech was detected in the audio.")
         }
+        onProgress(0.98f, "Finalizing transcript...")
         return transcript
     }
 
@@ -537,12 +577,12 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
      */
     suspend fun runGroundedResearch(
         query: String,
-        onProgress: (phaseIndex: Int, phaseLabel: String, elapsedSeconds: Int) -> Unit
+        onProgress: (phaseIndex: Int, phaseLabel: String, elapsedSeconds: Int, progressFraction: Float) -> Unit
     ): DeepResearchResult {
         val startMs = System.currentTimeMillis()
         fun elapsed() = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
 
-        onProgress(1, "Searching web sources & verifying facts...", elapsed())
+        onProgress(1, "Searching web sources & verifying facts...", elapsed(), 0.24f)
 
         val prompt = buildString {
             appendLine("You are M-Scan's research analyst. Conduct thorough, balanced research on the user's question.")
@@ -568,8 +608,20 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
                         reportBuffer.append(delta)
                         if (!movedToSynthesis && reportBuffer.length > 180) {
                             movedToSynthesis = true
-                            onProgress(2, "Synthesizing comprehensive report...", elapsed())
                         }
+                        val pct = AiProgressMath.streamProgress(
+                            base = 0.28f,
+                            maxCap = 0.93f,
+                            charsReceived = reportBuffer.length,
+                            expectedChars = 3200
+                        )
+                        val phaseIdx = if (movedToSynthesis) 2 else 1
+                        val label = if (movedToSynthesis) {
+                            "Synthesizing comprehensive report..."
+                        } else {
+                            "Searching web sources & verifying facts..."
+                        }
+                        onProgress(phaseIdx, label, elapsed(), pct)
                     }
                     chunk.candidates.forEach { candidate ->
                         candidate.groundingMetadata?.groundingChunks?.forEach { gChunk ->
@@ -595,7 +647,7 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
         } catch (e: Exception) {
             Log.w(TAG, "Google Search tool failed (${e.message}); falling back to standard Gemini synthesis", e)
             usedSearchGrounding = false
-            onProgress(2, "Synthesizing research brief...", elapsed())
+            onProgress(2, "Synthesizing research brief...", elapsed(), 0.45f)
             runResearchWithModels(primaryModel, fallbackModel)
         }
 
@@ -604,6 +656,7 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             throw IllegalStateException("Research returned an empty report. Please try again.")
         }
 
+        onProgress(2, "Collecting verified citations...", elapsed(), 0.96f)
         MARKDOWN_LINK_REGEX.findAll(reportText).forEach { match ->
             val title = match.groupValues[1].trim()
             val url = match.groupValues[2].trim()
@@ -618,7 +671,7 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             }
         }
 
-        onProgress(3, "Report ready", elapsed())
+        onProgress(3, "Report ready", elapsed(), 1.0f)
         return DeepResearchResult(
             interactionId = "firebase-${System.currentTimeMillis()}",
             query = query,

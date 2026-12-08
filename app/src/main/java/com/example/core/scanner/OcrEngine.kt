@@ -114,7 +114,8 @@ class OcrEngine {
         file: File,
         isPdf: Boolean,
         languageCode: String = "en",
-        visionExtractor: (suspend (ByteArray) -> String)? = null
+        visionExtractor: (suspend (ByteArray) -> String)? = null,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
     ): OcrExtractionResult =
         withContext(Dispatchers.IO) {
             if (!file.exists()) throw IllegalStateException("File not found for OCR.")
@@ -125,11 +126,21 @@ class OcrEngine {
             }
 
             if (!isPdf) {
+                onProgress(
+                    0.18f,
+                    if (languageCode == "km") "Preparing image for Khmer AI Vision..." else "Scanning image with ML Kit..."
+                )
                 val maxDim = if (languageCode == "km") 1800 else 2200
                 val bitmap = ImageProcessor.loadBitmapWithExif(file, maxDim = maxDim)
                     ?: throw IllegalStateException("Unable to decode image for OCR.")
                 try {
-                    return@withContext recognizeBitmap(bitmap, languageCode, visionExtractor)
+                    onProgress(
+                        0.38f,
+                        if (languageCode == "km") "Recognizing Khmer & English text..." else "Extracting text blocks..."
+                    )
+                    val res = recognizeBitmap(bitmap, languageCode, visionExtractor)
+                    onProgress(0.96f, "Finalizing text...")
+                    return@withContext res
                 } finally {
                     bitmap.recycle()
                 }
@@ -145,7 +156,22 @@ class OcrEngine {
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                 PdfRenderer(pfd).use { renderer ->
                     val limit = renderer.pageCount.coerceAtMost(pageLimit)
+                    onProgress(0.10f, "Preparing $limit PDF page(s)...")
                     for (idx in 0 until limit) {
+                        val beforePct = com.example.core.ai.AiProgressMath.pageProgress(
+                            pageIndexZeroBased = idx - 1,
+                            totalPages = limit,
+                            base = 0.12f,
+                            maxCap = 0.90f
+                        )
+                        onProgress(
+                            beforePct.coerceAtLeast(0.12f),
+                            if (languageCode == "km") {
+                                "Khmer AI Vision: page ${idx + 1} of $limit..."
+                            } else {
+                                "Extracting page ${idx + 1} of $limit..."
+                            }
+                        )
                         renderer.openPage(idx).use { page ->
                             val scale = 2.0f
                             val width = (page.width * scale).toInt().coerceIn(600, maxRenderWidth)
@@ -162,6 +188,13 @@ class OcrEngine {
                                     totalBlocks += res.blockCount
                                 }
                                 pagesDone++
+                                val afterPct = com.example.core.ai.AiProgressMath.pageProgress(
+                                    pageIndexZeroBased = idx,
+                                    totalPages = limit,
+                                    base = 0.14f,
+                                    maxCap = 0.94f
+                                )
+                                onProgress(afterPct, "Completed page $pagesDone of $limit")
                             } finally {
                                 bmp.recycle()
                             }
@@ -170,6 +203,7 @@ class OcrEngine {
                 }
             }
 
+            onProgress(0.98f, "Saving OCR result...")
             OcrExtractionResult(
                 text = combined.toString(),
                 blockCount = totalBlocks,

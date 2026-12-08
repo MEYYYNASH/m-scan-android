@@ -36,6 +36,7 @@ data class DeepResearchUiState(
     val phaseIndex: Int = 0,
     val phaseLabel: String = "",
     val elapsedSeconds: Int = 0,
+    val progressFraction: Float = 0f,
     val result: DeepResearchResult? = null,
     val error: String? = null
 )
@@ -66,7 +67,7 @@ class DeepResearchClient(
     suspend fun runResearch(
         apiKey: String?,
         query: String,
-        onProgress: (phaseIndex: Int, phaseLabel: String, elapsedSeconds: Int) -> Unit
+        onProgress: (phaseIndex: Int, phaseLabel: String, elapsedSeconds: Int, progressFraction: Float) -> Unit
     ): DeepResearchResult = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.orEmpty().trim()
         val cleanQuery = query.trim()
@@ -79,7 +80,7 @@ class DeepResearchClient(
 
         if (cleanKey.isNotEmpty()) {
             try {
-                onProgress(0, "Submitting research brief to Deep Research agent...", 0)
+                onProgress(0, "Submitting research brief to Deep Research agent...", 0, 0.10f)
                 val interactionId = startInteraction(cleanKey, cleanQuery)
                 Log.d(TAG, "Deep Research started: id=$interactionId")
 
@@ -92,7 +93,7 @@ class DeepResearchClient(
                     val poll = pollInteraction(cleanKey, interactionId)
                     when (poll.status.lowercase()) {
                         "completed", "succeeded", "done" -> {
-                            onProgress(3, "Report ready", elapsed)
+                            onProgress(3, "Report ready", elapsed, 1.0f)
                             if (poll.reportText.isBlank()) {
                                 throw IOException("Deep Research finished without returning report text.")
                             }
@@ -113,12 +114,24 @@ class DeepResearchClient(
                             throw IOException(err)
                         }
                         else -> {
-                            val (phaseIdx, label) = when {
-                                elapsed < 12 -> 1 to "Planning research queries & exploring web sources..."
-                                elapsed < 35 -> 2 to "Reading sources & cross-checking facts..."
-                                else -> 2 to "Synthesizing comprehensive cited report..."
+                            val (phaseIdx, label, pct) = when {
+                                elapsed < 12 -> Triple(
+                                    1,
+                                    "Planning research queries & exploring web sources...",
+                                    0.22f + (elapsed / 12f) * 0.24f
+                                )
+                                elapsed < 35 -> Triple(
+                                    2,
+                                    "Reading sources & cross-checking facts...",
+                                    0.46f + ((elapsed - 12f) / 23f) * 0.26f
+                                )
+                                else -> Triple(
+                                    2,
+                                    "Synthesizing comprehensive cited report...",
+                                    0.72f + (((elapsed - 35f) / 45f).coerceIn(0f, 1f)) * 0.18f
+                                )
                             }
-                            onProgress(phaseIdx, label, elapsed)
+                            onProgress(phaseIdx, label, elapsed, AiProgressMath.clampFraction(pct))
                         }
                     }
 
@@ -136,11 +149,11 @@ class DeepResearchClient(
         val repo = firebaseAiRepo
             ?: throw IllegalStateException("Search-Grounded Research repository is unavailable.")
 
-        onProgress(0, "Launching Search-Grounded Gemini research...", elapsedSec())
+        onProgress(0, "Launching Search-Grounded Gemini research...", elapsedSec(), 0.16f)
         return@withContext repo.runGroundedResearch(
             query = cleanQuery,
-            onProgress = { phaseIdx, label, repoElapsed ->
-                onProgress(phaseIdx, label, (elapsedSec().coerceAtLeast(repoElapsed)))
+            onProgress = { phaseIdx, label, repoElapsed, pct ->
+                onProgress(phaseIdx, label, elapsedSec().coerceAtLeast(repoElapsed), pct)
             }
         )
     }

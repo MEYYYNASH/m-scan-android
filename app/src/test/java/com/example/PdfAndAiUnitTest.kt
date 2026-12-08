@@ -70,4 +70,28 @@ class PdfAndAiUnitTest {
         assertTrue(summary.importantDates.contains("2026-12-20"))
         assertTrue(summary.namesAndOrganizations.any { it.contains("TechNova") })
     }
+
+    @Test
+    fun `AiProgressMath clamps percentages and advances monotonically for streams and pages`() {
+        assertEquals(0, com.example.core.ai.AiProgressMath.toPercent(-0.2f))
+        assertEquals(48, com.example.core.ai.AiProgressMath.toPercent(0.48f))
+        assertEquals("100%", com.example.core.ai.AiProgressMath.formatPercent(1.4f))
+
+        val pStart = com.example.core.ai.AiProgressMath.streamProgress(0.30f, 0.90f, charsReceived = 0)
+        val pMid = com.example.core.ai.AiProgressMath.streamProgress(0.30f, 0.90f, charsReceived = 600, expectedChars = 1200)
+        val pEnd = com.example.core.ai.AiProgressMath.streamProgress(0.30f, 0.90f, charsReceived = 3000, expectedChars = 1200)
+        assertEquals(0.30f, pStart, 0.001f)
+        assertTrue(pMid > pStart && pMid < 0.90f)
+        assertEquals(0.90f, pEnd, 0.001f)
+
+        val tick1 = com.example.core.ai.AiProgressMath.asymptoticTick(0.20f, ceiling = 0.88f)
+        val tickMax = com.example.core.ai.AiProgressMath.asymptoticTick(0.88f, ceiling = 0.88f)
+        assertTrue(tick1 > 0.20f && tick1 <= 0.88f)
+        assertEquals(0.88f, tickMax, 0.001f)
+
+        val page1 = com.example.core.ai.AiProgressMath.pageProgress(0, 4, base = 0.12f, maxCap = 0.92f)
+        val page4 = com.example.core.ai.AiProgressMath.pageProgress(3, 4, base = 0.12f, maxCap = 0.92f)
+        assertEquals(0.32f, page1, 0.001f)
+        assertEquals(0.92f, page4, 0.001f)
+    }
 }

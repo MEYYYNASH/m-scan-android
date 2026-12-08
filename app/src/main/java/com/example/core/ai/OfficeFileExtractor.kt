@@ -31,8 +31,13 @@ object OfficeFileExtractor {
     const val MAX_FILE_BYTES: Long = 20L * 1024L * 1024L // 20 MB Firebase AI Logic limit
     private const val MAX_EXTRACTED_CHARS = 48_000
 
-    suspend fun loadFromUri(context: Context, uri: Uri): UploadedDocumentPayload =
+    suspend fun loadFromUri(
+        context: Context,
+        uri: Uri,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): UploadedDocumentPayload =
         withContext(Dispatchers.IO) {
+            onProgress(0.08f, "Inspecting selected file...")
             var displayName = "Document"
             var reportedSize = -1L
             context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
@@ -52,6 +57,7 @@ object OfficeFileExtractor {
                 throw IllegalArgumentException("File exceeds the 20 MB limit. Choose a smaller file.")
             }
 
+            onProgress(0.18f, "Reading $displayName...")
             val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: throw IllegalArgumentException("Could not read the selected file.")
 
@@ -67,6 +73,7 @@ object OfficeFileExtractor {
 
             when {
                 ext == "pdf" || resolvedMime == "application/pdf" -> {
+                    onProgress(0.32f, "Preparing PDF document...")
                     UploadedDocumentPayload(
                         fileName = displayName,
                         mimeType = "application/pdf",
@@ -75,6 +82,7 @@ object OfficeFileExtractor {
                     )
                 }
                 resolvedMime.startsWith("image/") || ext in setOf("jpg", "jpeg", "png", "webp") -> {
+                    onProgress(0.32f, "Preparing image for Gemini Vision...")
                     val safeMime = when (ext) {
                         "png" -> "image/png"
                         "webp" -> "image/webp"
@@ -88,10 +96,12 @@ object OfficeFileExtractor {
                     )
                 }
                 ext == "docx" || resolvedMime.contains("wordprocessingml") -> {
+                    onProgress(0.26f, "Extracting Word document text...")
                     val text = extractDocxText(bytes)
                     if (text.isBlank()) {
                         throw IllegalArgumentException("No readable text was found inside $displayName.")
                     }
+                    onProgress(0.36f, "Word text extracted")
                     UploadedDocumentPayload(
                         fileName = displayName,
                         mimeType = resolvedMime,
@@ -100,10 +110,12 @@ object OfficeFileExtractor {
                     )
                 }
                 ext == "xlsx" || resolvedMime.contains("spreadsheetml") -> {
+                    onProgress(0.26f, "Extracting Excel workbook cells...")
                     val text = extractXlsxText(bytes)
                     if (text.isBlank()) {
                         throw IllegalArgumentException("No readable spreadsheet cells were found inside $displayName.")
                     }
+                    onProgress(0.36f, "Spreadsheet extracted")
                     UploadedDocumentPayload(
                         fileName = displayName,
                         mimeType = resolvedMime,
@@ -112,10 +124,12 @@ object OfficeFileExtractor {
                     )
                 }
                 ext == "pptx" || resolvedMime.contains("presentationml") -> {
+                    onProgress(0.26f, "Extracting PowerPoint slides...")
                     val text = extractPptxText(bytes)
                     if (text.isBlank()) {
                         throw IllegalArgumentException("No readable slide text was found inside $displayName.")
                     }
+                    onProgress(0.36f, "Slides extracted")
                     UploadedDocumentPayload(
                         fileName = displayName,
                         mimeType = resolvedMime,
@@ -124,6 +138,7 @@ object OfficeFileExtractor {
                     )
                 }
                 ext in setOf("txt", "md", "csv", "json", "xml") || resolvedMime.startsWith("text/") -> {
+                    onProgress(0.30f, "Reading text content...")
                     val text = bytes.toString(Charsets.UTF_8).trim()
                     if (text.isBlank()) {
                         throw IllegalArgumentException("The text file $displayName is empty.")

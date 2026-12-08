@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,14 +51,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.core.ai.AiProgressMath
 import com.example.ui.theme.LocalMScanColors
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MScanMotion
@@ -483,3 +489,142 @@ fun GlassEmptyState(
         }
     }
 }
+
+/**
+ * Determinate glass AI progress card showing smooth 0%–100% numeric completion,
+ * a rounded progress bar, and the active analysis stage label.
+ */
+@Composable
+fun GlassAiProgressCard(
+    title: String,
+    progressFraction: Float,
+    stageLabel: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector = MScanIcons.Sparkle,
+    trailingHint: String? = null,
+    testTagPrefix: String = "ai_progress"
+) {
+    val ext = LocalMScanColors.current
+    val reducedMotion = LocalReducedMotion.current
+    val targetFraction = AiProgressMath.clampFraction(progressFraction)
+    val animatedFraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = if (reducedMotion) tween(0) else tween(durationMillis = 220),
+        label = "ai_progress_fraction"
+    )
+    val percentInt = AiProgressMath.toPercent(animatedFraction)
+
+    GlassSurface(
+        shape = MScanRadii.CardShape,
+        strong = true,
+        borderColor = ext.actionAccent.copy(alpha = 0.50f),
+        borderWidth = 1.2.dp,
+        shadowElevation = 10.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("${testTagPrefix}_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(MScanRadii.SmallShape)
+                            .background(ext.selectedTint),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = title,
+                            tint = ext.onSelectedTint,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (!trailingHint.isNullOrBlank()) {
+                        Text(
+                            text = trailingHint,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        shape = MScanRadii.PillShape,
+                        color = ext.actionAccent
+                    ) {
+                        Text(
+                            text = "$percentInt%",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = ext.onActionAccent,
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                .testTag("${testTagPrefix}_percent")
+                        )
+                    }
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { animatedFraction },
+                color = ext.actionAccent,
+                trackColor = ext.glassEdge,
+                strokeCap = StrokeCap.Round,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(9.dp)
+                    .clip(MScanRadii.PillShape)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stageLabel.ifBlank { "Analyzing with Gemini AI..." },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "$percentInt% done",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = ext.actionAccent
+                )
+            }
+        }
+    }
+}
+
