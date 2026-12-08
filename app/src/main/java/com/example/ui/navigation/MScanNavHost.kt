@@ -80,13 +80,14 @@ object MScanRoutes {
     const val PROFILE = "profile"
     const val READER = "reader/{documentId}"
     const val OCR = "ocr?documentId={documentId}"
-    const val ASSISTANT = "assistant?documentId={documentId}"
+    const val ASSISTANT = "assistant?documentId={documentId}&tab={tab}"
     const val PDF_STUDIO = "pdf_studio?mode={mode}&documentId={documentId}"
 
     fun scanner(photoImport: Boolean = false) = "scanner?photoImport=$photoImport"
     fun reader(docId: Long) = "reader/$docId"
     fun ocr(docId: Long? = null) = if (docId != null) "ocr?documentId=$docId" else "ocr"
-    fun assistant(docId: Long? = null) = if (docId != null) "assistant?documentId=$docId" else "assistant"
+    fun assistant(docId: Long? = null, tab: String = "docs"): String =
+        if (docId != null) "assistant?documentId=$docId&tab=$tab" else "assistant?tab=$tab"
     fun pdfStudio(mode: String = "create", docId: Long? = null) =
         if (docId != null) "pdf_studio?mode=$mode&documentId=$docId" else "pdf_studio?mode=$mode"
 }
@@ -272,7 +273,8 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                                     },
                                     onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) },
                                     onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
-                                    onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) },
+                                    onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id, "docs")) },
+                                    onOpenAiTool = { tab -> navController.navigate(MScanRoutes.assistant(null, tab)) },
                                     onOpenPdfStudio = { mode -> navController.navigate(MScanRoutes.pdfStudio(mode)) }
                                 )
                             }
@@ -410,6 +412,10 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                             navArgument("documentId") {
                                 type = NavType.LongType
                                 defaultValue = -1L
+                            },
+                            navArgument("tab") {
+                                type = NavType.StringType
+                                defaultValue = "docs"
                             }
                         ),
                         enterTransition = { detailEnter() },
@@ -418,10 +424,12 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                         popExitTransition = { detailPopExit() }
                     ) { entry ->
                         val docId = entry.arguments?.getLong("documentId")?.takeIf { it > 0L }
+                        val initialTab = entry.arguments?.getString("tab") ?: "docs"
                         MScanRouteBackdrop {
                             AiAssistantScreen(
                                 viewModel = viewModel,
                                 initialDocumentId = docId,
+                                initialTabKey = initialTab,
                                 onBack = { navController.popBackStack() },
                                 onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
                                 onOpenSettings = {

@@ -1,0 +1,560 @@
+package com.example.core.ai
+
+import android.util.Log
+import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+
+data class UploadedFileAnalysis(
+    val fileName: String,
+    val documentType: String,
+    val summaryParagraph: String,
+    val keyPoints: List<String>,
+    val structuredData: List<String>,
+    val importantDates: List<String>,
+    val notes: String
+)
+
+/**
+ * Production Firebase AI Logic repository powering M-Scan's core AI capabilities with App Check
+ * attestation (no user API key required):
+ * - Structured document & Office file analysis (.pdf, .docx, .xlsx, .pptx, .txt, images)
+ * - Streaming grounded document Q&A
+ * - Multimodal audio transcription (Khmer & English default)
+ * - Multimodal Khmer & bilingual Vision OCR
+ * - Fast turn-based translation fallback
+ *
+ * Uses gemini-4-hydrogen (ThinkingLevel.LOW, 25s timeout) with automatic transient failover to
+ * gemini-3.5-flash-lite (ThinkingLevel.MINIMAL, 35s timeout).
+ */
+class FirebaseAiLogicRepository : DocumentAiRepository {
+
+    override val isLiveAiEnabled: Boolean = true
+
+    private val summarySchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "documentType" to Schema.string(description = "Short sentence-case document category"),
+                "clientOrParty" to Schema.string(description = "Primary person, company, or 'Not specified'"),
+                "keywords" to Schema.array(
+                    items = Schema.string(),
+                    description = "3 to 5 concise keywords"
+                ),
+                "importantDates" to Schema.array(
+                    items = Schema.string(),
+                    description = "Dates or deadlines mentioned in the document"
+                ),
+                "notes" to Schema.string(description = "1 to 2 concise analytical notes"),
+                "summaryParagraph" to Schema.string(description = "2 to 3 clear summary sentences")
+            ),
+            optionalProperties = listOf("importantDates")
+        )
+    }
+
+    private val fileAnalysisSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "documentType" to Schema.string(description = "Document or file category"),
+                "summaryParagraph" to Schema.string(description = "Clear 2 to 4 sentence executive summary"),
+                "keyPoints" to Schema.array(
+                    items = Schema.string(),
+                    description = "4 to 6 key takeaways or findings"
+                ),
+                "structuredData" to Schema.array(
+                    items = Schema.string(),
+                    description = "Key metrics, figures, tables, names, or amounts formatted as 'Label: Value'"
+                ),
+                "importantDates" to Schema.array(
+                    items = Schema.string(),
+                    description = "Dates, timelines, or deadlines if present"
+                ),
+                "notes" to Schema.string(description = "Actionable follow-up note or observation")
+            ),
+            optionalProperties = listOf("structuredData", "importantDates")
+        )
+    }
+
+    private fun createGeneralModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            }
+        )
+
+    private fun createStructuredModel(
+        modelName: String,
+        level: ThinkingLevel,
+        schema: Schema
+    ): GenerativeModel = Firebase.ai.generativeModel(
+        modelName = modelName,
+        generationConfig = generationConfig {
+            responseMimeType = "application/json"
+            responseSchema = schema
+            maxOutputTokens = 4096
+            thinkingConfig = thinkingConfig {
+                thinkingLevel = level
+            }
+        }
+    )
+
+    private val primaryModel by lazy {
+        createGeneralModel("gemini-4-hydrogen", ThinkingLevel.LOW)
+    }
+
+    private val fallbackModel by lazy {
+        createGeneralModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
+    }
+
+    private val primarySummaryModel by lazy {
+        createStructuredModel("gemini-4-hydrogen", ThinkingLevel.LOW, summarySchema)
+    }
+
+    private val fallbackSummaryModel by lazy {
+        createStructuredModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, summarySchema)
+    }
+
+    private val primaryFileAnalysisModel by lazy {
+        createStructuredModel("gemini-4-hydrogen", ThinkingLevel.LOW, fileAnalysisSchema)
+    }
+
+    private val fallbackFileAnalysisModel by lazy {
+        createStructuredModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, fileAnalysisSchema)
+    }
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
+    private suspend fun <T> runWithFallback(
+        primary: GenerativeModel = primaryModel,
+        fallback: GenerativeModel = fallbackModel,
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "Primary model hit transient error; falling back", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+    }
+
+    override suspend fun analyzeDocument(
+        documentName: String,
+        extractedText: String
+    ): DocumentAiSummary {
+        val cleanText = extractedText.trim()
+        if (cleanText.isEmpty()) {
+            return DocumentAiSummary(
+                documentType = "Scanned document",
+                clientOrParty = "Run OCR first",
+                keywords = listOf("OCR needed", "Ready for AI"),
+                mainObjective = "Run OCR or upload the document file to analyze its content with AI.",
+                importantDates = emptyList(),
+                namesAndOrganizations = emptyList(),
+                notes = "No extracted text found yet for $documentName. Run OCR first for instant structured analysis.",
+                summaryParagraph = "No extracted text is attached to \"$documentName\" yet. Tap Run OCR below or upload a PDF or Office file directly.",
+                isPlaceholderMode = false
+            )
+        }
+
+        val prompt = buildString {
+            appendLine("You are M-Scan's document analyst. Analyze this document thoroughly in clear plain language (no emojis).")
+            appendLine("Preserve Khmer or English names and dates accurately.")
+            appendLine("Document name: $documentName")
+            appendLine("Extracted text:")
+            appendLine(cleanText.take(16_000))
+        }
+
+        val jsonString = runWithFallback(
+            primary = primarySummaryModel,
+            fallback = fallbackSummaryModel
+        ) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                }
+            }
+            buffer.toString()
+        }
+
+        if (jsonString.isBlank()) {
+            throw IllegalStateException("AI returned an empty summary.")
+        }
+
+        val obj = JSONObject(jsonString)
+        val keywords = jsonArrayToList(obj.optJSONArray("keywords"))
+        val dates = jsonArrayToList(obj.optJSONArray("importantDates"))
+        val summaryParagraph = obj.optString("summaryParagraph").ifBlank { cleanText.take(220) }
+
+        return DocumentAiSummary(
+            documentType = obj.optString("documentType").ifBlank { "Document" },
+            clientOrParty = obj.optString("clientOrParty").ifBlank { "Not specified" },
+            keywords = keywords.ifEmpty { listOf("Document", "Summary") },
+            mainObjective = summaryParagraph,
+            importantDates = dates,
+            namesAndOrganizations = emptyList(),
+            notes = obj.optString("notes").ifBlank { "Analyzed with Gemini AI." },
+            summaryParagraph = summaryParagraph,
+            isPlaceholderMode = false
+        )
+    }
+
+    override suspend fun askQuestion(
+        documentName: String,
+        extractedText: String,
+        history: List<AiChatMessage>,
+        question: String
+    ): String = askQuestionStreaming(
+        documentName = documentName,
+        extractedText = extractedText,
+        history = history,
+        question = question,
+        onChunk = {}
+    )
+
+    suspend fun askQuestionStreaming(
+        documentName: String,
+        extractedText: String,
+        history: List<AiChatMessage>,
+        question: String,
+        onChunk: (String) -> Unit
+    ): String {
+        val chatHistory = buildList<Content> {
+            val systemContext = buildString {
+                appendLine("You are M-Scan's document assistant. Answer concisely in clear plain text with no emojis.")
+                appendLine("Support both Khmer (ភាសាខ្មែរ) and English naturally based on the user's question.")
+                appendLine("Document name: $documentName")
+                if (extractedText.isBlank()) {
+                    appendLine("Document text: [No OCR text extracted yet. Mention running OCR if exact wording is needed.]")
+                } else {
+                    appendLine("Document text:")
+                    appendLine(extractedText.take(18_000))
+                }
+            }
+            add(content("user") { text(systemContext) })
+            add(content("model") { text("Understood. I have reviewed \"$documentName\" and am ready to answer your questions.") })
+            history.takeLast(8).forEach { msg ->
+                add(content(if (msg.isUser) "user" else "model") { text(msg.text) })
+            }
+        }
+
+        val reply = runWithFallback { model ->
+            val chat = model.startChat(history = chatHistory)
+            val accumulated = StringBuilder()
+            chat.sendMessageStream(question).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    accumulated.append(delta)
+                    onChunk(accumulated.toString())
+                }
+            }
+            accumulated.toString().trim()
+        }
+
+        if (reply.isBlank()) {
+            throw IllegalStateException("AI returned an empty answer. Try rephrasing your question.")
+        }
+        return reply
+    }
+
+    /**
+     * Analyzes an uploaded PDF, DOCX, XLSX, PPTX, TXT, CSV, or image using Firebase AI Logic.
+     */
+    suspend fun analyzeUploadedFile(payload: UploadedDocumentPayload): UploadedFileAnalysis {
+        val requestContent = buildFilePromptContent(
+            payload = payload,
+            instruction = buildString {
+                appendLine("Analyze the uploaded file \"${payload.fileName}\" thoroughly.")
+                appendLine("Extract a clear summary, key takeaways, structured facts/numbers/table highlights, important dates, and actionable notes.")
+                appendLine("Respond in clear plain language without emojis. Preserve Khmer or English terms accurately.")
+            }
+        )
+
+        val jsonString = runWithFallback(
+            primary = primaryFileAnalysisModel,
+            fallback = fallbackFileAnalysisModel
+        ) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(requestContent).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                }
+            }
+            buffer.toString()
+        }
+
+        if (jsonString.isBlank()) {
+            throw IllegalStateException("AI returned an empty analysis for ${payload.fileName}.")
+        }
+
+        val obj = JSONObject(jsonString)
+        return UploadedFileAnalysis(
+            fileName = payload.fileName,
+            documentType = obj.optString("documentType").ifBlank { payload.fileExtension.uppercase().ifBlank { "Document" } },
+            summaryParagraph = obj.optString("summaryParagraph").ifBlank { "Analysis complete." },
+            keyPoints = jsonArrayToList(obj.optJSONArray("keyPoints")),
+            structuredData = jsonArrayToList(obj.optJSONArray("structuredData")),
+            importantDates = jsonArrayToList(obj.optJSONArray("importantDates")),
+            notes = obj.optString("notes").ifBlank { "Ask follow-up questions below to explore specific sections." }
+        )
+    }
+
+    suspend fun askAboutUploadedFileStreaming(
+        payload: UploadedDocumentPayload,
+        history: List<AiChatMessage>,
+        question: String,
+        onChunk: (String) -> Unit
+    ): String {
+        val promptContent = buildFilePromptContent(
+            payload = payload,
+            instruction = buildString {
+                appendLine("You are M-Scan's document assistant answering a question about the uploaded file \"${payload.fileName}\".")
+                appendLine("Answer clearly and accurately grounded in the file content (plain text, no emojis). Support Khmer and English.")
+                val recent = history.takeLast(6)
+                if (recent.isNotEmpty()) {
+                    appendLine()
+                    appendLine("Recent conversation:")
+                    recent.forEach { msg ->
+                        appendLine("${if (msg.isUser) "User" else "Assistant"}: ${msg.text}")
+                    }
+                }
+                appendLine()
+                appendLine("User question: $question")
+            }
+        )
+
+        val reply = runWithFallback { model ->
+            val accumulated = StringBuilder()
+            model.generateContentStream(promptContent).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    accumulated.append(delta)
+                    onChunk(accumulated.toString())
+                }
+            }
+            accumulated.toString().trim()
+        }
+
+        if (reply.isBlank()) {
+            throw IllegalStateException("AI returned an empty response. Try asking a more specific question.")
+        }
+        return reply
+    }
+
+    /**
+     * Multimodal speech/audio transcription via Firebase AI Logic (Khmer & English default).
+     */
+    suspend fun transcribeAudioStreaming(
+        audioBytes: ByteArray,
+        mimeType: String,
+        languageHint: String = "Khmer (ភាសាខ្មែរ) and English",
+        onChunk: (String) -> Unit
+    ): String {
+        if (audioBytes.isEmpty()) {
+            throw IllegalArgumentException("Audio recording is empty.")
+        }
+        if (audioBytes.size.toLong() > OfficeFileExtractor.MAX_FILE_BYTES) {
+            throw IllegalArgumentException("Audio file exceeds the 20 MB limit.")
+        }
+
+        val prompt = content {
+            inlineData(audioBytes, mimeType)
+            text(
+                buildString {
+                    append("Transcribe this audio verbatim with high accuracy. ")
+                    append("Primary language hint: $languageHint. ")
+                    append("Preserve exact Khmer Unicode script (ភាសាខ្មែរ) and English words without translating them. ")
+                    append("Use clean paragraph breaks for speaker or topic pauses. ")
+                    append("Return ONLY the transcript text with no markdown fences, emojis, or extra commentary.")
+                }
+            )
+        }
+
+        val transcript = runWithFallback { model ->
+            val accumulated = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    accumulated.append(delta)
+                    onChunk(accumulated.toString())
+                }
+            }
+            accumulated.toString().trim()
+        }
+
+        if (transcript.isBlank()) {
+            throw IllegalStateException("No speech was detected in the audio.")
+        }
+        return transcript
+    }
+
+    /**
+     * Zero-key Khmer & bilingual Vision OCR powered by Firebase AI Logic.
+     */
+    override suspend fun extractTextFromImage(
+        jpegBytes: ByteArray,
+        languageHint: String
+    ): String {
+        val prompt = content {
+            inlineData(jpegBytes, "image/jpeg")
+            text(
+                buildString {
+                    append("Transcribe ALL visible text in this scanned document image verbatim with high accuracy. ")
+                    append("Preserve original scripts exactly (especially $languageHint, Khmer Unicode ភាសាខ្មែរ, English, numbers, punctuation, bullets, and line breaks). ")
+                    append("Do not translate, do not summarize, do not add markdown fences or commentary. Return ONLY the extracted text.")
+                }
+            )
+        }
+
+        val extracted = runWithFallback { model ->
+            val accumulated = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    accumulated.append(delta)
+                }
+            }
+            accumulated.toString().trim()
+        }
+
+        if (extracted.isBlank()) {
+            throw IllegalStateException("No readable text was detected in this page.")
+        }
+        return extracted
+    }
+
+    /**
+     * Fast low-latency translation helper used for turn-based Live Translation fallback
+     * when no direct Gemini API key is stored in Settings.
+     */
+    suspend fun translateAudioTurn(
+        wavBytes: ByteArray,
+        sourceLanguageName: String,
+        targetLanguageName: String
+    ): Pair<String, String> {
+        val schema = Schema.obj(
+            properties = mapOf(
+                "sourceTranscript" to Schema.string(description = "Exact transcription of what was spoken in $sourceLanguageName"),
+                "translatedText" to Schema.string(description = "Natural, accurate translation into $targetLanguageName")
+            )
+        )
+        val fastModel = createStructuredModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, schema)
+        val primaryTranslateModel = createStructuredModel("gemini-4-hydrogen", ThinkingLevel.LOW, schema)
+
+        val prompt = content {
+            inlineData(wavBytes, "audio/wav")
+            text(
+                "Listen to the spoken audio in $sourceLanguageName (or bilingual Khmer/English). " +
+                    "Transcribe what was said accurately, then translate it naturally into $targetLanguageName. " +
+                    "Preserve Khmer Unicode script properly when Khmer is used."
+            )
+        }
+
+        val jsonStr = runWithFallback(primary = fastModel, fallback = primaryTranslateModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) buffer.append(delta)
+            }
+            buffer.toString()
+        }
+
+        val obj = JSONObject(jsonStr)
+        val source = obj.optString("sourceTranscript").trim()
+        val translated = obj.optString("translatedText").trim()
+        if (translated.isBlank()) {
+            throw IllegalStateException("No speech could be translated. Try speaking closer to the microphone.")
+        }
+        return source to translated
+    }
+
+    private fun buildFilePromptContent(
+        payload: UploadedDocumentPayload,
+        instruction: String
+    ): Content = content {
+        val inline = payload.nativeInlineBytes
+        if (inline != null) {
+            inlineData(inline, payload.mimeType)
+            text(instruction)
+        } else {
+            text(
+                buildString {
+                    appendLine(instruction)
+                    appendLine()
+                    appendLine("Extracted content from ${payload.fileName}:")
+                    appendLine(payload.extractedOfficeText.orEmpty())
+                }
+            )
+        }
+    }
+
+    private fun jsonArrayToList(array: org.json.JSONArray?): List<String> = buildList {
+        if (array != null) {
+            for (i in 0 until array.length()) {
+                val item = array.optString(i).trim()
+                if (item.isNotEmpty()) add(item)
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "FirebaseAiLogicRepo"
+        private const val PRIMARY_TIMEOUT_MS = 25_000L
+        private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+        private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+        private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+        private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+            "unavailable",
+            "overloaded",
+            "high demand",
+            "resource exhausted",
+            "resource_exhausted",
+            "quota",
+            "rate limit",
+            "too many requests",
+            "deadline exceeded"
+        )
+    }
+}

@@ -6,9 +6,18 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.ai.AiChatMessage
+import com.example.core.ai.AudioRecorderHelper
+import com.example.core.ai.DeepResearchClient
+import com.example.core.ai.DeepResearchUiState
 import com.example.core.ai.DocumentAiRepository
 import com.example.core.ai.DocumentAiSummary
-import com.example.core.ai.GeminiUserKeyAiRepository
+import com.example.core.ai.FirebaseAiLogicRepository
+import com.example.core.ai.LiveTranslationClient
+import com.example.core.ai.LiveTranslationUiState
+import com.example.core.ai.OfficeFileExtractor
+import com.example.core.ai.TranslationLanguage
+import com.example.core.ai.UploadedDocumentPayload
+import com.example.core.ai.UploadedFileAnalysis
 import com.example.core.database.DocumentEntity
 import com.example.core.database.DocumentFileType
 import com.example.core.database.FolderWithStats
@@ -97,7 +106,29 @@ data class AiScreenState(
     val isLoadingSummary: Boolean = false,
     val summary: DocumentAiSummary? = null,
     val chatMessages: List<AiChatMessage> = emptyList(),
+    val streamingAnswer: String = "",
     val isAnswering: Boolean = false,
+    val error: String? = null
+)
+
+data class UploadedFileAiState(
+    val payload: UploadedDocumentPayload? = null,
+    val isAnalyzing: Boolean = false,
+    val analysis: UploadedFileAnalysis? = null,
+    val chatMessages: List<AiChatMessage> = emptyList(),
+    val streamingAnswer: String = "",
+    val isAnswering: Boolean = false,
+    val error: String? = null
+)
+
+data class AudioTranscriptionUiState(
+    val sourceLabel: String = "",
+    val languageHint: String = "Khmer (ភាសាខ្មែរ) and English",
+    val isRecording: Boolean = false,
+    val amplitude: Float = 0f,
+    val elapsedSeconds: Int = 0,
+    val isTranscribing: Boolean = false,
+    val transcriptText: String = "",
     val error: String? = null
 )
 
@@ -124,7 +155,11 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     val preferencesRepository = UserPreferencesRepository(application)
     val ocrEngine = OcrEngine()
     val apiKeyStore = SecureApiKeyStore(application)
-    val aiRepository: DocumentAiRepository = GeminiUserKeyAiRepository(apiKeyStore)
+    val firebaseAiRepo = FirebaseAiLogicRepository()
+    val aiRepository: DocumentAiRepository = firebaseAiRepo
+    private val liveTranslationClient = LiveTranslationClient(application, firebaseAiRepo)
+    private val transcriptionRecorder = AudioRecorderHelper()
+    private val deepResearchClient = DeepResearchClient()
     val updateManager = UpdateManager(application)
     private val networkMonitor = NetworkMonitor(application)
 
@@ -215,6 +250,19 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     private val _aiState = MutableStateFlow(AiScreenState())
     val aiState: StateFlow<AiScreenState> = _aiState.asStateFlow()
 
+    private val _uploadedFileAiState = MutableStateFlow(UploadedFileAiState())
+    val uploadedFileAiState: StateFlow<UploadedFileAiState> = _uploadedFileAiState.asStateFlow()
+
+    val liveTranslationState: StateFlow<LiveTranslationUiState> = liveTranslationClient.state
+
+    private val _audioTranscriptionState = MutableStateFlow(AudioTranscriptionUiState())
+    val audioTranscriptionState: StateFlow<AudioTranscriptionUiState> = _audioTranscriptionState.asStateFlow()
+    private var transcriptionMeterJob: Job? = null
+
+    private val _deepResearchState = MutableStateFlow(DeepResearchUiState())
+    val deepResearchState: StateFlow<DeepResearchUiState> = _deepResearchState.asStateFlow()
+    private var deepResearchJob: Job? = null
+
     val installedVersionName: String
         get() = updateManager.getInstalledVersionName()
 
@@ -258,6 +306,10 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         super.onCleared()
+        liveTranslationClient.release()
+        transcriptionRecorder.cancelRecording()
+        transcriptionMeterJob?.cancel()
+        deepResearchJob?.cancel()
         networkMonitor.unregister()
     }
 
@@ -601,10 +653,10 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     ?: foldersWithStats.value.firstOrNull {
                         it.name.equals("My Scans", ignoreCase = true)
                     }?.id
-                val useAiVisionOcr = _hasApiKey.value && isOnline.value
+                val useAiVisionOcr = isOnline.value
                 val autoOcrLang = if (useAiVisionOcr) "km" else "en"
                 val visionExtractor: (suspend (ByteArray) -> String)? = if (useAiVisionOcr) {
-                    { jpeg -> aiRepository.extractTextFromImage(jpeg, "Khmer and English") }
+                    { jpeg -> firebaseAiRepo.extractTextFromImage(jpeg, "Khmer and English") }
                 } else {
                     null
                 }
@@ -964,13 +1016,10 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
             )
             try {
                 val visionExtractor: (suspend (ByteArray) -> String)? = if (languageCode == "km") {
-                    if (!_hasApiKey.value) {
-                        throw IllegalStateException("Add your Gemini API key in Profile Settings to extract Khmer & Bilingual text.")
-                    }
                     if (!isOnline.value) {
                         throw IllegalStateException("Khmer AI Vision OCR requires an internet connection.")
                     }
-                    { jpegBytes -> aiRepository.extractTextFromImage(jpegBytes, "Khmer and English") }
+                    { jpegBytes -> firebaseAiRepo.extractTextFromImage(jpegBytes, "Khmer and English") }
                 } else {
                     null
                 }
@@ -1048,7 +1097,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // --- AI Document Assistant ---
+    // --- AI Hub: Library Documents & Uploaded Office/PDF Files ---
     fun analyzeDocumentWithAi(doc: DocumentEntity) {
         viewModelScope.launch {
             val prevChat = if (_aiState.value.selectedDocumentId == doc.id) _aiState.value.chatMessages else emptyList()
@@ -1058,11 +1107,17 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 chatMessages = prevChat
             )
             try {
-                val summary = aiRepository.analyzeDocument(doc.name, doc.ocrText)
+                val summary = if (!isOnline.value) {
+                    com.example.core.ai.LocalPlaceholderAiRepository().analyzeDocument(doc.name, doc.ocrText)
+                } else {
+                    firebaseAiRepo.analyzeDocument(doc.name, doc.ocrText)
+                }
                 _aiState.value = _aiState.value.copy(
                     isLoadingSummary = false,
                     summary = summary
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _aiState.value = _aiState.value.copy(
                     isLoadingSummary = false,
@@ -1074,28 +1129,395 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
 
     fun askAiAboutDocument(doc: DocumentEntity, question: String) {
         val trimmed = question.trim()
-        if (trimmed.isEmpty()) return
-        if (!_hasApiKey.value || !isOnline.value) return
+        if (trimmed.isEmpty() || !isOnline.value) return
         viewModelScope.launch {
             val userMsg = AiChatMessage(isUser = true, text = trimmed)
             val updatedHistory = _aiState.value.chatMessages + userMsg
             _aiState.value = _aiState.value.copy(
                 chatMessages = updatedHistory,
+                streamingAnswer = "",
                 isAnswering = true,
                 error = null
             )
             try {
-                val reply = aiRepository.askQuestion(doc.name, doc.ocrText, updatedHistory, trimmed)
+                val reply = firebaseAiRepo.askQuestionStreaming(
+                    documentName = doc.name,
+                    extractedText = doc.ocrText,
+                    history = updatedHistory.dropLast(1),
+                    question = trimmed,
+                    onChunk = { partial ->
+                        _aiState.value = _aiState.value.copy(streamingAnswer = partial)
+                    }
+                )
                 _aiState.value = _aiState.value.copy(
                     chatMessages = updatedHistory + AiChatMessage(isUser = false, text = reply),
+                    streamingAnswer = "",
                     isAnswering = false
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                val msg = e.localizedMessage ?: "Unable to reach AI service"
+                val msg = e.localizedMessage ?: "Unable to reach Gemini AI"
                 _aiState.value = _aiState.value.copy(
+                    streamingAnswer = "",
                     isAnswering = false,
                     error = msg
                 )
+                emitIsland(TopIslandKind.ERROR, msg)
+            }
+        }
+    }
+
+    fun analyzeUploadedOfficeFile(uri: Uri) {
+        if (!isOnline.value) {
+            _uploadedFileAiState.value = _uploadedFileAiState.value.copy(
+                error = "Connect to the internet to analyze uploaded files with Gemini AI."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _uploadedFileAiState.value = UploadedFileAiState(isAnalyzing = true)
+            emitIsland(TopIslandKind.OCR_RUNNING, "Analyzing uploaded file")
+            try {
+                val payload = OfficeFileExtractor.loadFromUri(getApplication(), uri)
+                _uploadedFileAiState.value = UploadedFileAiState(payload = payload, isAnalyzing = true)
+                val analysis = firebaseAiRepo.analyzeUploadedFile(payload)
+                _uploadedFileAiState.value = UploadedFileAiState(
+                    payload = payload,
+                    isAnalyzing = false,
+                    analysis = analysis
+                )
+                emitIsland(TopIslandKind.SAVED, "Analyzed ${payload.fileName}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Failed to analyze selected file."
+                _uploadedFileAiState.value = _uploadedFileAiState.value.copy(
+                    isAnalyzing = false,
+                    error = msg
+                )
+                emitIsland(TopIslandKind.ERROR, msg)
+            }
+        }
+    }
+
+    fun askAboutUploadedFile(question: String) {
+        val trimmed = question.trim()
+        val payload = _uploadedFileAiState.value.payload ?: return
+        if (trimmed.isEmpty() || !isOnline.value) return
+        viewModelScope.launch {
+            val userMsg = AiChatMessage(isUser = true, text = trimmed)
+            val updatedHistory = _uploadedFileAiState.value.chatMessages + userMsg
+            _uploadedFileAiState.value = _uploadedFileAiState.value.copy(
+                chatMessages = updatedHistory,
+                streamingAnswer = "",
+                isAnswering = true,
+                error = null
+            )
+            try {
+                val reply = firebaseAiRepo.askAboutUploadedFileStreaming(
+                    payload = payload,
+                    history = updatedHistory.dropLast(1),
+                    question = trimmed,
+                    onChunk = { partial ->
+                        _uploadedFileAiState.value = _uploadedFileAiState.value.copy(streamingAnswer = partial)
+                    }
+                )
+                _uploadedFileAiState.value = _uploadedFileAiState.value.copy(
+                    chatMessages = updatedHistory + AiChatMessage(isUser = false, text = reply),
+                    streamingAnswer = "",
+                    isAnswering = false
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Unable to answer file question."
+                _uploadedFileAiState.value = _uploadedFileAiState.value.copy(
+                    streamingAnswer = "",
+                    isAnswering = false,
+                    error = msg
+                )
+                emitIsland(TopIslandKind.ERROR, msg)
+            }
+        }
+    }
+
+    fun clearUploadedFileAnalysis() {
+        _uploadedFileAiState.value = UploadedFileAiState()
+    }
+
+    // --- AI Hub: Live Translation ---
+    fun toggleLiveTranslationSession() {
+        if (!isOnline.value) {
+            emitIsland(TopIslandKind.ERROR, "Live Translation requires an internet connection")
+            return
+        }
+        liveTranslationClient.startOrToggleSession(viewModelScope, apiKeyStore.getApiKey())
+    }
+
+    fun stopLiveTranslationSession() {
+        liveTranslationClient.stopSession()
+    }
+
+    fun setLiveTranslationLanguages(source: TranslationLanguage, target: TranslationLanguage) {
+        liveTranslationClient.setLanguages(source, target)
+    }
+
+    fun swapLiveTranslationLanguages() {
+        liveTranslationClient.swapLanguages()
+    }
+
+    fun toggleLiveTranslationMute() {
+        liveTranslationClient.toggleMute()
+    }
+
+    fun clearLiveTranslationHistory() {
+        liveTranslationClient.clearHistory()
+    }
+
+    // --- AI Hub: Audio Transcription ---
+    fun setTranscriptionLanguageHint(hint: String) {
+        _audioTranscriptionState.value = _audioTranscriptionState.value.copy(languageHint = hint)
+    }
+
+    fun updateTranscriptionDraft(text: String) {
+        _audioTranscriptionState.value = _audioTranscriptionState.value.copy(transcriptText = text)
+    }
+
+    fun startAudioTranscriptionRecording() {
+        if (_audioTranscriptionState.value.isRecording) return
+        _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+            sourceLabel = "Live microphone recording",
+            isRecording = true,
+            elapsedSeconds = 0,
+            amplitude = 0f,
+            error = null
+        )
+        transcriptionRecorder.startRecording(viewModelScope) { err ->
+            _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                isRecording = false,
+                error = err
+            )
+            emitIsland(TopIslandKind.ERROR, err)
+        }
+        transcriptionMeterJob?.cancel()
+        transcriptionMeterJob = viewModelScope.launch {
+            combine(transcriptionRecorder.amplitude, transcriptionRecorder.elapsedSeconds) { amp, sec ->
+                amp to sec
+            }.collect { (amp, sec) ->
+                if (_audioTranscriptionState.value.isRecording) {
+                    _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                        amplitude = amp,
+                        elapsedSeconds = sec
+                    )
+                }
+            }
+        }
+    }
+
+    fun stopAndTranscribeAudioRecording() {
+        if (!_audioTranscriptionState.value.isRecording) return
+        viewModelScope.launch {
+            transcriptionMeterJob?.cancel()
+            _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                isRecording = false,
+                amplitude = 0f,
+                isTranscribing = true,
+                transcriptText = "",
+                error = null
+            )
+            emitIsland(TopIslandKind.OCR_RUNNING, "Transcribing audio")
+            try {
+                val wavBytes = transcriptionRecorder.stopRecordingAndBuildWav()
+                val transcript = firebaseAiRepo.transcribeAudioStreaming(
+                    audioBytes = wavBytes,
+                    mimeType = "audio/wav",
+                    languageHint = _audioTranscriptionState.value.languageHint,
+                    onChunk = { partial ->
+                        _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                            transcriptText = partial
+                        )
+                    }
+                )
+                _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                    isTranscribing = false,
+                    transcriptText = transcript
+                )
+                emitIsland(TopIslandKind.SAVED, "Audio transcribed")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Audio transcription failed."
+                _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                    isTranscribing = false,
+                    error = msg
+                )
+                emitIsland(TopIslandKind.ERROR, msg)
+            }
+        }
+    }
+
+    fun transcribeUploadedAudioFile(uri: Uri) {
+        if (!isOnline.value) {
+            _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                error = "Connect to the internet to transcribe audio with Gemini AI."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                isRecording = false,
+                isTranscribing = true,
+                transcriptText = "",
+                error = null
+            )
+            emitIsland(TopIslandKind.OCR_RUNNING, "Transcribing audio file")
+            try {
+                val payload = AudioRecorderHelper.loadAudioFromUri(getApplication(), uri)
+                _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                    sourceLabel = payload.fileName
+                )
+                val transcript = firebaseAiRepo.transcribeAudioStreaming(
+                    audioBytes = payload.bytes,
+                    mimeType = payload.mimeType,
+                    languageHint = _audioTranscriptionState.value.languageHint,
+                    onChunk = { partial ->
+                        _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                            transcriptText = partial
+                        )
+                    }
+                )
+                _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                    isTranscribing = false,
+                    transcriptText = transcript
+                )
+                emitIsland(TopIslandKind.SAVED, "Transcribed ${payload.fileName}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Unable to transcribe audio file."
+                _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                    isTranscribing = false,
+                    error = msg
+                )
+                emitIsland(TopIslandKind.ERROR, msg)
+            }
+        }
+    }
+
+    // --- AI Hub: Deep Research ---
+    fun startDeepResearch(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        if (!isOnline.value) {
+            _deepResearchState.value = _deepResearchState.value.copy(
+                error = "Deep Research requires an internet connection."
+            )
+            return
+        }
+        val apiKey = apiKeyStore.getApiKey()
+        if (apiKey.isNullOrBlank()) {
+            _deepResearchState.value = _deepResearchState.value.copy(
+                query = trimmed,
+                error = "Add your Gemini API key in Profile Settings to run autonomous Deep Research."
+            )
+            return
+        }
+        deepResearchJob?.cancel()
+        deepResearchJob = viewModelScope.launch {
+            _deepResearchState.value = DeepResearchUiState(
+                query = trimmed,
+                isRunning = true,
+                phaseIndex = 0,
+                phaseLabel = "Starting Deep Research...",
+                elapsedSeconds = 0
+            )
+            emitIsland(TopIslandKind.OCR_RUNNING, "Running Deep Research")
+            try {
+                val result = deepResearchClient.runResearch(
+                    apiKey = apiKey,
+                    query = trimmed,
+                    onProgress = { phaseIdx, label, elapsed ->
+                        _deepResearchState.value = _deepResearchState.value.copy(
+                            phaseIndex = phaseIdx,
+                            phaseLabel = label,
+                            elapsedSeconds = elapsed
+                        )
+                    }
+                )
+                _deepResearchState.value = _deepResearchState.value.copy(
+                    isRunning = false,
+                    phaseIndex = 3,
+                    phaseLabel = "Completed in ${result.durationSeconds}s",
+                    result = result,
+                    error = null
+                )
+                emitIsland(TopIslandKind.SAVED, "Deep Research complete")
+            } catch (e: CancellationException) {
+                _deepResearchState.value = _deepResearchState.value.copy(
+                    isRunning = false,
+                    phaseLabel = "Cancelled"
+                )
+                throw e
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Deep Research failed."
+                _deepResearchState.value = _deepResearchState.value.copy(
+                    isRunning = false,
+                    error = msg
+                )
+                emitIsland(TopIslandKind.ERROR, msg)
+            }
+        }
+    }
+
+    fun cancelDeepResearch() {
+        deepResearchJob?.cancel()
+        deepResearchJob = null
+        _deepResearchState.value = _deepResearchState.value.copy(
+            isRunning = false,
+            phaseLabel = "Cancelled"
+        )
+        emitIsland(TopIslandKind.SAVED, "Deep Research cancelled")
+    }
+
+    /**
+     * Saves any AI-generated output (transcript, translation log, uploaded file summary, or Deep Research report)
+     * as a searchable TXT document inside My Scans, optionally invoking onSaved with the new document ID.
+     */
+    fun saveAiTextToLibrary(
+        baseTitle: String,
+        bodyText: String,
+        onSaved: (Long) -> Unit = {}
+    ) {
+        if (bodyText.isBlank()) {
+            emitIsland(TopIslandKind.ERROR, "Nothing to save yet")
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val safeBase = baseTitle.trim().ifBlank { "AI_Note" }
+                val file = storageManager.writeTextFile(safeBase, bodyText)
+                val defaultFolderId = foldersWithStats.value.firstOrNull {
+                    it.name.equals("My Scans", ignoreCase = true)
+                }?.id
+                val id = repository.registerSavedFile(
+                    name = safeBase,
+                    file = file,
+                    fileType = DocumentFileType.TXT,
+                    pageCount = 1,
+                    folderId = defaultFolderId,
+                    ocrText = bodyText
+                )
+                emitIsland(TopIslandKind.SAVED, "Saved ${file.name}")
+                _successEvent.value = SuccessEvent(
+                    title = "Saved to My Scans",
+                    message = "Saved \"${file.name}\" to your local library.",
+                    documentId = id
+                )
+                onSaved(id)
+            } catch (e: Exception) {
+                val msg = "Save failed: ${e.localizedMessage ?: "Storage error"}"
+                _lastError.value = msg
                 emitIsland(TopIslandKind.ERROR, msg)
             }
         }

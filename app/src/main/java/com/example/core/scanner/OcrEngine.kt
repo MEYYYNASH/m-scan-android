@@ -49,7 +49,7 @@ object OcrLanguageCatalog {
             code = "km",
             displayName = "Khmer & Bilingual",
             nativeName = "ភាសាខ្មែរ + English",
-            engineNote = "Gemini Vision OCR — accurately extracts Khmer Unicode, English, and mixed scripts (requires Gemini API key in Settings + internet).",
+            engineNote = "Firebase AI Logic Vision OCR — extracts Khmer Unicode, English, and mixed scripts with no API key required (requires internet).",
             status = OcrAvailabilityStatus.AI_VISION
         )
     )
@@ -69,7 +69,7 @@ class OcrEngine {
         if (languageCode == "km") {
             val extractor = visionExtractor
                 ?: throw IllegalStateException(
-                    "Khmer & Bilingual OCR requires your Gemini API key in Settings and an internet connection."
+                    "Khmer & Bilingual OCR requires an internet connection."
                 )
             val jpegBytes = bitmapToJpegBytes(bitmap, quality = 88)
             val extracted = extractor(jpegBytes).trim()
@@ -120,7 +120,7 @@ class OcrEngine {
             if (!file.exists()) throw IllegalStateException("File not found for OCR.")
             if (languageCode == "km" && visionExtractor == null) {
                 throw IllegalStateException(
-                    "Khmer & Bilingual OCR uses Gemini Vision. Add your Gemini API key in Settings and ensure you are online."
+                    "Khmer & Bilingual OCR uses Firebase AI Logic Vision and requires an internet connection."
                 )
             }
 

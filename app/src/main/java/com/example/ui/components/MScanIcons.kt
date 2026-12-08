@@ -993,4 +993,150 @@ object MScanIcons {
             }
         }
     }
+
+    val Mic: ImageVector by lazy {
+        strokeIcon("Mic") {
+            strokePath {
+                moveTo(12f, 3.8f)
+                curveTo(10.2f, 3.8f, 8.8f, 5.2f, 8.8f, 7f)
+                verticalLineTo(12f)
+                curveTo(8.8f, 13.8f, 10.2f, 15.2f, 12f, 15.2f)
+                curveTo(13.8f, 15.2f, 15.2f, 13.8f, 15.2f, 12f)
+                verticalLineTo(7f)
+                curveTo(15.2f, 5.2f, 13.8f, 3.8f, 12f, 3.8f)
+                close()
+                moveTo(5.8f, 11.5f)
+                curveTo(5.8f, 15f, 8.6f, 17.8f, 12f, 17.8f)
+                curveTo(15.4f, 17.8f, 18.2f, 15f, 18.2f, 11.5f)
+                moveTo(12f, 17.8f)
+                verticalLineTo(20.5f)
+                moveTo(9f, 20.5f)
+                horizontalLineTo(15f)
+            }
+        }
+    }
+
+    val Translate: ImageVector by lazy {
+        strokeIcon("Translate") {
+            strokePath {
+                moveTo(4.5f, 6.5f)
+                horizontalLineTo(13.5f)
+                moveTo(9f, 4f)
+                verticalLineTo(6.5f)
+                moveTo(11.8f, 6.5f)
+                curveTo(11f, 10.5f, 8.5f, 13.5f, 4.8f, 15.2f)
+                moveTo(6.8f, 9.5f)
+                curveTo(7.8f, 11.5f, 9.6f, 13.3f, 11.8f, 14.5f)
+                moveTo(13.2f, 19.5f)
+                lineTo(16.5f, 10.8f)
+                lineTo(19.8f, 19.5f)
+                moveTo(14.3f, 16.8f)
+                horizontalLineTo(18.7f)
+            }
+        }
+    }
+
+    val AudioWave: ImageVector by lazy {
+        strokeIcon("AudioWave") {
+            strokePath {
+                moveTo(4.5f, 10f)
+                verticalLineTo(14f)
+                moveTo(8.2f, 6.8f)
+                verticalLineTo(17.2f)
+                moveTo(12f, 4.2f)
+                verticalLineTo(19.8f)
+                moveTo(15.8f, 7.5f)
+                verticalLineTo(16.5f)
+                moveTo(19.5f, 10f)
+                verticalLineTo(14f)
+            }
+        }
+    }
+
+    val Globe: ImageVector by lazy {
+        strokeIcon("Globe") {
+            strokePath {
+                moveTo(12f, 3.5f)
+                arcTo(8.5f, 8.5f, 0f, true, true, 11.99f, 3.5f)
+                moveTo(3.8f, 12f)
+                horizontalLineTo(20.2f)
+                moveTo(12f, 3.5f)
+                curveTo(14.6f, 6f, 15.8f, 9f, 15.8f, 12f)
+                curveTo(15.8f, 15f, 14.6f, 18f, 12f, 20.5f)
+                curveTo(9.4f, 18f, 8.2f, 15f, 8.2f, 12f)
+                curveTo(8.2f, 9f, 9.4f, 6f, 12f, 3.5f)
+            }
+        }
+    }
+
+    val VolumeOn: ImageVector by lazy {
+        strokeIcon("VolumeOn") {
+            strokePath {
+                moveTo(4.5f, 9.5f)
+                horizontalLineTo(8f)
+                lineTo(12.5f, 5.8f)
+                verticalLineTo(18.2f)
+                lineTo(8f, 14.5f)
+                horizontalLineTo(4.5f)
+                close()
+                moveTo(16f, 9.2f)
+                curveTo(17.2f, 10.3f, 17.2f, 13.7f, 16f, 14.8f)
+                moveTo(18.6f, 6.8f)
+                curveTo(20.8f, 9.2f, 20.8f, 14.8f, 18.6f, 17.2f)
+            }
+        }
+    }
+
+    val VolumeOff: ImageVector by lazy {
+        strokeIcon("VolumeOff") {
+            strokePath {
+                moveTo(4.5f, 9.5f)
+                horizontalLineTo(8f)
+                lineTo(12.5f, 5.8f)
+                verticalLineTo(18.2f)
+                lineTo(8f, 14.5f)
+                horizontalLineTo(4.5f)
+                close()
+                moveTo(15.8f, 9.2f)
+                lineTo(20f, 14.8f)
+                moveTo(20f, 9.2f)
+                lineTo(15.8f, 14.8f)
+            }
+        }
+    }
+
+    val StopSquare: ImageVector by lazy {
+        strokeIcon("StopSquare") {
+            strokePath {
+                moveTo(7.5f, 6.5f)
+                horizontalLineTo(16.5f)
+                curveTo(17.1f, 6.5f, 17.5f, 6.9f, 17.5f, 7.5f)
+                verticalLineTo(16.5f)
+                curveTo(17.5f, 17.1f, 17.1f, 17.5f, 16.5f, 17.5f)
+                horizontalLineTo(7.5f)
+                curveTo(6.9f, 17.5f, 6.5f, 17.1f, 6.5f, 16.5f)
+                verticalLineTo(7.5f)
+                curveTo(6.5f, 6.9f, 6.9f, 6.5f, 7.5f, 6.5f)
+                close()
+            }
+        }
+    }
+
+    val UploadFile: ImageVector by lazy {
+        strokeIcon("UploadFile") {
+            strokePath {
+                moveTo(12f, 15.5f)
+                verticalLineTo(5f)
+                moveTo(8.2f, 8.8f)
+                lineTo(12f, 5f)
+                lineTo(15.8f, 8.8f)
+                moveTo(4.5f, 16.5f)
+                verticalLineTo(18.5f)
+                curveTo(4.5f, 19.3f, 5.2f, 20f, 6f, 20f)
+                horizontalLineTo(18f)
+                curveTo(18.8f, 20f, 19.5f, 19.3f, 19.5f, 18.5f)
+                verticalLineTo(16.5f)
+            }
+        }
+    }
 }

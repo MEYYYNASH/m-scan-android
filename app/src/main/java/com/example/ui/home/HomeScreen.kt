@@ -80,6 +80,7 @@ fun HomeScreen(
     onOpenDocument: (Long) -> Unit,
     onOpenOcr: (Long?) -> Unit,
     onOpenAi: (Long?) -> Unit,
+    onOpenAiTool: (String) -> Unit = { onOpenAi(null) },
     onOpenPdfStudio: (String) -> Unit
 ) {
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
@@ -100,6 +101,18 @@ fun HomeScreen(
 
     val documentTools = remember(documents) {
         listOf(
+            DocumentToolItem("Live translate", "Khmer & English", MScanIcons.Translate, "qa_live_translate") {
+                onOpenAiTool("translate")
+            },
+            DocumentToolItem("Analyze files", "PDF, DOCX, XLSX", MScanIcons.UploadFile, "qa_analyze_files") {
+                onOpenAiTool("docs")
+            },
+            DocumentToolItem("Transcribe", "Voice & audio", MScanIcons.AudioWave, "qa_transcribe") {
+                onOpenAiTool("transcribe")
+            },
+            DocumentToolItem("Deep research", "Web report", MScanIcons.Globe, "qa_deep_research") {
+                onOpenAiTool("research")
+            },
             DocumentToolItem("OCR text", "Extract words", MScanIcons.OcrText, "qa_ocr") {
                 onOpenOcr(documents.firstOrNull()?.id)
             },
@@ -290,7 +303,7 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Summarize, extract dates and notes",
+                            text = "Docs, Live Translate, Transcribe & Research",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

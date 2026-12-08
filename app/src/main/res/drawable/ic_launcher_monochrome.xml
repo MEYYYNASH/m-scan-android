@@ -4,11 +4,36 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Crisp geometric M-Scan silhouette for Android 13+ Material You themed icons -->
+    <!-- Clean viewfinder brackets + optical lens silhouette for Android 13+ themed icons -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M31,42 V34 C31,32.3 32.3,31 34,31 H42" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M66,31 H74 C75.7,31 77,32.3 77,34 V42" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M31,66 V74 C31,75.7 32.3,77 34,77 H42" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M66,77 H74 C75.7,77 77,75.7 77,74 V66" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4.5"
+        android:pathData="M54,40 A14,14 0 1,1 53.99,40 Z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M31,75V39L43,29L54,48L65,31H77V75L67,71V48L54,67L41,47V67C41,72 37,75 31,75Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M24,52.5H84V55.5H24Z" />
+        android:pathData="M54,48 A6,6 0 1,1 53.99,48 Z" />
 </vector>

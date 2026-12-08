@@ -230,9 +230,9 @@ fun ProfileSettingsScreen(
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = if (hasApiKey && maskedApiKey != null) {
-                            "Saved key: $maskedApiKey. Enter a new token below to replace it, or remove it anytime."
+                            "Saved key: $maskedApiKey. Used for Deep Research and real-time Live Speech-to-Speech. Docs, Audio Transcription, and Khmer OCR run automatically with no key."
                         } else {
-                            "Paste your personal Gemini API key token to unlock live Ask AI chat and summaries. Stored locally with Android Keystore AES-256 encryption."
+                            "Docs, Office files, Audio Transcription, and Khmer OCR work automatically with no key. Add your personal Gemini API key to unlock Deep Research and real-time Live Speech-to-Speech (stored with AES-256 Keystore encryption)."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

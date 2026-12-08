@@ -189,11 +189,10 @@ fun OcrScreen(
                         OcrLanguageCatalog.languages.forEach { lang ->
                             val isSelected = selectedLang == lang.code
                             val isAiVision = lang.status == OcrAvailabilityStatus.AI_VISION
-                            val aiVisionReady = hasApiKey && isOnline
+                            val aiVisionReady = isOnline
                             val badgeText = when {
                                 lang.status == OcrAvailabilityStatus.READY -> lang.status.badgeLabel
                                 isAiVision && aiVisionReady -> "AI Vision Ready"
-                                isAiVision && !hasApiKey -> "Needs API Key"
                                 isAiVision -> "Needs Internet"
                                 else -> lang.status.badgeLabel
                             }
@@ -250,7 +249,7 @@ fun OcrScreen(
             }
 
             item {
-                val aiUnavailable = selectedLang == "km" && (!hasApiKey || !isOnline)
+                val aiUnavailable = selectedLang == "km" && !isOnline
                 val canRun = selectedDoc != null && !ocrState.isRunning && !aiUnavailable
                 Button(
                     onClick = { selectedDoc?.let { viewModel.runOcrForDocument(it, selectedLang) } },
@@ -276,7 +275,13 @@ fun OcrScreen(
                     } else {
                         Icon(MScanIcons.OcrText, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(if (selectedLang == "km") "Khmer OCR not bundled yet" else "Extract text")
+                        Text(
+                            when {
+                                selectedLang == "km" && !isOnline -> "Connect to run Khmer OCR"
+                                selectedLang == "km" -> "Extract Khmer & English text"
+                                else -> "Extract text"
+                            }
+                        )
                     }
                 }
             }

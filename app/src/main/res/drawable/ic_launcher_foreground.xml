@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/img_mscan_icon"
+        android:drawable="@drawable/ic_mscan_lens_foreground_1796711187654"
         android:gravity="center" />
 </layer-list>
