@@ -15,11 +15,19 @@ import android.os.ParcelFileDescriptor
 import com.example.core.datastore.QualityPreset
 import com.example.core.scanner.ImageProcessor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.min
+
+enum class PdfPageSize(val label: String, val widthPt: Int, val heightPt: Int) {
+    AUTO_FIT("Auto fit", 595, 842),
+    A4("A4", 595, 842),
+    LETTER("US Letter", 612, 792),
+    LEGAL("Legal", 612, 1008)
+}
 
 data class PdfAnnotationSpec(
     val pageIndex: Int,
@@ -104,26 +112,37 @@ object PdfEngine {
     suspend fun createPdfFromImages(
         imageFiles: List<File>,
         outputFile: File,
-        quality: QualityPreset = QualityPreset.BALANCED
+        quality: QualityPreset = QualityPreset.BALANCED,
+        pageSize: PdfPageSize = PdfPageSize.A4,
+        onProgress: ((completed: Int, total: Int) -> Unit)? = null
     ): File = withContext(Dispatchers.IO) {
         if (imageFiles.isEmpty()) throw IllegalArgumentException("Select at least one image to create a PDF.")
         val pdfDocument = PdfDocument()
         try {
             imageFiles.forEachIndexed { idx, imgFile ->
+                ensureActive()
                 val rawBitmap = ImageProcessor.loadBitmapWithExif(imgFile, quality.maxDimensionPx)
                     ?: throw IllegalStateException("Failed to decode image: ${imgFile.name}")
                 val compressed = recompressBitmap(rawBitmap, quality.jpegQuality)
                 if (compressed !== rawBitmap) rawBitmap.recycle()
 
                 val isLandscape = compressed.width > compressed.height
-                val pageW = if (isLandscape) A4_HEIGHT_PT else A4_WIDTH_PT
-                val pageH = if (isLandscape) A4_WIDTH_PT else A4_HEIGHT_PT
+                val (pageW, pageH) = if (pageSize == PdfPageSize.AUTO_FIT) {
+                    val baseW = 595
+                    val scaledH = (baseW * (compressed.height.toFloat() / compressed.width.coerceAtLeast(1)))
+                        .toInt().coerceIn(320, 1200)
+                    baseW to scaledH
+                } else {
+                    val w = if (isLandscape) pageSize.heightPt else pageSize.widthPt
+                    val h = if (isLandscape) pageSize.widthPt else pageSize.heightPt
+                    w to h
+                }
                 val pageInfo = PdfDocument.PageInfo.Builder(pageW, pageH, idx + 1).create()
                 val page = pdfDocument.startPage(pageInfo)
                 val canvas = page.canvas
                 canvas.drawColor(Color.WHITE)
 
-                val margin = 16f
+                val margin = if (pageSize == PdfPageSize.AUTO_FIT) 0f else 16f
                 val availW = pageW - margin * 2
                 val availH = pageH - margin * 2
                 val scale = min(availW / compressed.width.toFloat(), availH / compressed.height.toFloat())
@@ -136,7 +155,9 @@ object PdfEngine {
 
                 pdfDocument.finishPage(page)
                 compressed.recycle()
+                onProgress?.invoke(idx + 1, imageFiles.size)
             }
+            ensureActive()
             FileOutputStream(outputFile).use { out -> pdfDocument.writeTo(out) }
         } finally {
             pdfDocument.close()

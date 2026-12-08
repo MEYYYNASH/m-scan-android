@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,7 +20,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -61,7 +64,8 @@ import com.example.ui.theme.MScanRadii
 fun OcrScreen(
     viewModel: MScanAppViewModel,
     initialDocumentId: Long?,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenAi: (Long) -> Unit = {}
 ) {
     val activeDocs by viewModel.activeDocuments.collectAsStateWithLifecycle()
     val ocrEligibleDocs = remember(activeDocs) {
@@ -106,11 +110,17 @@ fun OcrScreen(
                 .padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.size(48.dp)
+            GlassSurface(
+                shape = MScanRadii.PillShape,
+                strong = false,
+                modifier = Modifier
+                    .padding(start = 4.dp, end = 10.dp)
+                    .size(44.dp)
+                    .pressScale(onClick = onBack)
             ) {
-                Icon(MScanIcons.ArrowBack, "Back", modifier = Modifier.size(21.dp))
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(MScanIcons.ArrowBack, "Back", modifier = Modifier.size(21.dp))
+                }
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text("OCR text extraction", style = MaterialTheme.typography.titleLarge)
@@ -124,7 +134,7 @@ fun OcrScreen(
 
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
@@ -265,6 +275,7 @@ fun OcrScreen(
                 }
             }
 
+            // Rounded extracted-text card with bounded inner scroll so rounded corners never clip into sharp edges
             item {
                 GlassSurface(
                     shape = MScanRadii.CardShape,
@@ -315,6 +326,7 @@ fun OcrScreen(
                                 value = editableText,
                                 onValueChange = { editableText = it },
                                 minLines = 7,
+                                maxLines = 14,
                                 shape = MScanRadii.SmallShape,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -325,16 +337,53 @@ fun OcrScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         } else {
-                            SelectionContainer {
-                                Text(
-                                    text = editableText,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 120.dp, max = 360.dp)
+                                    .clip(MScanRadii.SmallShape)
+                                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f))
+                                    .border(1.dp, ext.glassEdge, MScanRadii.SmallShape)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(14.dp)
+                            ) {
+                                SelectionContainer {
+                                    Text(
+                                        text = editableText,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
 
                         Spacer(Modifier.height(14.dp))
+
+                        // Ask AI directly with the extracted OCR text
+                        Button(
+                            onClick = {
+                                val doc = selectedDoc ?: return@Button
+                                viewModel.updateOcrDraftText(doc.id, editableText, selectedLang)
+                                onOpenAi(doc.id)
+                            },
+                            enabled = selectedDoc != null && editableText.isNotBlank(),
+                            shape = MScanRadii.PillShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ext.selectedTint,
+                                contentColor = ext.onSelectedTint
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("ocr_ask_ai_button")
+                        ) {
+                            Icon(MScanIcons.Sparkle, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Ask AI with OCR text", style = MaterialTheme.typography.labelLarge)
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
                                 onClick = {
@@ -360,7 +409,10 @@ fun OcrScreen(
                                     containerColor = ext.actionAccent,
                                     contentColor = ext.onActionAccent
                                 ),
-                                modifier = Modifier.weight(1f).height(48.dp)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("ocr_export_txt_button")
                             ) {
                                 Text("Export TXT")
                             }

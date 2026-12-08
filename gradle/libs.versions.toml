@@ -43,6 +43,7 @@ googleid = "1.1.1"
 mlkitTextRecognition = "16.0.1"
 workRuntimeKtx = "2.10.0"
 exifinterface = "1.4.0"
+opencv = "4.10.0"
 
 
 [libraries]
@@ -100,6 +101,7 @@ googleid = { group = "com.google.android.libraries.identity.googleid", name = "g
 mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
 androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "workRuntimeKtx" }
 androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version.ref = "exifinterface" }
+opencv = { group = "org.opencv", name = "opencv", version.ref = "opencv" }
 
 
 [plugins]

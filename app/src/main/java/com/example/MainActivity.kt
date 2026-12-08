@@ -11,6 +11,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.core.scanner.processor.OpenCvRuntime
 import com.example.ui.MScanAppViewModel
 import com.example.ui.navigation.MScanRootApp
 import com.example.ui.theme.MScanTheme
@@ -19,6 +20,7 @@ import com.example.ui.theme.ThemeMode
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        OpenCvRuntime.ensureInitialized()
         enableEdgeToEdge()
         setContent {
             val viewModel: MScanAppViewModel = viewModel()

@@ -570,7 +570,8 @@ private fun FileMenuRow(
 fun MScanSuccessDialog(
     event: SuccessEvent,
     onDismiss: () -> Unit,
-    onOpenDocument: ((Long) -> Unit)? = null
+    onOpenDocument: ((Long) -> Unit)? = null,
+    onAskAi: ((Long) -> Unit)? = null
 ) {
     val ext = LocalMScanColors.current
     Dialog(onDismissRequest = onDismiss) {
@@ -628,6 +629,29 @@ fun MScanSuccessDialog(
                     textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(20.dp))
+
+                if (event.documentId != null && onAskAi != null) {
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onAskAi(event.documentId)
+                        },
+                        shape = MScanRadii.PillShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ext.selectedTint,
+                            contentColor = ext.onSelectedTint
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("success_dialog_ask_ai_button")
+                    ) {
+                        Icon(MScanIcons.Sparkle, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Ask AI about this file", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
 
                 if (event.documentId != null && onOpenDocument != null) {
                     OutlinedButton(

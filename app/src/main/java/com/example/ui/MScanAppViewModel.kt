@@ -20,9 +20,12 @@ import com.example.core.datastore.UserPreferencesRepository
 import com.example.core.network.NetworkMonitor
 import com.example.core.pdf.PdfEditSpec
 import com.example.core.pdf.PdfEngine
+import com.example.core.pdf.PdfPageSize
 import com.example.core.scanner.ImageProcessor
 import com.example.core.scanner.OcrEngine
 import com.example.core.scanner.ScanEditConfig
+import com.example.core.scanner.processor.CropEngine
+import com.example.core.scanner.processor.ScanQualityReport
 import com.example.core.security.SecureApiKeyStore
 import com.example.core.storage.DeviceStorageOverview
 import com.example.core.storage.DocumentRepository
@@ -33,8 +36,11 @@ import com.example.core.updater.UpdateManager
 import com.example.core.updater.UpdateUiState
 import com.example.ui.theme.MScanThemePreset
 import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -71,11 +77,18 @@ data class TopIslandState(
     val eventId: Long = 0L
 )
 
+data class ScanExportProgress(
+    val fraction: Float,
+    val stageLabel: String
+)
+
 data class ScannedPageDraft(
     val id: String = java.util.UUID.randomUUID().toString(),
     val rawFile: File,
     val processedFile: File = rawFile,
-    val config: ScanEditConfig = ScanEditConfig()
+    val config: ScanEditConfig = ScanEditConfig(),
+    val qualityReport: ScanQualityReport = ScanQualityReport(),
+    val isFromGallery: Boolean = false
 )
 
 data class AiScreenState(
@@ -189,6 +202,10 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _scanExportProgress = MutableStateFlow<ScanExportProgress?>(null)
+    val scanExportProgress: StateFlow<ScanExportProgress?> = _scanExportProgress.asStateFlow()
+    private var activeScanExportJob: Job? = null
 
     private val _ocrState = MutableStateFlow(OcrUiState())
     val ocrState: StateFlow<OcrUiState> = _ocrState.asStateFlow()
@@ -527,39 +544,77 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // --- Scanner Save ---
+    // --- Scanner Save (Shared OpenCV Pipeline + Progress + Cancellation + PDF Page Size) ---
+    fun cancelScanExport() {
+        activeScanExportJob?.cancel()
+        activeScanExportJob = null
+        _scanExportProgress.value = null
+        _isBusy.value = false
+        emitIsland(TopIslandKind.SAVED, "Export cancelled")
+    }
+
     fun saveScannedPages(
         pages: List<ScannedPageDraft>,
         documentTitle: String,
         format: DocumentFileType,
         folderId: Long? = null,
+        pdfPageSize: PdfPageSize = PdfPageSize.A4,
         runAutoOcr: Boolean = true,
         onSaved: (Long) -> Unit = {}
     ) {
         if (pages.isEmpty()) return
-        viewModelScope.launch {
+        activeScanExportJob?.cancel()
+        activeScanExportJob = viewModelScope.launch {
             _isBusy.value = true
+            _scanExportProgress.value = ScanExportProgress(0.05f, "Preparing ${pages.size} page(s)...")
             if (runAutoOcr) emitIsland(TopIslandKind.OCR_RUNNING, "Saving and running OCR")
+            val tempProcessedFiles = mutableListOf<File>()
             try {
                 val quality = preferences.value.scanQuality
+                val fmt = if (format == DocumentFileType.PNG) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+                val ext = if (format == DocumentFileType.PNG) "png" else "jpg"
+
                 val processedFiles = pages.mapIndexed { idx, draft ->
-                    val rawBmp = ImageProcessor.loadBitmapWithExif(draft.rawFile, quality.maxDimensionPx)
-                        ?: throw IllegalStateException("Cannot read scanned page ${idx + 1}")
-                    val outBmp = ImageProcessor.processBitmap(rawBmp, draft.config)
-                    rawBmp.recycle()
-                    val fmt = if (format == DocumentFileType.PNG) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
-                    val ext = if (format == DocumentFileType.PNG) "png" else "jpg"
+                    ensureActive()
+                    val baseFrac = (idx.toFloat() / pages.size.toFloat()) * 0.55f
+                    _scanExportProgress.value = ScanExportProgress(
+                        fraction = (0.05f + baseFrac).coerceIn(0.05f, 0.60f),
+                        stageLabel = "Enhancing page ${idx + 1} of ${pages.size}..."
+                    )
                     val outFile = storageManager.createTargetFile("${documentTitle}_p${idx + 1}", ext, storageManager.scansDir)
-                    ImageProcessor.saveBitmapToFile(outBmp, outFile, fmt, quality.jpegQuality)
-                    outBmp.recycle()
+                    CropEngine.processFileToOutput(
+                        rawFile = draft.rawFile,
+                        config = draft.config,
+                        outputFile = outFile,
+                        maxDimensionPx = quality.maxDimensionPx,
+                        compressFormat = fmt,
+                        jpegQuality = quality.jpegQuality
+                    )
+                    tempProcessedFiles.add(outFile)
                     outFile
                 }
 
+                ensureActive()
                 val savedId: Long = when (format) {
                     DocumentFileType.PDF -> {
                         val pdfFile = storageManager.createTargetFile(documentTitle, "pdf")
-                        PdfEngine.createPdfFromImages(processedFiles, pdfFile, preferences.value.pdfQuality)
+                        _scanExportProgress.value = ScanExportProgress(0.62f, "Building ${pdfPageSize.label} PDF...")
+                        PdfEngine.createPdfFromImages(
+                            imageFiles = processedFiles,
+                            outputFile = pdfFile,
+                            quality = preferences.value.pdfQuality,
+                            pageSize = pdfPageSize,
+                            onProgress = { done, total ->
+                                val pdfFrac = 0.62f + (done.toFloat() / total.coerceAtLeast(1)) * 0.23f
+                                _scanExportProgress.value = ScanExportProgress(
+                                    fraction = pdfFrac.coerceIn(0.62f, 0.85f),
+                                    stageLabel = "Writing PDF page $done of $total..."
+                                )
+                            }
+                        )
+                        ensureActive()
                         val ocrText = if (runAutoOcr) {
+                            _scanExportProgress.value = ScanExportProgress(0.90f, "Extracting OCR text...")
                             runCatching {
                                 ocrEngine.recognizeFile(pdfFile, isPdf = true, languageCode = "en").text
                             }.getOrDefault("")
@@ -577,8 +632,13 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     DocumentFileType.JPG, DocumentFileType.PNG -> {
                         var firstId = 0L
                         processedFiles.forEachIndexed { idx, imgFile ->
+                            ensureActive()
                             val title = if (processedFiles.size == 1) documentTitle else "${documentTitle}_Page${idx + 1}"
                             val ocrText = if (runAutoOcr) {
+                                _scanExportProgress.value = ScanExportProgress(
+                                    fraction = 0.65f + (idx.toFloat() / processedFiles.size) * 0.30f,
+                                    stageLabel = "Extracting OCR for page ${idx + 1}..."
+                                )
                                 runCatching {
                                     ocrEngine.recognizeFile(imgFile, isPdf = false, languageCode = "en").text
                                 }.getOrDefault("")
@@ -599,6 +659,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     else -> throw IllegalArgumentException("Unsupported scan export format")
                 }
 
+                _scanExportProgress.value = ScanExportProgress(1f, "Done")
                 emitIsland(TopIslandKind.SAVED, "Scan saved as ${format.label}")
                 _successEvent.value = SuccessEvent(
                     title = "Successful",
@@ -606,12 +667,19 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     documentId = savedId
                 )
                 onSaved(savedId)
+            } catch (ce: CancellationException) {
+                if (format == DocumentFileType.PDF) {
+                    tempProcessedFiles.forEach { runCatching { it.delete() } }
+                }
+                throw ce
             } catch (e: Exception) {
                 val msg = "Failed to save scan: ${e.localizedMessage ?: "Processing error"}"
                 _lastError.value = msg
                 emitIsland(TopIslandKind.ERROR, msg)
             } finally {
+                _scanExportProgress.value = null
                 _isBusy.value = false
+                activeScanExportJob = null
             }
         }
     }

@@ -160,32 +160,23 @@ fun GlassSurface(
     val ext = LocalMScanColors.current
     val resolvedFill = fillColor ?: if (strong) ext.glassSurfaceStrong else ext.glassSurface
     val resolvedBorder = borderColor ?: ext.glassBorder
+    val topSheen = if (ext.isDark) {
+        resolvedFill.copy(alpha = (resolvedFill.alpha + 0.06f).coerceAtMost(0.95f))
+    } else {
+        resolvedFill.copy(alpha = (resolvedFill.alpha + 0.08f).coerceAtMost(0.96f))
+    }
 
+    // Note: Avoid Modifier.shadow() on semi-transparent glass surfaces because Android's
+    // hardware RenderNode shadow bleeds visibly as an inner rectangular box through alpha < 1 fills.
     Box(
         modifier = modifier
-            .shadow(
-                elevation = shadowElevation,
-                shape = shape,
-                ambientColor = ext.glassShadow,
-                spotColor = ext.glassShadow,
-                clip = false
-            )
             .clip(shape)
-            .background(resolvedFill)
-            .drawWithContent {
-                drawContent()
-                val highlightHeight = (size.height * 0.16f).coerceIn(6.dp.toPx(), 18.dp.toPx())
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            ext.glassTopHighlight.copy(alpha = if (ext.isDark) 0.14f else 0.36f),
-                            Color.Transparent
-                        ),
-                        startY = 0f,
-                        endY = highlightHeight
-                    )
-                )
-            }
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = listOf(topSheen, resolvedFill)
+                ),
+                shape = shape
+            )
             .border(BorderStroke(borderWidth, resolvedBorder), shape),
         content = content
     )

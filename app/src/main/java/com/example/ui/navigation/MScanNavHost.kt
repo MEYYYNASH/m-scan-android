@@ -73,7 +73,7 @@ object MScanRoutes {
     const val ONBOARDING = "onboarding"
     const val HOME = "home"
     const val SEARCH = "search"
-    const val SCANNER = "scanner"
+    const val SCANNER = "scanner?photoImport={photoImport}"
     const val FILES = "files"
     const val PROFILE = "profile"
     const val READER = "reader/{documentId}"
@@ -81,6 +81,7 @@ object MScanRoutes {
     const val ASSISTANT = "assistant?documentId={documentId}"
     const val PDF_STUDIO = "pdf_studio?mode={mode}&documentId={documentId}"
 
+    fun scanner(photoImport: Boolean = false) = "scanner?photoImport=$photoImport"
     fun reader(docId: Long) = "reader/$docId"
     fun ocr(docId: Long? = null) = if (docId != null) "ocr?documentId=$docId" else "ocr"
     fun assistant(docId: Long? = null) = if (docId != null) "assistant?documentId=$docId" else "assistant"
@@ -188,7 +189,7 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
     val isTopLevelTab = currentRoute == MScanRoutes.MAIN_TABS || currentRoute == null
-    val isScanner = currentRoute == MScanRoutes.SCANNER
+    val isScanner = currentRoute?.startsWith("scanner") == true
 
     // Pressing system Back on Search / Library / Profile smoothly returns to Home
     BackHandler(enabled = isTopLevelTab && activeTab != BottomNavTab.HOME) {
@@ -264,7 +265,7 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                             ) {
                                 HomeScreen(
                                     viewModel = viewModel,
-                                    onOpenScanner = { navController.navigate(MScanRoutes.SCANNER) },
+                                    onOpenScanner = { navController.navigate(MScanRoutes.scanner(false)) },
                                     onOpenSearch = { selectTab(BottomNavTab.SEARCH) },
                                     onOpenFiles = { folderId ->
                                         selectTab(BottomNavTab.FILES, folderId = folderId, applyFolder = true)
@@ -304,7 +305,7 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                                     viewModel = viewModel,
                                     initialFolderId = filesFolderId,
                                     folderSelectionNonce = filesFolderNonce,
-                                    onOpenScanner = { navController.navigate(MScanRoutes.SCANNER) },
+                                    onOpenScanner = { navController.navigate(MScanRoutes.scanner(false)) },
                                     onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) },
                                     onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
                                     onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) }
@@ -326,13 +327,21 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
 
                     composable(
                         route = MScanRoutes.SCANNER,
+                        arguments = listOf(
+                            navArgument("photoImport") {
+                                type = NavType.BoolType
+                                defaultValue = false
+                            }
+                        ),
                         enterTransition = { detailEnter() },
                         exitTransition = { detailCoveredExit() },
                         popEnterTransition = { detailUncoveredPopEnter() },
                         popExitTransition = { detailPopExit() }
-                    ) {
+                    ) { entry ->
+                        val startPhoto = entry.arguments?.getBoolean("photoImport") ?: false
                         ScannerScreen(
                             viewModel = viewModel,
+                            startPhotoImport = startPhoto,
                             onBack = { navController.popBackStack() },
                             onDocumentSaved = { docId ->
                                 navController.popBackStack()
@@ -377,7 +386,8 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                         OcrScreen(
                             viewModel = viewModel,
                             initialDocumentId = docId,
-                            onBack = { navController.popBackStack() }
+                            onBack = { navController.popBackStack() },
+                            onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) }
                         )
                     }
 
@@ -456,13 +466,9 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                             selectTab(tab)
                         }
                     },
-                    onActionScan = { navController.navigate(MScanRoutes.SCANNER) },
+                    onActionScan = { navController.navigate(MScanRoutes.scanner(false)) },
                     onActionImportPdf = { pdfImportLauncher.launch(arrayOf("application/pdf")) },
-                    onActionImportImage = {
-                        imageImportLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
+                    onActionImportImage = { navController.navigate(MScanRoutes.scanner(true)) },
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
@@ -475,6 +481,9 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
             onDismiss = { viewModel.dismissSuccessEvent() },
             onOpenDocument = evt.documentId?.let { id ->
                 { navController.navigate(MScanRoutes.reader(id)) }
+            },
+            onAskAi = evt.documentId?.let { id ->
+                { navController.navigate(MScanRoutes.assistant(id)) }
             }
         )
     }
