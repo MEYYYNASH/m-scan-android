@@ -90,7 +90,7 @@ fun SearchScreen(
             .background(Color.Transparent)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(top = 56.dp)
+            .padding(top = 14.dp)
     ) {
         Column(modifier = Modifier.padding(horizontal = 20.dp)) {
             if (!isOnline) {

@@ -7,7 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -43,8 +43,8 @@ import com.example.ui.assistant.AiAssistantScreen
 import com.example.ui.components.BottomNavTab
 import com.example.ui.components.MScanBottomIsland
 import com.example.ui.components.MScanGlassBackdrop
+import com.example.ui.components.MScanStatusToast
 import com.example.ui.components.MScanSuccessDialog
-import com.example.ui.components.MScanTopIsland
 import com.example.ui.components.UpdateVerificationDialog
 import com.example.ui.files.FilesScreen
 import com.example.ui.home.HomeScreen
@@ -95,14 +95,14 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
     val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val topIsland by viewModel.topIsland.collectAsStateWithLifecycle()
-    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
 
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val density = LocalDensity.current
     val reducedMotion = LocalReducedMotion.current
-    val tabSlidePx = remember(density) { with(density) { 40.dp.roundToPx() } }
+    val tabSlidePx = remember(density) { with(density) { 16.dp.roundToPx() } }
+    val emphasizedDecelerate = remember { CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f) }
 
     // Global bottom-island import launchers
     val pdfImportLauncher = rememberLauncherForActivityResult(
@@ -141,47 +141,48 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
     val isScanner = currentRoute == MScanRoutes.SCANNER
 
     fun AnimatedContentTransitionScope<NavBackStackEntry>.tabEnter(): EnterTransition {
-        if (reducedMotion) return fadeIn(tween(120))
+        if (reducedMotion) return fadeIn(tween(80))
         val fromIdx = tabIndexForRoute(initialState.destination.route)
         val toIdx = tabIndexForRoute(targetState.destination.route)
         if (fromIdx != null && toIdx != null) {
             val dir = if (toIdx >= fromIdx) 1 else -1
             return slideInHorizontally(
-                animationSpec = tween(MScanMotion.TabDurationMs, easing = FastOutSlowInEasing),
+                animationSpec = tween(
+                    durationMillis = MScanMotion.TabEnterDurationMs,
+                    delayMillis = MScanMotion.TabEnterDelayMs,
+                    easing = emphasizedDecelerate
+                ),
                 initialOffsetX = { dir * tabSlidePx }
-            ) + fadeIn(tween(MScanMotion.TabDurationMs, easing = FastOutSlowInEasing))
+            ) + fadeIn(
+                animationSpec = tween(
+                    durationMillis = MScanMotion.TabEnterDurationMs,
+                    delayMillis = MScanMotion.TabEnterDelayMs,
+                    easing = emphasizedDecelerate
+                )
+            )
         }
-        return fadeIn(tween(300))
+        return fadeIn(tween(180, easing = emphasizedDecelerate))
     }
 
     fun AnimatedContentTransitionScope<NavBackStackEntry>.tabExit(): ExitTransition {
-        if (reducedMotion) return fadeOut(tween(120))
-        val fromIdx = tabIndexForRoute(initialState.destination.route)
-        val toIdx = tabIndexForRoute(targetState.destination.route)
-        if (fromIdx != null && toIdx != null) {
-            val dir = if (toIdx >= fromIdx) -1 else 1
-            return slideOutHorizontally(
-                animationSpec = tween(MScanMotion.TabDurationMs, easing = FastOutSlowInEasing),
-                targetOffsetX = { dir * tabSlidePx }
-            ) + fadeOut(tween(MScanMotion.TabDurationMs, easing = FastOutSlowInEasing))
-        }
-        return fadeOut(tween(240))
+        if (reducedMotion) return fadeOut(tween(80))
+        return fadeOut(tween(MScanMotion.TabExitDurationMs))
     }
 
     fun detailEnter(): EnterTransition {
-        if (reducedMotion) return fadeIn(tween(120))
+        if (reducedMotion) return fadeIn(tween(80))
         return slideInHorizontally(
-            animationSpec = tween(MScanMotion.DetailDurationMs, easing = FastOutSlowInEasing),
-            initialOffsetX = { it }
-        ) + fadeIn(tween(260))
+            animationSpec = tween(MScanMotion.DetailDurationMs, easing = emphasizedDecelerate),
+            initialOffsetX = { (it * 0.25f).toInt() }
+        ) + fadeIn(tween(200, easing = emphasizedDecelerate))
     }
 
     fun detailPopExit(): ExitTransition {
-        if (reducedMotion) return fadeOut(tween(120))
+        if (reducedMotion) return fadeOut(tween(80))
         return slideOutHorizontally(
-            animationSpec = tween(MScanMotion.DetailDurationMs, easing = FastOutSlowInEasing),
-            targetOffsetX = { it }
-        ) + fadeOut(tween(240))
+            animationSpec = tween(220, easing = emphasizedDecelerate),
+            targetOffsetX = { (it * 0.22f).toInt() }
+        ) + fadeOut(tween(170))
     }
 
     MScanGlassBackdrop {
@@ -388,17 +389,17 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                     }
                 }
 
-                // Floating Top Status Island (hidden only inside full-screen camera scanner)
+                // Transient status toast (zero permanent footprint; appears only during active status events)
                 if (!isScanner) {
-                    MScanTopIsland(
+                    MScanStatusToast(
                         state = topIsland,
-                        isOnline = isOnline,
                         onResetIdle = { viewModel.resetIslandToIdle() },
-                        modifier = Modifier.align(Alignment.TopCenter)
+                        bottomBarVisible = isTopLevelTab,
+                        modifier = Modifier.align(Alignment.BottomCenter)
                     )
                 }
 
-                // Floating Bottom Island Navigation (slides down on detail pages, springs back on return)
+                // Floating bottom pill dock navigation
                 MScanBottomIsland(
                     visible = isTopLevelTab,
                     currentRoute = normalizedTabRoute,

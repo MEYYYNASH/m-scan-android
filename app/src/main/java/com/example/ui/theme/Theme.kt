@@ -47,25 +47,28 @@ object MScanSpacing {
 }
 
 object MScanMotion {
-    const val TabDurationMs = 450
-    const val DetailDurationMs = 550
-    const val RevealDurationMs = 340
-    const val RevealStaggerMs = 42
-    const val IslandAutoCollapseMs = 3000L
-    const val PressScale = 0.96f
+    const val TabExitDurationMs = 95
+    const val TabEnterDurationMs = 195
+    const val TabEnterDelayMs = 40
+    const val TabDurationMs = 195
+    const val DetailDurationMs = 280
+    const val RevealDurationMs = 180
+    const val RevealStaggerMs = 0
+    const val IslandAutoCollapseMs = 2600L
+    const val PressScale = 0.97f
 
     fun <T> islandSpring() = spring<T>(
-        dampingRatio = 0.72f,
-        stiffness = Spring.StiffnessMediumLow
+        dampingRatio = 0.84f,
+        stiffness = Spring.StiffnessMedium
     )
 
     fun <T> menuSpring() = spring<T>(
-        dampingRatio = 0.74f,
+        dampingRatio = 0.85f,
         stiffness = Spring.StiffnessMedium
     )
 
     fun <T> toggleSpring() = spring<T>(
-        dampingRatio = 0.65f,
+        dampingRatio = 0.78f,
         stiffness = Spring.StiffnessMedium
     )
 }
@@ -114,20 +117,21 @@ private fun buildExtendedColors(
             onActionAccent = onAction,
             selectedTint = selected,
             onSelectedTint = onSelected,
-            glassSurface = Color(0xCCFFFFFF),
-            glassSurfaceStrong = Color(0xE8FFFFFF),
-            glassBorder = Color(0xB8FFFFFF),
-            glassTopHighlight = Color(0xD6FFFFFF),
-            glassShadow = Color(0x14111314),
-            orbPrimary = action.copy(alpha = 0.24f),
-            orbSecondary = selected.copy(alpha = 0.62f),
+            // Crisp luminous ceramic white surfaces with refined hairline border (zero muddy gray fog)
+            glassSurface = Color(0xFAFFFFFF),
+            glassSurfaceStrong = Color(0xFFFFFFFF),
+            glassBorder = Color(0xFFE7E5DD),
+            glassTopHighlight = Color(0xFFFFFFFF),
+            glassShadow = Color(0x0E111314),
+            orbPrimary = action.copy(alpha = 0.11f),
+            orbSecondary = selected.copy(alpha = 0.34f),
             verifiedGreen = MScanVerifiedLight,
             warningAmber = MScanWarningLight,
-            navIslandSurface = Color(0xE0FFFFFF),
-            navIslandBorder = Color(0xD0FFFFFF),
-            navInactiveIcon = Color(0xFF565B60),
-            skeletonBase = Color(0xFFE7E6DF),
-            skeletonHighlight = Color(0xFFF3F2EC)
+            navIslandSurface = Color(0xFAFFFFFF),
+            navIslandBorder = Color(0xFFE2E0D8),
+            navInactiveIcon = Color(0xFF5D6268),
+            skeletonBase = Color(0xFFECEBE4),
+            skeletonHighlight = Color(0xFFF6F5F0)
         )
     } else {
         MScanExtendedColors(
@@ -136,20 +140,21 @@ private fun buildExtendedColors(
             onActionAccent = onAction,
             selectedTint = selected,
             onSelectedTint = onSelected,
-            glassSurface = Color(0xB81D2022),
-            glassSurfaceStrong = Color(0xDE222629),
-            glassBorder = Color(0x28FFFFFF),
-            glassTopHighlight = Color(0x24FFFFFF),
-            glassShadow = Color(0x55000000),
-            orbPrimary = action.copy(alpha = 0.22f),
-            orbSecondary = selected.copy(alpha = 0.17f),
+            // Crisp elevated obsidian surfaces with subtle specular top edge
+            glassSurface = Color(0xF5191C20),
+            glassSurfaceStrong = Color(0xFF1F2328),
+            glassBorder = Color(0xFF2C3138),
+            glassTopHighlight = Color(0x18FFFFFF),
+            glassShadow = Color(0x52000000),
+            orbPrimary = action.copy(alpha = 0.12f),
+            orbSecondary = selected.copy(alpha = 0.09f),
             verifiedGreen = MScanVerifiedDark,
             warningAmber = MScanWarningDark,
-            navIslandSurface = Color(0xDC1B1E20),
-            navIslandBorder = Color(0x2EFFFFFF),
-            navInactiveIcon = Color(0xFFA6ACB1),
-            skeletonBase = Color(0xFF23272A),
-            skeletonHighlight = Color(0xFF2F3438)
+            navIslandSurface = Color(0xF71B1F24),
+            navIslandBorder = Color(0xFF30363E),
+            navInactiveIcon = Color(0xFF9EA5AC),
+            skeletonBase = Color(0xFF23282E),
+            skeletonHighlight = Color(0xFF2E343C)
         )
     }
 }

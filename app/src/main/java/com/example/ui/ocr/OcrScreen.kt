@@ -98,7 +98,7 @@ fun OcrScreen(
             .background(Color.Transparent)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(top = 56.dp)
+            .padding(top = 10.dp)
     ) {
         Row(
             modifier = Modifier

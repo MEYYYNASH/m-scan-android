@@ -104,7 +104,7 @@ fun AiAssistantScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
-            .padding(top = 56.dp)
+            .padding(top = 10.dp)
     ) {
         // Header with back button and file icon
         Row(

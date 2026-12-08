@@ -161,7 +161,7 @@ fun FilesScreen(
             .background(Color.Transparent)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(top = 56.dp)
+            .padding(top = 14.dp)
     ) {
         if (!isOnline) {
             Box(modifier = Modifier.padding(horizontal = 20.dp)) {

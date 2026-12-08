@@ -1,9 +1,6 @@
 package com.example.ui.home
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,9 +41,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.core.database.DocumentEntity
 import com.example.core.storage.DocumentStorageManager
 import com.example.ui.MScanAppViewModel
@@ -99,27 +98,8 @@ fun HomeScreen(
     var renameText by remember { mutableStateOf("") }
     var moveDocTarget by remember { mutableStateOf<DocumentEntity?>(null) }
 
-    val pdfPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris: List<Uri> ->
-        if (uris.isNotEmpty()) viewModel.importDocuments(uris)
-    }
-
-    val imagePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 20)
-    ) { uris: List<Uri> ->
-        if (uris.isNotEmpty()) viewModel.importDocuments(uris)
-    }
-
     val documentTools = remember(documents) {
         listOf(
-            DocumentToolItem("Scan document", "Camera scanner", MScanIcons.Scan, "qa_scan", onOpenScanner),
-            DocumentToolItem("Import PDF", "Add local files", MScanIcons.Pdf, "qa_import_pdf") {
-                pdfPicker.launch(arrayOf("application/pdf"))
-            },
-            DocumentToolItem("Import image", "Photo picker", MScanIcons.Image, "qa_import_img") {
-                imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            },
             DocumentToolItem("OCR text", "Extract words", MScanIcons.OcrText, "qa_ocr") {
                 onOpenOcr(documents.firstOrNull()?.id)
             },
@@ -144,7 +124,7 @@ fun HomeScreen(
             .background(Color.Transparent)
             .statusBarsPadding()
             .navigationBarsPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 58.dp, bottom = 118.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         if (!isOnline) {
@@ -166,50 +146,55 @@ fun HomeScreen(
             }
         }
 
-        // 1. Greeting header
+        // 1. Brand & greeting header
         item(key = "home_greeting") {
-            StaggeredReveal(index = 0) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.img_mscan_icon),
+                    contentDescription = "M-Scan logo",
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(MScanRadii.SmallShape)
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Hello, ${prefs.userName}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "M-Scan",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .height(42.dp)
+                        .clip(MScanRadii.PillShape)
+                        .background(ext.selectedTint)
+                        .pressScale(onClick = onOpenScanner)
+                        .padding(horizontal = 14.dp)
+                        .testTag("home_quick_scan_pill"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Hello, ${prefs.userName}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "Scan, organize, and understand.",
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    val initials = prefs.userName
-                        .split(" ")
-                        .mapNotNull { it.firstOrNull()?.uppercaseChar() }
-                        .take(2)
-                        .joinToString("")
-                        .ifBlank { "MA" }
-                    GlassSurface(
-                        shape = MScanRadii.PillShape,
-                        strong = true,
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = initials,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = MScanIcons.Scan,
+                        contentDescription = "Scan",
+                        tint = ext.onSelectedTint,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Text(
+                        text = "Scan",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ext.onSelectedTint
+                    )
                 }
             }
         }

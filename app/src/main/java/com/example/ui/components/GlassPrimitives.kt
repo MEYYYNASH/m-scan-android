@@ -84,48 +84,34 @@ fun MScanGlassBackdrop(
             val w = size.width
             val h = size.height
 
-            // Top-left soft lime orb
+            // Subtle airy header glow (keeps mid/lower canvas bright and crisp)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         ext.orbSecondary,
-                        ext.orbSecondary.copy(alpha = ext.orbSecondary.alpha * 0.45f),
+                        ext.orbSecondary.copy(alpha = ext.orbSecondary.alpha * 0.35f),
                         Color.Transparent
                     ),
-                    center = Offset(w * 0.16f, h * 0.11f),
-                    radius = w * 0.72f
+                    center = Offset(w * 0.14f, h * 0.04f),
+                    radius = w * 0.64f
                 ),
-                radius = w * 0.72f,
-                center = Offset(w * 0.16f, h * 0.11f)
+                radius = w * 0.64f,
+                center = Offset(w * 0.14f, h * 0.04f)
             )
 
-            // Mid-right soft orange orb
+            // Soft upper-right warm accent halo
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         ext.orbPrimary,
-                        ext.orbPrimary.copy(alpha = ext.orbPrimary.alpha * 0.4f),
+                        ext.orbPrimary.copy(alpha = ext.orbPrimary.alpha * 0.25f),
                         Color.Transparent
                     ),
-                    center = Offset(w * 0.88f, h * 0.36f),
-                    radius = w * 0.68f
+                    center = Offset(w * 0.92f, h * 0.16f),
+                    radius = w * 0.56f
                 ),
-                radius = w * 0.68f,
-                center = Offset(w * 0.88f, h * 0.36f)
-            )
-
-            // Lower-left soft lime/orange blend orb
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        ext.orbSecondary.copy(alpha = ext.orbSecondary.alpha * 0.75f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.24f, h * 0.84f),
-                    radius = w * 0.62f
-                ),
-                radius = w * 0.62f,
-                center = Offset(w * 0.24f, h * 0.84f)
+                radius = w * 0.56f,
+                center = Offset(w * 0.92f, h * 0.16f)
             )
         }
         content()
@@ -167,18 +153,19 @@ fun GlassSurface(
             .background(resolvedFill)
             .drawWithContent {
                 drawContent()
-                // Faint inner top specular highlight
-                val highlightHeight = (size.height * 0.24f).coerceIn(10.dp.toPx(), 28.dp.toPx())
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            ext.glassTopHighlight.copy(alpha = if (ext.isDark) 0.16f else 0.55f),
-                            Color.Transparent
-                        ),
-                        startY = 0f,
-                        endY = highlightHeight
+                if (ext.isDark) {
+                    val highlightHeight = (size.height * 0.18f).coerceIn(8.dp.toPx(), 20.dp.toPx())
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                ext.glassTopHighlight,
+                                Color.Transparent
+                            ),
+                            startY = 0f,
+                            endY = highlightHeight
+                        )
                     )
-                )
+                }
             }
             .border(BorderStroke(borderWidth, resolvedBorder), shape),
         content = content
@@ -265,7 +252,8 @@ fun MScanSpringSwitch(
 }
 
 /**
- * Single ordered reveal for page content. Runs once on composition; never loops.
+ * Clean container wrapper — avoids re-triggering blink/jump pop-ins on tab switches
+ * so screen transitions stay crisp and cohesive.
  */
 @Composable
 fun StaggeredReveal(
@@ -273,28 +261,7 @@ fun StaggeredReveal(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    val reducedMotion = LocalReducedMotion.current
-    var visible by remember { mutableStateOf(reducedMotion) }
-
-    LaunchedEffect(Unit) {
-        if (!reducedMotion) {
-            delay((index * MScanMotion.RevealStaggerMs).toLong().coerceAtMost(280L))
-            visible = true
-        }
-    }
-
-    if (reducedMotion) {
-        Box(modifier = modifier) { content() }
-    } else {
-        AnimatedVisibility(
-            visible = visible,
-            modifier = modifier,
-            enter = fadeIn(tween(MScanMotion.RevealDurationMs)) +
-                slideInVertically(tween(MScanMotion.RevealDurationMs)) { it / 6 }
-        ) {
-            content()
-        }
-    }
+    Box(modifier = modifier) { content() }
 }
 
 /**

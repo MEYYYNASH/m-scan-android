@@ -124,7 +124,7 @@ fun MScanLogoPill(modifier: Modifier = Modifier) {
 }
 
 /**
- * Glass folder card for Project Files and My Scans on Home.
+ * Signature elevated accent folder hero card for Project Files and My Scans on Home.
  */
 @Composable
 fun GlassFolderSummaryCard(
@@ -134,11 +134,18 @@ fun GlassFolderSummaryCard(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalMScanColors.current
+    val heroFg = ext.onActionAccent
+    val heroSubtleFg = heroFg.copy(alpha = 0.78f)
+    val heroPillBg = heroFg.copy(alpha = 0.16f)
+    val heroDivider = heroFg.copy(alpha = 0.18f)
 
     GlassSurface(
         modifier = modifier.fillMaxWidth(),
         shape = MScanRadii.CardShape,
-        strong = true
+        strong = true,
+        fillColor = ext.actionAccent,
+        borderColor = heroFg.copy(alpha = 0.2f),
+        shadowElevation = 14.dp
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Row(
@@ -149,12 +156,12 @@ fun GlassFolderSummaryCard(
                 Text(
                     text = "Folders",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = heroFg
                 )
                 Row(
                     modifier = Modifier
                         .clip(MScanRadii.PillShape)
-                        .background(ext.selectedTint)
+                        .background(heroPillBg)
                         .pressScale(onClick = onCreateFolderClick)
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                         .testTag("home_add_folder_button"),
@@ -164,13 +171,13 @@ fun GlassFolderSummaryCard(
                     Icon(
                         imageVector = MScanIcons.Plus,
                         contentDescription = "New folder",
-                        tint = ext.onSelectedTint,
+                        tint = heroFg,
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
                         text = "New folder",
                         style = MaterialTheme.typography.labelMedium,
-                        color = ext.onSelectedTint
+                        color = heroFg
                     )
                 }
             }
@@ -181,7 +188,7 @@ fun GlassFolderSummaryCard(
                 Text(
                     text = "No folders yet. Create one to organize Project Files and My Scans.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = heroSubtleFg,
                     modifier = Modifier.padding(vertical = 8.dp)
                 )
             } else {
@@ -197,7 +204,7 @@ fun GlassFolderSummaryCard(
                 orderedFolders.take(3).forEachIndexed { idx, folder ->
                     if (idx > 0) {
                         HorizontalDivider(
-                            color = ext.glassBorder,
+                            color = heroDivider,
                             modifier = Modifier.padding(vertical = 6.dp)
                         )
                     }
@@ -213,13 +220,13 @@ fun GlassFolderSummaryCard(
                             modifier = Modifier
                                 .size(44.dp)
                                 .clip(MScanRadii.SmallShape)
-                                .background(if (idx == 0) ext.actionAccent.copy(alpha = 0.14f) else ext.selectedTint),
+                                .background(heroPillBg),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = MScanIcons.Library,
                                 contentDescription = folder.name,
-                                tint = if (idx == 0) ext.actionAccent else ext.onSelectedTint,
+                                tint = heroFg,
                                 modifier = Modifier.size(21.dp)
                             )
                         }
@@ -228,20 +235,20 @@ fun GlassFolderSummaryCard(
                             Text(
                                 text = folder.name,
                                 style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = heroFg,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "${folder.documentCount} ${if (folder.documentCount == 1) "file" else "files"}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = heroSubtleFg
                             )
                         }
                         Text(
                             text = DocumentStorageManager.formatBytes(folder.totalSizeBytes),
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = heroFg
                         )
                     }
                 }

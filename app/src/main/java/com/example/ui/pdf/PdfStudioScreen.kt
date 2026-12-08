@@ -159,7 +159,7 @@ fun PdfStudioScreen(
             .background(androidx.compose.ui.graphics.Color.Transparent)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(top = 56.dp)
+            .padding(top = 10.dp)
     ) {
         // Header
         Row(
