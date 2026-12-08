@@ -16,8 +16,8 @@ android {
     applicationId = "com.meyastra.mscan"
     minSdk = 26
     targetSdk = 36
-    versionCode = 6
-    versionName = "1.3.0"
+    versionCode = 7
+    versionName = "1.3.1"
 
     buildConfigField("String", "GITHUB_OWNER", "\"MEYYYNASH\"")
     buildConfigField("String", "GITHUB_REPO", "\"m-scan-android\"")

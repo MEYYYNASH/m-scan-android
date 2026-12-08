@@ -507,10 +507,10 @@ fun PdfReaderScreen(
                                                 )
                                                 Spacer(Modifier.width(8.dp))
                                                 Text(
-                                                    text = if (hasDirectWritePermission) {
-                                                        "File write permission active in app storage. Typing edits save directly to this file."
+                                                    text = if (isTextFile) {
+                                                        "Edits save directly to this file in M-Scan. Tap Save as file to export a copy."
                                                     } else {
-                                                        "Type to edit text notes here, or grant Android file write permission to save an editable copy."
+                                                        "Edit extracted text notes below. Tap Save to update this document in M-Scan, or Save as file to export a .txt copy."
                                                     },
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = if (hasDirectWritePermission) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface

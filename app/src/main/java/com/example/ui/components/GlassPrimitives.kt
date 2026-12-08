@@ -43,7 +43,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -64,8 +65,9 @@ import com.example.ui.theme.MScanRadii
 import kotlinx.coroutines.delay
 
 /**
- * Ambient blurred orange & lime light shapes placed behind every screen
- * so glass surfaces always have luminous depth without heavy GPU blur stutter on mid-range phones.
+ * Ambient blurred orange & lime light shapes placed behind screens.
+ * Uses drawWithCache so radial gradient shaders are allocated ONCE per size/theme change
+ * instead of every draw frame (critical for locked 60-120fps frame budgets).
  */
 @Composable
 fun MScanGlassBackdrop(
@@ -79,16 +81,13 @@ fun MScanGlassBackdrop(
         modifier = modifier
             .fillMaxSize()
             .background(bg)
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
+            .drawWithCache {
+                val w = size.width.coerceAtLeast(1f)
+                val h = size.height.coerceAtLeast(1f)
 
-            // .b1 — Warm luminous orange halo top-right
-            val b1Center = Offset(w * 0.94f, h * 0.05f)
-            val b1Radius = w * 0.68f
-            drawCircle(
-                brush = Brush.radialGradient(
+                val b1Center = Offset(w * 0.94f, h * 0.05f)
+                val b1Radius = w * 0.68f
+                val b1Brush = Brush.radialGradient(
                     colors = listOf(
                         ext.orbPrimary,
                         ext.orbPrimary.copy(alpha = ext.orbPrimary.alpha * 0.48f),
@@ -96,16 +95,11 @@ fun MScanGlassBackdrop(
                     ),
                     center = b1Center,
                     radius = b1Radius
-                ),
-                radius = b1Radius,
-                center = b1Center
-            )
+                )
 
-            // .b2 — Soft pastel lime light mid-left (~38% height)
-            val b2Center = Offset(w * -0.08f, h * 0.42f)
-            val b2Radius = w * 0.66f
-            drawCircle(
-                brush = Brush.radialGradient(
+                val b2Center = Offset(w * -0.08f, h * 0.42f)
+                val b2Radius = w * 0.66f
+                val b2Brush = Brush.radialGradient(
                     colors = listOf(
                         ext.orbSecondary,
                         ext.orbSecondary.copy(alpha = ext.orbSecondary.alpha * 0.45f),
@@ -113,16 +107,11 @@ fun MScanGlassBackdrop(
                     ),
                     center = b2Center,
                     radius = b2Radius
-                ),
-                radius = b2Radius,
-                center = b2Center
-            )
+                )
 
-            // .b3 — Warm peach light bottom-right
-            val b3Center = Offset(w * 0.88f, h * 0.95f)
-            val b3Radius = w * 0.58f
-            drawCircle(
-                brush = Brush.radialGradient(
+                val b3Center = Offset(w * 0.88f, h * 0.95f)
+                val b3Radius = w * 0.58f
+                val b3Brush = Brush.radialGradient(
                     colors = listOf(
                         ext.orbTertiary,
                         ext.orbTertiary.copy(alpha = ext.orbTertiary.alpha * 0.42f),
@@ -130,21 +119,41 @@ fun MScanGlassBackdrop(
                     ),
                     center = b3Center,
                     radius = b3Radius
-                ),
-                radius = b3Radius,
-                center = b3Center
-            )
-        }
-        content()
-    }
+                )
+
+                onDrawBehind {
+                    drawCircle(brush = b1Brush, radius = b1Radius, center = b1Center)
+                    drawCircle(brush = b2Brush, radius = b2Radius, center = b2Center)
+                    drawCircle(brush = b3Brush, radius = b3Radius, center = b3Center)
+                }
+            },
+        content = content
+    )
+}
+
+/**
+ * Opaque clipped route container for detail screens (PDF Studio, OCR, AI Assistant, Viewer).
+ * Prevents transparent bleed-through / double-exposure ghosting during horizontal slide
+ * and Android Predictive Back gestures.
+ */
+@Composable
+fun MScanRouteBackdrop(
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    MScanGlassBackdrop(
+        modifier = modifier
+            .fillMaxSize()
+            .clipToBounds(),
+        content = content
+    )
 }
 
 /**
  * Reusable M-Scan glass container matching the HTML .glass specification:
  * - Translucent frosted surface letting ambient orange/lime light breathe through
  * - Crisp 1dp light edge (--line)
- * - Subtle inner top specular highlight (inset 0 1px 0)
- * - Soft warm ambient shadow
+ * - Subtle vertical specular sheen without RenderNode inner-box shadow artifacts
  */
 @Composable
 fun GlassSurface(
@@ -165,19 +174,18 @@ fun GlassSurface(
     } else {
         resolvedFill.copy(alpha = (resolvedFill.alpha + 0.08f).coerceAtMost(0.96f))
     }
+    val surfaceBrush = remember(topSheen, resolvedFill) {
+        Brush.verticalGradient(colors = listOf(topSheen, resolvedFill))
+    }
+    val borderStroke = remember(borderWidth, resolvedBorder) {
+        BorderStroke(borderWidth, resolvedBorder)
+    }
 
-    // Note: Avoid Modifier.shadow() on semi-transparent glass surfaces because Android's
-    // hardware RenderNode shadow bleeds visibly as an inner rectangular box through alpha < 1 fills.
     Box(
         modifier = modifier
             .clip(shape)
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(topSheen, resolvedFill)
-                ),
-                shape = shape
-            )
-            .border(BorderStroke(borderWidth, resolvedBorder), shape),
+            .background(brush = surfaceBrush, shape = shape)
+            .border(borderStroke, shape),
         content = content
     )
 }

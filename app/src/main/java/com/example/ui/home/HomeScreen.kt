@@ -124,7 +124,7 @@ fun HomeScreen(
             .background(Color.Transparent)
             .statusBarsPadding()
             .navigationBarsPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 112.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 128.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         if (!isOnline) {
@@ -160,8 +160,9 @@ fun HomeScreen(
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onBackground
                         )
+                        val fileCountLabel = if (documents.size == 1) "1 document" else "${documents.size} documents"
                         Text(
-                            text = "Library ${DocumentStorageManager.formatBytes(storage.appUsedBytes)}, storage ${storage.deviceUsedPercent}%",
+                            text = "$fileCountLabel · ${DocumentStorageManager.formatBytes(storage.appUsedBytes)} in library",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

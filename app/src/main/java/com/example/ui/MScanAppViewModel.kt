@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -171,10 +172,11 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
 
     val storageOverview: StateFlow<DeviceStorageOverview> = totalStorageBytes
         .map { appBytes -> storageManager.getDeviceStorageOverview(appBytes) }
+        .flowOn(Dispatchers.IO)
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5000),
-            storageManager.getDeviceStorageOverview(0L)
+            DeviceStorageOverview(0L, 0L, 0L)
         )
 
     val recentSearches: StateFlow<List<SearchHistoryEntity>> = repository.recentSearches
@@ -595,6 +597,18 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 ensureActive()
+                val defaultScansFolderId = folderId
+                    ?: foldersWithStats.value.firstOrNull {
+                        it.name.equals("My Scans", ignoreCase = true)
+                    }?.id
+                val useAiVisionOcr = _hasApiKey.value && isOnline.value
+                val autoOcrLang = if (useAiVisionOcr) "km" else "en"
+                val visionExtractor: (suspend (ByteArray) -> String)? = if (useAiVisionOcr) {
+                    { jpeg -> aiRepository.extractTextFromImage(jpeg, "Khmer and English") }
+                } else {
+                    null
+                }
+
                 val savedId: Long = when (format) {
                     DocumentFileType.PDF -> {
                         val pdfFile = storageManager.createTargetFile(documentTitle, "pdf")
@@ -616,15 +630,24 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                         val ocrText = if (runAutoOcr) {
                             _scanExportProgress.value = ScanExportProgress(0.90f, "Extracting OCR text...")
                             runCatching {
-                                ocrEngine.recognizeFile(pdfFile, isPdf = true, languageCode = "en").text
-                            }.getOrDefault("")
+                                ocrEngine.recognizeFile(
+                                    file = pdfFile,
+                                    isPdf = true,
+                                    languageCode = autoOcrLang,
+                                    visionExtractor = visionExtractor
+                                ).text
+                            }.getOrElse {
+                                runCatching {
+                                    ocrEngine.recognizeFile(pdfFile, isPdf = true, languageCode = "en").text
+                                }.getOrDefault("")
+                            }
                         } else ""
                         repository.registerSavedFile(
                             name = documentTitle,
                             file = pdfFile,
                             fileType = DocumentFileType.PDF,
                             pageCount = processedFiles.size,
-                            folderId = folderId,
+                            folderId = defaultScansFolderId,
                             ocrText = ocrText,
                             isScanned = true
                         )
@@ -640,15 +663,24 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                                     stageLabel = "Extracting OCR for page ${idx + 1}..."
                                 )
                                 runCatching {
-                                    ocrEngine.recognizeFile(imgFile, isPdf = false, languageCode = "en").text
-                                }.getOrDefault("")
+                                    ocrEngine.recognizeFile(
+                                        file = imgFile,
+                                        isPdf = false,
+                                        languageCode = autoOcrLang,
+                                        visionExtractor = visionExtractor
+                                    ).text
+                                }.getOrElse {
+                                    runCatching {
+                                        ocrEngine.recognizeFile(imgFile, isPdf = false, languageCode = "en").text
+                                    }.getOrDefault("")
+                                }
                             } else ""
                             val id = repository.registerSavedFile(
                                 name = title,
                                 file = imgFile,
                                 fileType = format,
                                 pageCount = 1,
-                                folderId = folderId,
+                                folderId = defaultScansFolderId,
                                 ocrText = ocrText,
                                 isScanned = true
                             )
@@ -920,7 +952,10 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     // --- OCR ---
     fun runOcrForDocument(doc: DocumentEntity, languageCode: String = preferences.value.ocrLanguageCode) {
         viewModelScope.launch {
-            emitIsland(TopIslandKind.OCR_RUNNING, "Extracting OCR text")
+            emitIsland(
+                TopIslandKind.OCR_RUNNING,
+                if (languageCode == "km") "Running Khmer AI Vision OCR" else "Extracting OCR text"
+            )
             _ocrState.value = OcrUiState(
                 documentId = doc.id,
                 isRunning = true,
@@ -928,10 +963,22 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 languageCode = languageCode
             )
             try {
+                val visionExtractor: (suspend (ByteArray) -> String)? = if (languageCode == "km") {
+                    if (!_hasApiKey.value) {
+                        throw IllegalStateException("Add your Gemini API key in Profile Settings to extract Khmer & Bilingual text.")
+                    }
+                    if (!isOnline.value) {
+                        throw IllegalStateException("Khmer AI Vision OCR requires an internet connection.")
+                    }
+                    { jpegBytes -> aiRepository.extractTextFromImage(jpegBytes, "Khmer and English") }
+                } else {
+                    null
+                }
                 val result = ocrEngine.recognizeFile(
                     file = File(doc.filePath),
                     isPdf = doc.typeEnum == DocumentFileType.PDF,
-                    languageCode = languageCode
+                    languageCode = languageCode,
+                    visionExtractor = visionExtractor
                 )
                 repository.updateOcrText(doc.id, result.text, result.languageCode)
                 _ocrState.value = OcrUiState(
@@ -976,11 +1023,15 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
             try {
                 val base = "${docName.substringBeforeLast('.')}_OCR"
                 val file = storageManager.writeTextFile(base, text)
+                val defaultFolderId = foldersWithStats.value.firstOrNull {
+                    it.name.equals("My Scans", ignoreCase = true)
+                }?.id
                 val id = repository.registerSavedFile(
                     name = base,
                     file = file,
                     fileType = DocumentFileType.TXT,
                     pageCount = 1,
+                    folderId = defaultFolderId,
                     ocrText = text
                 )
                 emitIsland(TopIslandKind.EXPORTED, "Exported ${file.name}")

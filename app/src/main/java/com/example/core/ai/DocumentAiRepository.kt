@@ -1,5 +1,6 @@
 package com.example.core.ai
 
+import android.util.Base64
 import com.example.core.security.SecureApiKeyStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -43,6 +44,10 @@ interface DocumentAiRepository {
         extractedText: String,
         history: List<AiChatMessage>,
         question: String
+    ): String
+    suspend fun extractTextFromImage(
+        jpegBytes: ByteArray,
+        languageHint: String = "Khmer and English"
     ): String
 }
 
@@ -138,27 +143,70 @@ class GeminiUserKeyAiRepository(
         return callGemini(apiKey, contextBlock)
     }
 
-    private suspend fun callGemini(apiKey: String, promptText: String): String =
+    override suspend fun extractTextFromImage(
+        jpegBytes: ByteArray,
+        languageHint: String
+    ): String {
+        val apiKey = keyStore.getApiKey()
+            ?: throw IllegalStateException("Add your Gemini API key token in Settings to use Khmer & AI Vision OCR.")
+
+        val base64Image = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+        val instruction = buildString {
+            append("Transcribe ALL visible text in this scanned document image verbatim with high accuracy. ")
+            append("Preserve original scripts exactly (especially $languageHint, Khmer Unicode ភាសាខ្មែរ, English, numbers, punctuation, bullets, and line breaks). ")
+            append("Do not translate, do not summarize, do not add markdown fences or commentary. Return ONLY the extracted text.")
+        }
+
+        val payloadStr = JSONObject().apply {
+            put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().apply {
+                        put(
+                            "parts",
+                            JSONArray()
+                                .put(JSONObject().put("text", instruction))
+                                .put(
+                                    JSONObject().put(
+                                        "inlineData",
+                                        JSONObject()
+                                            .put("mimeType", "image/jpeg")
+                                            .put("data", base64Image)
+                                    )
+                                )
+                        )
+                    }
+                )
+            )
+        }.toString()
+
+        return callGeminiPayload(apiKey, payloadStr)
+    }
+
+    private suspend fun callGemini(apiKey: String, promptText: String): String {
+        val payloadStr = JSONObject().apply {
+            put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().apply {
+                        put(
+                            "parts",
+                            JSONArray().put(JSONObject().put("text", promptText))
+                        )
+                    }
+                )
+            )
+        }.toString()
+        return callGeminiPayload(apiKey, payloadStr)
+    }
+
+    private suspend fun callGeminiPayload(apiKey: String, payloadStr: String): String =
         withContext(Dispatchers.IO) {
             val keyHash = apiKey.hashCode()
             if (cachedKeyHash != keyHash) {
                 cachedModelName = null
                 cachedKeyHash = keyHash
             }
-
-            val payloadStr = JSONObject().apply {
-                put(
-                    "contents",
-                    JSONArray().put(
-                        JSONObject().apply {
-                            put(
-                                "parts",
-                                JSONArray().put(JSONObject().put("text", promptText))
-                            )
-                        }
-                    )
-                )
-            }.toString()
 
             val attempted = LinkedHashSet<String>()
             val initialModel = cachedModelName ?: discoverAvailableModels(apiKey).firstOrNull()
@@ -490,6 +538,13 @@ class LocalPlaceholderAiRepository : DocumentAiRepository {
                 }
             }
         }
+    }
+
+    override suspend fun extractTextFromImage(
+        jpegBytes: ByteArray,
+        languageHint: String
+    ): String {
+        throw IllegalStateException("Khmer & AI Vision OCR requires a Gemini API key in Settings and an internet connection.")
     }
 
     private fun inferTypeFromName(name: String): String {

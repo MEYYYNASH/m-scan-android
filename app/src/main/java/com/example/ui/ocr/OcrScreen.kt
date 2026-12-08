@@ -72,6 +72,8 @@ fun OcrScreen(
         activeDocs.filter { it.typeEnum in setOf(DocumentFileType.PDF, DocumentFileType.JPG, DocumentFileType.PNG) }
     }
     val ocrState by viewModel.ocrState.collectAsStateWithLifecycle()
+    val hasApiKey by viewModel.hasApiKey.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
     val ext = LocalMScanColors.current
 
@@ -125,7 +127,7 @@ fun OcrScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text("OCR text extraction", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    text = "On-device ML Kit recognition",
+                    text = "On-device ML Kit & Khmer AI Vision",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -183,10 +185,24 @@ fun OcrScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Language availability", style = MaterialTheme.typography.titleSmall)
+                        Text("Recognition engine & script", style = MaterialTheme.typography.titleSmall)
                         OcrLanguageCatalog.languages.forEach { lang ->
                             val isSelected = selectedLang == lang.code
-                            val ready = lang.status == OcrAvailabilityStatus.READY
+                            val isAiVision = lang.status == OcrAvailabilityStatus.AI_VISION
+                            val aiVisionReady = hasApiKey && isOnline
+                            val badgeText = when {
+                                lang.status == OcrAvailabilityStatus.READY -> lang.status.badgeLabel
+                                isAiVision && aiVisionReady -> "AI Vision Ready"
+                                isAiVision && !hasApiKey -> "Needs API Key"
+                                isAiVision -> "Needs Internet"
+                                else -> lang.status.badgeLabel
+                            }
+                            val badgeColor = when {
+                                lang.status == OcrAvailabilityStatus.READY -> ext.verifiedGreen
+                                isAiVision && aiVisionReady -> ext.verifiedGreen
+                                isAiVision -> ext.warningAmber
+                                else -> MaterialTheme.colorScheme.error
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -210,12 +226,12 @@ fun OcrScreen(
                                         )
                                         Surface(
                                             shape = MScanRadii.SmallShape,
-                                            color = if (ready) ext.verifiedGreen.copy(alpha = 0.16f) else MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+                                            color = badgeColor.copy(alpha = 0.16f)
                                         ) {
                                             Text(
-                                                text = lang.status.badgeLabel,
+                                                text = badgeText,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = if (ready) ext.verifiedGreen else MaterialTheme.colorScheme.error,
+                                                color = badgeColor,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                             )
                                         }
@@ -234,7 +250,8 @@ fun OcrScreen(
             }
 
             item {
-                val canRun = selectedDoc != null && !ocrState.isRunning && selectedLang != "km"
+                val aiUnavailable = selectedLang == "km" && (!hasApiKey || !isOnline)
+                val canRun = selectedDoc != null && !ocrState.isRunning && !aiUnavailable
                 Button(
                     onClick = { selectedDoc?.let { viewModel.runOcrForDocument(it, selectedLang) } },
                     enabled = canRun,

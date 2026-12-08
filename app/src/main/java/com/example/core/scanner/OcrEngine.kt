@@ -10,12 +10,14 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 enum class OcrAvailabilityStatus(val badgeLabel: String) {
-    READY("On-Device Ready"),
+    READY("Offline On-Device"),
+    AI_VISION("AI Vision OCR"),
     PLANNED("Not Supported in ML Kit")
 }
 
@@ -45,10 +47,10 @@ object OcrLanguageCatalog {
         ),
         OcrLanguageOption(
             code = "km",
-            displayName = "Khmer",
-            nativeName = "ភាសាខ្មែរ",
-            engineNote = "Not supported by Google ML Kit v2. Requires bundling Tesseract (khm.traineddata) in a future release.",
-            status = OcrAvailabilityStatus.PLANNED
+            displayName = "Khmer & Bilingual",
+            nativeName = "ភាសាខ្មែរ + English",
+            engineNote = "Gemini Vision OCR — accurately extracts Khmer Unicode, English, and mixed scripts (requires Gemini API key in Settings + internet).",
+            status = OcrAvailabilityStatus.AI_VISION
         )
     )
 }
@@ -59,12 +61,27 @@ class OcrEngine {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
 
-    suspend fun recognizeBitmap(bitmap: Bitmap, languageCode: String = "en"): OcrExtractionResult {
+    suspend fun recognizeBitmap(
+        bitmap: Bitmap,
+        languageCode: String = "en",
+        visionExtractor: (suspend (ByteArray) -> String)? = null
+    ): OcrExtractionResult {
         if (languageCode == "km") {
-            throw UnsupportedOperationException(
-                "Khmer OCR is not supported by Google ML Kit v2. Switch to English & Latin Scripts for on-device OCR."
+            val extractor = visionExtractor
+                ?: throw IllegalStateException(
+                    "Khmer & Bilingual OCR requires your Gemini API key in Settings and an internet connection."
+                )
+            val jpegBytes = bitmapToJpegBytes(bitmap, quality = 88)
+            val extracted = extractor(jpegBytes).trim()
+            val blocks = extracted.split(Regex("\\n\\s*\\n")).count { it.isNotBlank() }
+            return OcrExtractionResult(
+                text = extracted,
+                blockCount = blocks.coerceAtLeast(if (extracted.isNotBlank()) 1 else 0),
+                pageCountProcessed = 1,
+                languageCode = languageCode
             )
         }
+
         val inputImage = InputImage.fromBitmap(bitmap, 0)
         return suspendCancellableCoroutine { cont ->
             latinRecognizer.process(inputImage)
@@ -93,43 +110,52 @@ class OcrEngine {
         }
     }
 
-    suspend fun recognizeFile(file: File, isPdf: Boolean, languageCode: String = "en"): OcrExtractionResult =
+    suspend fun recognizeFile(
+        file: File,
+        isPdf: Boolean,
+        languageCode: String = "en",
+        visionExtractor: (suspend (ByteArray) -> String)? = null
+    ): OcrExtractionResult =
         withContext(Dispatchers.IO) {
             if (!file.exists()) throw IllegalStateException("File not found for OCR.")
-            if (languageCode == "km") {
-                throw UnsupportedOperationException(
-                    "Khmer OCR is not supported by Google ML Kit v2. Use English & Latin Scripts for on-device extraction."
+            if (languageCode == "km" && visionExtractor == null) {
+                throw IllegalStateException(
+                    "Khmer & Bilingual OCR uses Gemini Vision. Add your Gemini API key in Settings and ensure you are online."
                 )
             }
 
             if (!isPdf) {
-                val bitmap = ImageProcessor.loadBitmapWithExif(file, maxDim = 2200)
+                val maxDim = if (languageCode == "km") 1800 else 2200
+                val bitmap = ImageProcessor.loadBitmapWithExif(file, maxDim = maxDim)
                     ?: throw IllegalStateException("Unable to decode image for OCR.")
                 try {
-                    return@withContext recognizeBitmap(bitmap, languageCode)
+                    return@withContext recognizeBitmap(bitmap, languageCode, visionExtractor)
                 } finally {
                     bitmap.recycle()
                 }
             }
 
-            // PDF OCR: render each page up to 20 pages and recognize with ML Kit
+            // PDF OCR: render each page (up to 10 for AI Vision, 20 for local ML Kit)
             val combined = StringBuilder()
             var totalBlocks = 0
             var pagesDone = 0
+            val pageLimit = if (languageCode == "km") 10 else 20
+            val maxRenderWidth = if (languageCode == "km") 1600 else 2200
+
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                 PdfRenderer(pfd).use { renderer ->
-                    val limit = renderer.pageCount.coerceAtMost(20)
+                    val limit = renderer.pageCount.coerceAtMost(pageLimit)
                     for (idx in 0 until limit) {
                         renderer.openPage(idx).use { page ->
                             val scale = 2.0f
-                            val width = (page.width * scale).toInt().coerceIn(600, 2200)
+                            val width = (page.width * scale).toInt().coerceIn(600, maxRenderWidth)
                             val height = (page.height * (width.toFloat() / page.width.coerceAtLeast(1)))
-                                .toInt().coerceIn(600, 3200)
+                                .toInt().coerceIn(600, 3000)
                             val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                             bmp.eraseColor(Color.WHITE)
                             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                             try {
-                                val res = recognizeBitmap(bmp, languageCode)
+                                val res = recognizeBitmap(bmp, languageCode, visionExtractor)
                                 if (res.text.isNotBlank()) {
                                     if (combined.isNotEmpty()) combined.append("\n\n--- Page ${idx + 1} ---\n\n")
                                     combined.append(res.text)
@@ -151,4 +177,10 @@ class OcrEngine {
                 languageCode = languageCode
             )
         }
+
+    private fun bitmapToJpegBytes(bitmap: Bitmap, quality: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(70, 95), out)
+        return out.toByteArray()
+    }
 }

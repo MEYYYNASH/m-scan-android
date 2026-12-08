@@ -3,7 +3,6 @@ package com.example.ui.navigation
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -16,6 +15,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +24,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,7 @@ import com.example.ui.assistant.AiAssistantScreen
 import com.example.ui.components.BottomNavTab
 import com.example.ui.components.MScanBottomIsland
 import com.example.ui.components.MScanGlassBackdrop
+import com.example.ui.components.MScanRouteBackdrop
 import com.example.ui.components.MScanStatusToast
 import com.example.ui.components.MScanSuccessDialog
 import com.example.ui.components.UpdateVerificationDialog
@@ -114,11 +116,11 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
     val reducedMotion = LocalReducedMotion.current
     val coroutineScope = rememberCoroutineScope()
 
-    val tabSlidePx = remember(density) { with(density) { 40.dp.toPx() } }
-    val tabEaseOut = remember { CubicBezierEasing(0.2f, 0.8f, 0.2f, 1.0f) }
-    val pageEaseOut = remember { CubicBezierEasing(0.2f, 0.9f, 0.2f, 1.0f) }
+    val tabSlidePx = remember(density) { with(density) { 28.dp.toPx() } }
+    val tabEaseOut = remember { CubicBezierEasing(0.18f, 0.85f, 0.2f, 1.0f) }
+    val pageEaseOut = remember { CubicBezierEasing(0.16f, 0.90f, 0.18f, 1.0f) }
 
-    // Kept-alive 4-tab deck state (eliminates NavHost popUpTo Home bug & tab recomposition stutter)
+    // Kept-alive 4-tab deck state with deferred GPU graphicsLayer reads (0 recompositions during animation)
     var activeTabName by rememberSaveable { mutableStateOf(BottomNavTab.HOME.name) }
     val activeTab = remember(activeTabName) {
         runCatching { BottomNavTab.valueOf(activeTabName) }.getOrDefault(BottomNavTab.HOME)
@@ -126,6 +128,9 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
     var previousTab by remember { mutableStateOf(activeTab) }
     var tabDirection by remember { mutableIntStateOf(1) }
     val transitionProgress = remember { Animatable(1f) }
+    val isTabTransitionRunning by remember {
+        derivedStateOf { transitionProgress.value < 0.995f }
+    }
 
     // Pre-selected folder when jumping from Home -> Folder row
     var filesFolderId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -162,14 +167,9 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
         }
     }
 
-    // Global bottom-island import launchers
+    // Global bottom-island PDF import launcher
     val pdfImportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris: List<Uri> ->
-        if (uris.isNotEmpty()) viewModel.importDocuments(uris)
-    }
-    val imageImportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia(maxItems = 20)
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) viewModel.importDocuments(uris)
     }
@@ -196,12 +196,13 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
         selectTab(BottomNavTab.HOME)
     }
 
+    // Opaque slide transitions (no translucent double-exposure ghosting on swipe-back!)
     fun detailEnter(): EnterTransition {
         if (reducedMotion) return fadeIn(tween(80))
         return slideInHorizontally(
             animationSpec = tween(MScanMotion.DetailDurationMs, easing = pageEaseOut),
             initialOffsetX = { it }
-        ) + fadeIn(tween(180, easing = pageEaseOut))
+        )
     }
 
     fun detailCoveredExit(): ExitTransition {
@@ -212,7 +213,7 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
         ) + scaleOut(
             animationSpec = tween(MScanMotion.DetailDurationMs, easing = pageEaseOut),
             targetScale = 0.96f
-        ) + fadeOut(tween(220), targetAlpha = 0.78f)
+        )
     }
 
     fun detailUncoveredPopEnter(): EnterTransition {
@@ -223,7 +224,7 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
         ) + scaleIn(
             animationSpec = tween(MScanMotion.DetailPopDurationMs, easing = pageEaseOut),
             initialScale = 0.96f
-        ) + fadeIn(tween(220, easing = pageEaseOut), initialAlpha = 0.78f)
+        )
     }
 
     fun detailPopExit(): ExitTransition {
@@ -231,7 +232,7 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
         return slideOutHorizontally(
             animationSpec = tween(MScanMotion.DetailPopDurationMs, easing = pageEaseOut),
             targetOffsetX = { it }
-        ) + fadeOut(tween(220))
+        )
     }
 
     MScanGlassBackdrop {
@@ -253,13 +254,12 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                         popExitTransition = { detailCoveredExit() }
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
-                            val progress = transitionProgress.value
-
                             TabDeckLayer(
                                 tab = BottomNavTab.HOME,
                                 activeTab = activeTab,
                                 previousTab = previousTab,
-                                progress = progress,
+                                isTransitionRunning = isTabTransitionRunning,
+                                progressProvider = { transitionProgress.value },
                                 direction = tabDirection,
                                 slidePx = tabSlidePx
                             ) {
@@ -281,7 +281,8 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                                 tab = BottomNavTab.SEARCH,
                                 activeTab = activeTab,
                                 previousTab = previousTab,
-                                progress = progress,
+                                isTransitionRunning = isTabTransitionRunning,
+                                progressProvider = { transitionProgress.value },
                                 direction = tabDirection,
                                 slidePx = tabSlidePx
                             ) {
@@ -297,7 +298,8 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                                 tab = BottomNavTab.FILES,
                                 activeTab = activeTab,
                                 previousTab = previousTab,
-                                progress = progress,
+                                isTransitionRunning = isTabTransitionRunning,
+                                progressProvider = { transitionProgress.value },
                                 direction = tabDirection,
                                 slidePx = tabSlidePx
                             ) {
@@ -316,7 +318,8 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                                 tab = BottomNavTab.PROFILE,
                                 activeTab = activeTab,
                                 previousTab = previousTab,
-                                progress = progress,
+                                isTransitionRunning = isTabTransitionRunning,
+                                progressProvider = { transitionProgress.value },
                                 direction = tabDirection,
                                 slidePx = tabSlidePx
                             ) {
@@ -339,15 +342,21 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                         popExitTransition = { detailPopExit() }
                     ) { entry ->
                         val startPhoto = entry.arguments?.getBoolean("photoImport") ?: false
-                        ScannerScreen(
-                            viewModel = viewModel,
-                            startPhotoImport = startPhoto,
-                            onBack = { navController.popBackStack() },
-                            onDocumentSaved = { docId ->
-                                navController.popBackStack()
-                                navController.navigate(MScanRoutes.reader(docId))
-                            }
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black)
+                        ) {
+                            ScannerScreen(
+                                viewModel = viewModel,
+                                startPhotoImport = startPhoto,
+                                onBack = { navController.popBackStack() },
+                                onDocumentSaved = { docId ->
+                                    navController.popBackStack()
+                                    navController.navigate(MScanRoutes.reader(docId))
+                                }
+                            )
+                        }
                     }
 
                     composable(
@@ -359,14 +368,16 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                         popExitTransition = { detailPopExit() }
                     ) { entry ->
                         val docId = entry.arguments?.getLong("documentId") ?: return@composable
-                        PdfReaderScreen(
-                            documentId = docId,
-                            viewModel = viewModel,
-                            onBack = { navController.popBackStack() },
-                            onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
-                            onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) },
-                            onOpenEditor = { id -> navController.navigate(MScanRoutes.pdfStudio("edit", id)) }
-                        )
+                        MScanRouteBackdrop {
+                            PdfReaderScreen(
+                                documentId = docId,
+                                viewModel = viewModel,
+                                onBack = { navController.popBackStack() },
+                                onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
+                                onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) },
+                                onOpenEditor = { id -> navController.navigate(MScanRoutes.pdfStudio("edit", id)) }
+                            )
+                        }
                     }
 
                     composable(
@@ -383,12 +394,14 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                         popExitTransition = { detailPopExit() }
                     ) { entry ->
                         val docId = entry.arguments?.getLong("documentId")?.takeIf { it > 0L }
-                        OcrScreen(
-                            viewModel = viewModel,
-                            initialDocumentId = docId,
-                            onBack = { navController.popBackStack() },
-                            onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) }
-                        )
+                        MScanRouteBackdrop {
+                            OcrScreen(
+                                viewModel = viewModel,
+                                initialDocumentId = docId,
+                                onBack = { navController.popBackStack() },
+                                onOpenAi = { id -> navController.navigate(MScanRoutes.assistant(id)) }
+                            )
+                        }
                     }
 
                     composable(
@@ -405,15 +418,17 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                         popExitTransition = { detailPopExit() }
                     ) { entry ->
                         val docId = entry.arguments?.getLong("documentId")?.takeIf { it > 0L }
-                        AiAssistantScreen(
-                            viewModel = viewModel,
-                            initialDocumentId = docId,
-                            onBack = { navController.popBackStack() },
-                            onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
-                            onOpenSettings = {
-                                selectTab(BottomNavTab.PROFILE)
-                            }
-                        )
+                        MScanRouteBackdrop {
+                            AiAssistantScreen(
+                                viewModel = viewModel,
+                                initialDocumentId = docId,
+                                onBack = { navController.popBackStack() },
+                                onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
+                                onOpenSettings = {
+                                    selectTab(BottomNavTab.PROFILE)
+                                }
+                            )
+                        }
                     }
 
                     composable(
@@ -435,13 +450,15 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                     ) { entry ->
                         val mode = entry.arguments?.getString("mode") ?: "create"
                         val docId = entry.arguments?.getLong("documentId")?.takeIf { it > 0L }
-                        PdfStudioScreen(
-                            viewModel = viewModel,
-                            initialMode = mode,
-                            initialDocumentId = docId,
-                            onBack = { navController.popBackStack() },
-                            onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) }
-                        )
+                        MScanRouteBackdrop {
+                            PdfStudioScreen(
+                                viewModel = viewModel,
+                                initialMode = mode,
+                                initialDocumentId = docId,
+                                onBack = { navController.popBackStack() },
+                                onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) }
+                            )
+                        }
                     }
                 }
 
@@ -513,22 +530,23 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
 }
 
 /**
- * GPU-composited kept-alive tab layer matching HTML .screen directional slide + scale + fade.
- * Inactive tabs are unplaced via layout(0, 0) once the transition ends — zero draw cost,
- * zero touch interception, zero recomposition jank, instant Frame-1 mount.
+ * GPU-composited kept-alive tab layer with deferred graphicsLayer state reads.
+ * Because progressProvider() is read ONLY inside graphicsLayer {}, switching tabs causes
+ * ZERO recompositions across the 4 kept-alive tab trees — sustaining smooth 60-120fps.
  */
 @Composable
 private fun TabDeckLayer(
     tab: BottomNavTab,
     activeTab: BottomNavTab,
     previousTab: BottomNavTab,
-    progress: Float,
+    isTransitionRunning: Boolean,
+    progressProvider: () -> Float,
     direction: Int,
     slidePx: Float,
     content: @Composable () -> Unit
 ) {
     val isActive = tab == activeTab
-    val isLeaving = !isActive && tab == previousTab && progress < 0.995f
+    val isLeaving = !isActive && tab == previousTab && isTransitionRunning
     val visible = isActive || isLeaving
 
     Box(
@@ -546,19 +564,20 @@ private fun TabDeckLayer(
                 }
             }
             .graphicsLayer {
+                val p = progressProvider()
                 if (isActive) {
-                    val remaining = 1f - progress
+                    val remaining = 1f - p
                     translationX = direction * slidePx * remaining
-                    val s = 0.97f + 0.03f * progress
+                    val s = 0.98f + 0.02f * p
                     scaleX = s
                     scaleY = s
-                    alpha = ((progress - 0.10f) / 0.90f).coerceIn(0f, 1f)
+                    alpha = ((p - 0.16f) / 0.84f).coerceIn(0f, 1f)
                 } else if (isLeaving) {
-                    translationX = -direction * slidePx * progress
-                    val s = 1f - 0.03f * progress
+                    translationX = -direction * slidePx * p
+                    val s = 1f - 0.02f * p
                     scaleX = s
                     scaleY = s
-                    alpha = (1f - progress * 2.1f).coerceIn(0f, 1f)
+                    alpha = (1f - p * 3.0f).coerceIn(0f, 1f)
                 }
             }
     ) {
