@@ -16,5 +16,3 @@
 local.properties
 .env
 debug.keystore
-/M-Scan-*.apk
-/M-Scan-*-sha256.txt
