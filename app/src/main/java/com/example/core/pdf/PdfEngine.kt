@@ -12,6 +12,9 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import com.example.core.datastore.QualityPreset
 import com.example.core.scanner.ImageProcessor
 import kotlinx.coroutines.Dispatchers
@@ -169,6 +172,139 @@ object PdfEngine {
         outputFile
     }
 
+    suspend fun createPdfFromScanAndOcr(
+        imageFiles: List<File>,
+        title: String,
+        ocrText: String,
+        outputFile: File,
+        quality: QualityPreset = QualityPreset.BALANCED,
+        pageSize: PdfPageSize = PdfPageSize.A4,
+        ocrLanguage: String = "en",
+        includeOcrTranscriptPages: Boolean = true,
+        embedSearchableLayer: Boolean = true,
+        onProgress: ((completed: Int, total: Int) -> Unit)? = null
+    ): Pair<File, Int> = withContext(Dispatchers.IO) {
+        if (imageFiles.isEmpty()) throw IllegalArgumentException("Select at least one image to create a PDF.")
+        val pdfDocument = PdfDocument()
+        val trimmedOcr = ocrText.trim()
+        val perPageOcrSlices = splitOcrTextByPageMarkers(trimmedOcr, imageFiles.size)
+        var totalPagesWritten = 0
+        try {
+            imageFiles.forEachIndexed { idx, imgFile ->
+                ensureActive()
+                val rawBitmap = ImageProcessor.loadBitmapWithExif(imgFile, quality.maxDimensionPx)
+                    ?: throw IllegalStateException("Failed to decode image: ${imgFile.name}")
+                val compressed = recompressBitmap(rawBitmap, quality.jpegQuality)
+                if (compressed !== rawBitmap) rawBitmap.recycle()
+
+                val isLandscape = compressed.width > compressed.height
+                val (pageW, pageH) = if (pageSize == PdfPageSize.AUTO_FIT) {
+                    val baseW = 595
+                    val scaledH = (baseW * (compressed.height.toFloat() / compressed.width.coerceAtLeast(1)))
+                        .toInt().coerceIn(320, 1200)
+                    baseW to scaledH
+                } else {
+                    val w = if (isLandscape) pageSize.heightPt else pageSize.widthPt
+                    val h = if (isLandscape) pageSize.widthPt else pageSize.heightPt
+                    w to h
+                }
+                totalPagesWritten++
+                val pageInfo = PdfDocument.PageInfo.Builder(pageW, pageH, totalPagesWritten).create()
+                val page = pdfDocument.startPage(pageInfo)
+                val canvas = page.canvas
+                canvas.drawColor(Color.WHITE)
+
+                val margin = if (pageSize == PdfPageSize.AUTO_FIT) 0f else 16f
+                val availW = pageW - margin * 2
+                val availH = pageH - margin * 2
+                val scale = min(availW / compressed.width.toFloat(), availH / compressed.height.toFloat())
+                val drawW = compressed.width * scale
+                val drawH = compressed.height * scale
+                val left = (pageW - drawW) / 2f
+                val top = (pageH - drawH) / 2f
+                val dstRect = RectF(left, top, left + drawW, top + drawH)
+                canvas.drawBitmap(compressed, null, dstRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+
+                val pageSlice = perPageOcrSlices.getOrNull(idx).orEmpty()
+                if (embedSearchableLayer && pageSlice.isNotBlank()) {
+                    drawHiddenSearchableTextLayer(canvas, pageSlice, dstRect)
+                }
+
+                pdfDocument.finishPage(page)
+                compressed.recycle()
+                onProgress?.invoke(idx + 1, imageFiles.size)
+            }
+
+            if (includeOcrTranscriptPages && trimmedOcr.isNotBlank()) {
+                val safeTitle = title.ifBlank { "Scanned Document" }
+                val langLabel = if (ocrLanguage.equals("km", ignoreCase = true)) "Khmer & English" else "English / Latin"
+                totalPagesWritten = appendFormattedTextPages(
+                    pdfDocument = pdfDocument,
+                    startingPageNumber = totalPagesWritten + 1,
+                    heading = "$safeTitle — Recognized Text",
+                    subtitle = "OCR Transcript ($langLabel) • ${imageFiles.size} scanned page(s)",
+                    bodyText = trimmedOcr
+                )
+            }
+
+            ensureActive()
+            FileOutputStream(outputFile).use { out -> pdfDocument.writeTo(out) }
+        } finally {
+            pdfDocument.close()
+        }
+        if (!validatePdf(outputFile)) {
+            outputFile.delete()
+            throw IllegalStateException("Exported combined scan & OCR PDF failed validation.")
+        }
+        outputFile to totalPagesWritten
+    }
+
+    suspend fun createPdfFromDocumentAndOcr(
+        sourceFile: File,
+        isSourcePdf: Boolean,
+        title: String,
+        ocrText: String,
+        ocrLanguage: String,
+        outputFile: File,
+        quality: QualityPreset = QualityPreset.BALANCED,
+        pageSize: PdfPageSize = PdfPageSize.A4,
+        includeOcrTranscriptPages: Boolean = true
+    ): Pair<File, Int> = withContext(Dispatchers.IO) {
+        if (!sourceFile.exists()) throw IllegalStateException("Source document not found.")
+        if (!isSourcePdf) {
+            return@withContext createPdfFromScanAndOcr(
+                imageFiles = listOf(sourceFile),
+                title = title,
+                ocrText = ocrText,
+                outputFile = outputFile,
+                quality = quality,
+                pageSize = pageSize,
+                ocrLanguage = ocrLanguage,
+                includeOcrTranscriptPages = includeOcrTranscriptPages,
+                embedSearchableLayer = true
+            )
+        }
+
+        val tempDir = File(outputFile.parentFile ?: sourceFile.parentFile, "tmp_ocr_pdf_${System.nanoTime()}")
+        try {
+            val renderedImages = pdfToImages(sourceFile, tempDir, "page", asPng = false)
+            if (renderedImages.isEmpty()) throw IllegalStateException("No readable PDF pages found.")
+            createPdfFromScanAndOcr(
+                imageFiles = renderedImages,
+                title = title,
+                ocrText = ocrText,
+                outputFile = outputFile,
+                quality = quality,
+                pageSize = pageSize,
+                ocrLanguage = ocrLanguage,
+                includeOcrTranscriptPages = includeOcrTranscriptPages,
+                embedSearchableLayer = true
+            )
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
     suspend fun createPdfFromText(
         title: String,
         bodyText: String,
@@ -176,73 +312,14 @@ object PdfEngine {
     ): File = withContext(Dispatchers.IO) {
         if (bodyText.isBlank()) throw IllegalArgumentException("Document text cannot be empty.")
         val pdfDocument = PdfDocument()
-        val margin = 44f
-        val usableWidth = A4_WIDTH_PT - margin * 2
-
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#202020")
-            textSize = 20f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        }
-        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#333333")
-            textSize = 11.5f
-            typeface = Typeface.SANS_SERIF
-        }
-        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#777777")
-            textSize = 9f
-        }
-
-        val wrappedLines = mutableListOf<String>()
-        bodyText.split("\n").forEach { paragraph ->
-            if (paragraph.isBlank()) {
-                wrappedLines.add("")
-            } else {
-                var currentLine = ""
-                paragraph.split(Regex("\\s+")).forEach { word ->
-                    val candidate = if (currentLine.isEmpty()) word else "$currentLine $word"
-                    if (bodyPaint.measureText(candidate) <= usableWidth) {
-                        currentLine = candidate
-                    } else {
-                        if (currentLine.isNotEmpty()) wrappedLines.add(currentLine)
-                        currentLine = word
-                    }
-                }
-                if (currentLine.isNotEmpty()) wrappedLines.add(currentLine)
-            }
-        }
-
-        val lineHeight = 17f
-        var lineIndex = 0
-        var pageNumber = 1
         try {
-            while (lineIndex < wrappedLines.size || pageNumber == 1) {
-                val pageInfo = PdfDocument.PageInfo.Builder(A4_WIDTH_PT, A4_HEIGHT_PT, pageNumber).create()
-                val page = pdfDocument.startPage(pageInfo)
-                val canvas = page.canvas
-                canvas.drawColor(Color.WHITE)
-
-                var y = margin + 16f
-                if (pageNumber == 1 && title.isNotBlank()) {
-                    canvas.drawText(title.take(54), margin, y, titlePaint)
-                    y += 14f
-                    val accentPaint = Paint().apply { color = Color.parseColor("#FF821F"); strokeWidth = 2.5f }
-                    canvas.drawLine(margin, y, margin + 72f, y, accentPaint)
-                    y += 24f
-                }
-
-                while (lineIndex < wrappedLines.size && y < A4_HEIGHT_PT - margin - 24f) {
-                    canvas.drawText(wrappedLines[lineIndex], margin, y, bodyPaint)
-                    y += lineHeight
-                    lineIndex++
-                }
-
-                canvas.drawText("M-Scan by Mey Astra  •  Page $pageNumber", margin, A4_HEIGHT_PT - 22f, footerPaint)
-                pdfDocument.finishPage(page)
-                pageNumber++
-                if (lineIndex >= wrappedLines.size) break
-            }
+            appendFormattedTextPages(
+                pdfDocument = pdfDocument,
+                startingPageNumber = 1,
+                heading = title.trim(),
+                subtitle = null,
+                bodyText = bodyText
+            )
             FileOutputStream(outputFile).use { out -> pdfDocument.writeTo(out) }
         } finally {
             pdfDocument.close()
@@ -252,6 +329,144 @@ object PdfEngine {
             throw IllegalStateException("Generated text PDF failed validation.")
         }
         outputFile
+    }
+
+    private fun appendFormattedTextPages(
+        pdfDocument: PdfDocument,
+        startingPageNumber: Int,
+        heading: String,
+        subtitle: String?,
+        bodyText: String
+    ): Int {
+        val margin = 44f
+        val usableWidth = (A4_WIDTH_PT - margin * 2).toInt().coerceAtLeast(120)
+
+        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#202020")
+            textSize = 18f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val subtitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#666666")
+            textSize = 9.5f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        }
+        val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#2B2B2B")
+            textSize = 11.5f
+            typeface = Typeface.SANS_SERIF
+        }
+        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#777777")
+            textSize = 9f
+        }
+
+        // StaticLayout handles Khmer Unicode, CJK, and long tokens without horizontal clipping.
+        val titleLayout = if (heading.isNotBlank()) {
+            StaticLayout.Builder.obtain(heading, 0, heading.length, titlePaint, usableWidth)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setLineSpacing(2f, 1.05f)
+                .setIncludePad(false)
+                .build()
+        } else null
+
+        val bodyLayout = StaticLayout.Builder.obtain(bodyText, 0, bodyText.length, bodyPaint, usableWidth)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setLineSpacing(3.5f, 1.15f)
+            .setIncludePad(true)
+            .build()
+
+        var lineIdx = 0
+        val totalLines = bodyLayout.lineCount
+        var pageNumber = startingPageNumber - 1
+
+        while (lineIdx < totalLines || pageNumber < startingPageNumber) {
+            pageNumber++
+            val pageInfo = PdfDocument.PageInfo.Builder(A4_WIDTH_PT, A4_HEIGHT_PT, pageNumber).create()
+            val page = pdfDocument.startPage(pageInfo)
+            val canvas = page.canvas
+            canvas.drawColor(Color.WHITE)
+
+            var y = margin
+            if (pageNumber == startingPageNumber && titleLayout != null) {
+                canvas.save()
+                canvas.translate(margin, y)
+                titleLayout.draw(canvas)
+                canvas.restore()
+                y += titleLayout.height + 6f
+
+                if (!subtitle.isNullOrBlank()) {
+                    canvas.drawText(subtitle.take(88), margin, y + 10f, subtitlePaint)
+                    y += 16f
+                }
+
+                val accentPaint = Paint().apply {
+                    color = Color.parseColor("#FF821F")
+                    strokeWidth = 2.5f
+                }
+                canvas.drawLine(margin, y + 4f, margin + 72f, y + 4f, accentPaint)
+                y += 18f
+            }
+
+            val maxBodyBottom = A4_HEIGHT_PT - margin - 26f
+            val firstLineTop = if (lineIdx < totalLines) bodyLayout.getLineTop(lineIdx) else 0
+            var endLine = lineIdx
+            while (endLine < totalLines) {
+                val lineHeightAfter = bodyLayout.getLineBottom(endLine) - firstLineTop
+                if (y + lineHeightAfter <= maxBodyBottom || endLine == lineIdx) {
+                    endLine++
+                } else {
+                    break
+                }
+            }
+
+            for (i in lineIdx until endLine) {
+                val lineStart = bodyLayout.getLineStart(i)
+                val lineEnd = bodyLayout.getLineEnd(i)
+                val lineText = bodyText.substring(lineStart, lineEnd).trimEnd('\n', '\r')
+                val baselineOffset = (bodyLayout.getLineBaseline(i) - firstLineTop).toFloat()
+                if (lineText.isNotEmpty()) {
+                    canvas.drawText(lineText, margin, y + baselineOffset, bodyPaint)
+                }
+            }
+            lineIdx = endLine
+
+            canvas.drawText("M-Scan by Mey Astra  •  Page $pageNumber", margin, A4_HEIGHT_PT - 22f, footerPaint)
+            pdfDocument.finishPage(page)
+            if (lineIdx >= totalLines) break
+        }
+        return pageNumber
+    }
+
+    private fun drawHiddenSearchableTextLayer(canvas: Canvas, text: String, bounds: RectF) {
+        val clean = text.trim()
+        if (clean.isEmpty() || bounds.width() < 20f || bounds.height() < 20f) return
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            // Very low non-zero alpha keeps Skia PDF text vectors intact for search/indexing without visible overlay.
+            color = Color.argb(2, 0, 0, 0)
+            textSize = 9f
+            typeface = Typeface.SANS_SERIF
+        }
+        val layoutWidth = bounds.width().toInt().coerceAtLeast(40)
+        val layout = StaticLayout.Builder.obtain(clean, 0, clean.length, paint, layoutWidth)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setIncludePad(false)
+            .build()
+        canvas.save()
+        canvas.clipRect(bounds)
+        canvas.translate(bounds.left, bounds.top)
+        layout.draw(canvas)
+        canvas.restore()
+    }
+
+    private fun splitOcrTextByPageMarkers(ocrText: String, pageCount: Int): List<String> {
+        if (ocrText.isBlank() || pageCount <= 0) return emptyList()
+        if (pageCount == 1) return listOf(ocrText)
+        val markerRegex = Regex("\\n*--- Page \\d+ ---\\n*")
+        val parts = ocrText.split(markerRegex).map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.size == pageCount) return parts
+        // Fallback: attach full text on page 1 if page markers don't match 1:1
+        return List(pageCount) { idx -> if (idx == 0) ocrText else "" }
     }
 
     suspend fun mergePdfs(

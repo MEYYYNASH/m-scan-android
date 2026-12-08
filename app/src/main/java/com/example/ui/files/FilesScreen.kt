@@ -96,6 +96,8 @@ fun FilesScreen(
     onOpenAi: (Long) -> Unit
 ) {
     val activeDocs by viewModel.activeDocuments.collectAsStateWithLifecycle()
+    val scannedDocs by viewModel.scannedDocuments.collectAsStateWithLifecycle()
+    val recentOcrHistory by viewModel.recentOcrHistory.collectAsStateWithLifecycle()
     val trashedDocs by viewModel.deletedDocuments.collectAsStateWithLifecycle()
     val folders by viewModel.foldersWithStats.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
@@ -106,11 +108,15 @@ fun FilesScreen(
 
     var selectedFolderId by remember { mutableStateOf(initialFolderId) }
     var showTrash by remember { mutableStateOf(false) }
+    var showScansOnly by remember { mutableStateOf(false) }
+    var showOcrHistory by remember { mutableStateOf(false) }
 
     LaunchedEffect(initialFolderId, folderSelectionNonce) {
         if (folderSelectionNonce > 0) {
             selectedFolderId = initialFolderId
             showTrash = false
+            showScansOnly = false
+            showOcrHistory = false
         }
     }
     var typeFilter by remember { mutableStateOf<DocumentFileType?>(null) }
@@ -148,11 +154,20 @@ fun FilesScreen(
         }
     }
 
-    val displayedDocs = remember(activeDocs, trashedDocs, showTrash, selectedFolderId, typeFilter, sortOption) {
-        val base = if (showTrash) {
-            trashedDocs
-        } else {
-            activeDocs.filter { doc ->
+    val displayedDocs = remember(
+        activeDocs,
+        scannedDocs,
+        trashedDocs,
+        showTrash,
+        showScansOnly,
+        selectedFolderId,
+        typeFilter,
+        sortOption
+    ) {
+        val base = when {
+            showTrash -> trashedDocs
+            showScansOnly -> scannedDocs.filter { typeFilter == null || it.typeEnum == typeFilter }
+            else -> activeDocs.filter { doc ->
                 (selectedFolderId == null || doc.folderId == selectedFolderId) &&
                     (typeFilter == null || doc.typeEnum == typeFilter)
             }
@@ -201,12 +216,18 @@ fun FilesScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (showTrash) "Trash" else "My Library",
+                        text = when {
+                            showTrash -> "Trash"
+                            showOcrHistory -> "OCR History"
+                            showScansOnly -> "Scanned Docs"
+                            else -> "My Library"
+                        },
                         style = MaterialTheme.typography.headlineLarge,
                         color = MaterialTheme.colorScheme.onBackground
                     )
+                    val headerCount = if (showOcrHistory) recentOcrHistory.size else displayedDocs.size
                     Text(
-                        text = "${displayedDocs.size} ${if (displayedDocs.size == 1) "item" else "items"}",
+                        text = "$headerCount ${if (headerCount == 1) "item" else "items"}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -372,7 +393,7 @@ fun FilesScreen(
             }
         }
 
-        // Folder filter pills: All files, Project Files, My Scans, custom folders, Trash
+        // Folder filter pills: All files, Scans, OCR History, Project Files, My Scans, custom folders, Trash
         LazyRow(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -380,28 +401,67 @@ fun FilesScreen(
             item(key = "folder_all") {
                 LibraryFilterChip(
                     label = "All files",
-                    selected = !showTrash && selectedFolderId == null,
-                    onClick = { showTrash = false; selectedFolderId = null }
+                    selected = !showTrash && !showScansOnly && !showOcrHistory && selectedFolderId == null,
+                    onClick = {
+                        showTrash = false
+                        showScansOnly = false
+                        showOcrHistory = false
+                        selectedFolderId = null
+                    }
+                )
+            }
+            item(key = "folder_scans") {
+                LibraryFilterChip(
+                    label = "Scans (${scannedDocs.size})",
+                    selected = showScansOnly,
+                    onClick = {
+                        showTrash = false
+                        showScansOnly = true
+                        showOcrHistory = false
+                        selectedFolderId = null
+                    }
+                )
+            }
+            item(key = "folder_ocr_history") {
+                LibraryFilterChip(
+                    label = "OCR History (${recentOcrHistory.size})",
+                    selected = showOcrHistory,
+                    onClick = {
+                        showTrash = false
+                        showScansOnly = false
+                        showOcrHistory = true
+                        selectedFolderId = null
+                    }
                 )
             }
             items(orderedFolders, key = { it.id }) { folder ->
                 LibraryFilterChip(
                     label = "${folder.name} (${folder.documentCount})",
-                    selected = !showTrash && selectedFolderId == folder.id,
-                    onClick = { showTrash = false; selectedFolderId = folder.id }
+                    selected = !showTrash && !showScansOnly && !showOcrHistory && selectedFolderId == folder.id,
+                    onClick = {
+                        showTrash = false
+                        showScansOnly = false
+                        showOcrHistory = false
+                        selectedFolderId = folder.id
+                    }
                 )
             }
             item(key = "folder_trash") {
                 LibraryFilterChip(
                     label = "Trash (${trashedDocs.size})",
                     selected = showTrash,
-                    onClick = { showTrash = true; selectedFolderId = null }
+                    onClick = {
+                        showTrash = true
+                        showScansOnly = false
+                        showOcrHistory = false
+                        selectedFolderId = null
+                    }
                 )
             }
         }
 
         // Type filter pills
-        if (!showTrash) {
+        if (!showTrash && !showOcrHistory) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -440,6 +500,99 @@ fun FilesScreen(
             ) {
                 items(4) { GlassSkeletonCard() }
             }
+        } else if (showOcrHistory) {
+            if (recentOcrHistory.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = 20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    GlassEmptyState(
+                        icon = MScanIcons.OcrText,
+                        title = "No OCR history yet",
+                        subtitle = "Scan a page with Auto OCR enabled or extract text from any document to browse your OCR history here.",
+                        actionLabel = "Scan document",
+                        onAction = onOpenScanner
+                    )
+                }
+            } else {
+                val timeFmt = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 118.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(recentOcrHistory, key = { it.id }) { item ->
+                        GlassSurface(
+                            shape = MScanRadii.CardShape,
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pressScale { onOpenOcr(item.documentId) }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = item.documentName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = timeFmt.format(Date(item.createdAt)),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = "${item.engineName} • ${item.languageCode.uppercase(Locale.US)} • ${item.characterCount} chars",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ext.actionAccent
+                                )
+                                Text(
+                                    text = item.extractedText.replace("\n", " "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(
+                                        onClick = { onOpenDocument(item.documentId) },
+                                        modifier = Modifier.height(40.dp)
+                                    ) {
+                                        Text("Open file")
+                                    }
+                                    TextButton(
+                                        onClick = { onOpenOcr(item.documentId) },
+                                        modifier = Modifier.height(40.dp)
+                                    ) {
+                                        Text("Inspect & PDF", color = ext.actionAccent)
+                                    }
+                                    TextButton(
+                                        onClick = { viewModel.deleteOcrHistoryEntry(item.id) },
+                                        modifier = Modifier.height(40.dp)
+                                    ) {
+                                        Text("Delete", color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         } else if (displayedDocs.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -450,7 +603,7 @@ fun FilesScreen(
             ) {
                 GlassEmptyState(
                     icon = if (showTrash) MScanIcons.Trash else MScanIcons.Library,
-                    title = if (showTrash) "Trash is empty" else "No files in this view",
+                    title = if (showTrash) "Trash is empty" else if (showScansOnly) "No scanned documents yet" else "No files in this view",
                     subtitle = if (showTrash) {
                         "Files you move to trash appear here so you can restore or delete them permanently."
                     } else {

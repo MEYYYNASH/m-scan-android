@@ -1,13 +1,20 @@
 package com.example
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.database.DocumentEntity
 import com.example.core.database.DocumentFileType
 import com.example.core.database.FolderEntity
 import com.example.core.database.MScanDatabase
+import com.example.core.database.OcrHistoryEntity
 import com.example.core.pdf.PdfEngine
+import com.example.core.pdf.PdfPageSize
+import com.example.core.storage.DocumentRepository
+import com.example.core.storage.DocumentStorageManager
 import com.example.core.updater.ApkVerifier
 import com.example.core.updater.VerificationStepStatus
 import kotlinx.coroutines.flow.first
@@ -22,6 +29,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -115,5 +123,97 @@ class PdfAndLibraryRobolectricTest {
         assertEquals(VerificationStepStatus.FAILED, report.packageCheck.status)
         assertEquals(VerificationStepStatus.FAILED, report.signatureCheck.status)
         fakeApk.delete()
+    }
+
+    @Test
+    fun `OcrHistoryDao tracks revisions, restores prior text, and cascades on delete`() = runTest {
+        val storage = DocumentStorageManager(context)
+        val repo = DocumentRepository(
+            documentDao = db.documentDao(),
+            folderDao = db.folderDao(),
+            searchHistoryDao = db.searchHistoryDao(),
+            storageManager = storage,
+            ocrHistoryDao = db.ocrHistoryDao()
+        )
+        val scanFile = File(context.cacheDir, "receipt_scan.jpg").apply {
+            val bmp = Bitmap.createBitmap(120, 160, Bitmap.Config.ARGB_8888)
+            Canvas(bmp).drawColor(Color.WHITE)
+            FileOutputStream(this).use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+            bmp.recycle()
+        }
+        val docId = repo.registerSavedFile(
+            name = "Receipt_Scan",
+            file = scanFile,
+            fileType = DocumentFileType.JPG,
+            pageCount = 1,
+            ocrText = "Total: $42.50",
+            ocrLanguage = "en",
+            isScanned = true,
+            ocrEngineName = "ML Kit On-Device"
+        )
+
+        // Add a second Khmer + English OCR extraction
+        repo.updateOcrText(
+            id = docId,
+            ocrText = "សរុប: $42.50 (Khmer AI)",
+            language = "km",
+            engineName = "Khmer AI Vision",
+            pageCountProcessed = 1
+        )
+
+        val scanned = repo.scannedDocuments.first()
+        assertEquals(1, scanned.size)
+        assertEquals("សរុប: $42.50 (Khmer AI)", scanned.first().ocrText)
+
+        val history = db.ocrHistoryDao().observeHistoryForDocument(docId).first()
+        assertEquals(2, history.size)
+        val older = history.last()
+        assertEquals("Total: $42.50", older.extractedText)
+
+        // Restore first extraction
+        repo.restoreOcrHistoryEntry(docId, older.id)
+        assertEquals("Total: $42.50", db.documentDao().getDocumentById(docId)?.ocrText)
+
+        // Recent OCR history join returns document metadata
+        val recent = db.ocrHistoryDao().observeRecentOcrHistory(20).first()
+        assertEquals(2, recent.size)
+        assertTrue(recent.all { it.documentName == "Receipt_Scan.jpg" && it.isScanned })
+
+        // Deleting parent document cascades to ocr_history
+        repo.permanentlyDelete(docId)
+        assertTrue(db.ocrHistoryDao().observeHistoryForDocument(docId).first().isEmpty())
+    }
+
+    @Test
+    fun `createPdfFromScanAndOcr combines scanned image and recognized Khmer-English text into valid PDF`() = runTest {
+        val imgFile = File(context.cacheDir, "scan_page_1.jpg")
+        val bmp = Bitmap.createBitmap(300, 420, Bitmap.Config.ARGB_8888)
+        Canvas(bmp).drawColor(Color.WHITE)
+        FileOutputStream(imgFile).use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        bmp.recycle()
+
+        val outPdf = File(context.cacheDir, "combined_scan_ocr.pdf")
+        val (writtenFile, totalPages) = PdfEngine.createPdfFromScanAndOcr(
+            imageFiles = listOf(imgFile),
+            title = "Invoice_2026",
+            ocrText = "វិក្កយបត្រលេខ 2026-089 — Total amount due: $180.00 by December 20, 2026.",
+            outputFile = outPdf,
+            pageSize = PdfPageSize.A4,
+            ocrLanguage = "km",
+            includeOcrTranscriptPages = true,
+            embedSearchableLayer = true
+        )
+
+        assertTrue(writtenFile.exists())
+        assertTrue(totalPages >= 2)
+        val header = writtenFile.inputStream().use {
+            val buf = ByteArray(5)
+            it.read(buf)
+            String(buf, Charsets.US_ASCII)
+        }
+        assertEquals("%PDF-", header)
+
+        imgFile.delete()
+        outPdf.delete()
     }
 }

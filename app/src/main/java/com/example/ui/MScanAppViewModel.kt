@@ -23,6 +23,8 @@ import com.example.core.database.DocumentEntity
 import com.example.core.database.DocumentFileType
 import com.example.core.database.FolderWithStats
 import com.example.core.database.MScanDatabase
+import com.example.core.database.OcrHistoryEntity
+import com.example.core.database.OcrHistoryWithDocument
 import com.example.core.database.SearchHistoryEntity
 import com.example.core.datastore.QualityPreset
 import com.example.core.datastore.UserPreferences
@@ -51,6 +53,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -156,7 +159,8 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         documentDao = database.documentDao(),
         folderDao = database.folderDao(),
         searchHistoryDao = database.searchHistoryDao(),
-        storageManager = storageManager
+        storageManager = storageManager,
+        ocrHistoryDao = database.ocrHistoryDao()
     )
     val preferencesRepository = UserPreferencesRepository(application)
     val ocrEngine = OcrEngine()
@@ -191,6 +195,12 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
 
     val activeDocuments: StateFlow<List<DocumentEntity>> = repository.activeDocuments
         .onEach { _isLibraryLoaded.value = true }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val scannedDocuments: StateFlow<List<DocumentEntity>> = repository.scannedDocuments
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val recentOcrHistory: StateFlow<List<OcrHistoryWithDocument>> = repository.recentOcrHistory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val favoriteDocuments: StateFlow<List<DocumentEntity>> = repository.favoriteDocuments
@@ -670,36 +680,53 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 val savedId: Long = when (format) {
                     DocumentFileType.PDF -> {
                         val pdfFile = storageManager.createTargetFile(documentTitle, "pdf")
-                        _scanExportProgress.value = ScanExportProgress(0.62f, "Building ${pdfPageSize.label} PDF...")
-                        PdfEngine.createPdfFromImages(
+                        var detectedLanguage = autoOcrLang
+                        val ocrText = if (runAutoOcr) {
+                            _scanExportProgress.value = ScanExportProgress(0.60f, "Recognizing text across ${processedFiles.size} page(s)...")
+                            val combined = StringBuilder()
+                            processedFiles.forEachIndexed { idx, imgFile ->
+                                ensureActive()
+                                val pageOcr = runCatching {
+                                    ocrEngine.recognizeFile(
+                                        file = imgFile,
+                                        isPdf = false,
+                                        languageCode = autoOcrLang,
+                                        visionExtractor = visionExtractor
+                                    ).text
+                                }.getOrElse {
+                                    detectedLanguage = "en"
+                                    runCatching {
+                                        ocrEngine.recognizeFile(imgFile, isPdf = false, languageCode = "en").text
+                                    }.getOrDefault("")
+                                }
+                                if (pageOcr.isNotBlank()) {
+                                    if (combined.isNotEmpty()) combined.append("\n\n--- Page ${idx + 1} ---\n\n")
+                                    combined.append(pageOcr.trim())
+                                }
+                            }
+                            combined.toString()
+                        } else ""
+
+                        ensureActive()
+                        _scanExportProgress.value = ScanExportProgress(0.80f, "Building searchable ${pdfPageSize.label} PDF...")
+                        PdfEngine.createPdfFromScanAndOcr(
                             imageFiles = processedFiles,
+                            title = documentTitle,
+                            ocrText = ocrText,
                             outputFile = pdfFile,
                             quality = preferences.value.pdfQuality,
                             pageSize = pdfPageSize,
+                            ocrLanguage = detectedLanguage,
+                            includeOcrTranscriptPages = false,
+                            embedSearchableLayer = true,
                             onProgress = { done, total ->
-                                val pdfFrac = 0.62f + (done.toFloat() / total.coerceAtLeast(1)) * 0.23f
+                                val pdfFrac = 0.80f + (done.toFloat() / total.coerceAtLeast(1)) * 0.16f
                                 _scanExportProgress.value = ScanExportProgress(
-                                    fraction = pdfFrac.coerceIn(0.62f, 0.85f),
+                                    fraction = pdfFrac.coerceIn(0.80f, 0.96f),
                                     stageLabel = "Writing PDF page $done of $total..."
                                 )
                             }
                         )
-                        ensureActive()
-                        val ocrText = if (runAutoOcr) {
-                            _scanExportProgress.value = ScanExportProgress(0.90f, "Extracting OCR text...")
-                            runCatching {
-                                ocrEngine.recognizeFile(
-                                    file = pdfFile,
-                                    isPdf = true,
-                                    languageCode = autoOcrLang,
-                                    visionExtractor = visionExtractor
-                                ).text
-                            }.getOrElse {
-                                runCatching {
-                                    ocrEngine.recognizeFile(pdfFile, isPdf = true, languageCode = "en").text
-                                }.getOrDefault("")
-                            }
-                        } else ""
                         repository.registerSavedFile(
                             name = documentTitle,
                             file = pdfFile,
@@ -707,7 +734,9 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                             pageCount = processedFiles.size,
                             folderId = defaultScansFolderId,
                             ocrText = ocrText,
-                            isScanned = true
+                            ocrLanguage = detectedLanguage,
+                            isScanned = true,
+                            ocrEngineName = if (detectedLanguage == "km") "Khmer AI Vision" else "ML Kit On-Device"
                         )
                     }
                     DocumentFileType.JPG, DocumentFileType.PNG -> {
@@ -775,7 +804,12 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     }
 
     // --- PDF Studio Operations ---
-    fun createPdfFromImageUris(uris: List<Uri>, title: String, onDone: (Long) -> Unit = {}) {
+    fun createPdfFromImageUris(
+        uris: List<Uri>,
+        title: String,
+        recognizedText: String = "",
+        onDone: (Long) -> Unit = {}
+    ) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             _isBusy.value = true
@@ -784,18 +818,37 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     val dest = storageManager.createTargetFile("img_pdf_$idx", "jpg", storageManager.scansDir)
                     ImageProcessor.copyUriToFile(getApplication(), uri, dest, preferences.value.pdfQuality.maxDimensionPx)
                 }
-                val outPdf = storageManager.createTargetFile(title.ifBlank { "Images_Document" }, "pdf")
-                PdfEngine.createPdfFromImages(tempImages, outPdf, preferences.value.pdfQuality)
+                val safeTitle = title.ifBlank { "Images_Document" }
+                val outPdf = storageManager.createTargetFile(safeTitle, "pdf")
+                val cleanOcr = recognizedText.trim()
+                val totalPages = if (cleanOcr.isNotBlank()) {
+                    PdfEngine.createPdfFromScanAndOcr(
+                        imageFiles = tempImages,
+                        title = safeTitle,
+                        ocrText = cleanOcr,
+                        outputFile = outPdf,
+                        quality = preferences.value.pdfQuality,
+                        includeOcrTranscriptPages = true,
+                        embedSearchableLayer = true
+                    ).second
+                } else {
+                    PdfEngine.createPdfFromImages(tempImages, outPdf, preferences.value.pdfQuality)
+                    tempImages.size
+                }
                 val id = repository.registerSavedFile(
-                    name = title.ifBlank { "Images_Document" },
+                    name = safeTitle,
                     file = outPdf,
                     fileType = DocumentFileType.PDF,
-                    pageCount = tempImages.size
+                    pageCount = totalPages,
+                    ocrText = cleanOcr,
+                    ocrLanguage = if (cleanOcr.any { it in '\u1780'..'\u17FF' }) "km" else "en",
+                    isScanned = false,
+                    ocrEngineName = if (cleanOcr.isNotBlank()) "Manual + Image PDF" else null
                 )
-                emitIsland(TopIslandKind.EXPORTED, "Created ${tempImages.size}-page PDF")
+                emitIsland(TopIslandKind.EXPORTED, "Created $totalPages-page PDF")
                 _successEvent.value = SuccessEvent(
                     title = "Successful",
-                    message = "Created validated ${tempImages.size}-page PDF from selected images.",
+                    message = "Created validated $totalPages-page PDF from selected images.",
                     documentId = id
                 )
                 onDone(id)
@@ -1007,7 +1060,32 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // --- OCR ---
+    // --- OCR & History ---
+    fun observeOcrHistoryForDocument(documentId: Long): Flow<List<OcrHistoryEntity>> =
+        repository.observeOcrHistory(documentId)
+
+    fun restoreOcrHistory(documentId: Long, historyId: Long) {
+        viewModelScope.launch {
+            val restored = repository.restoreOcrHistoryEntry(documentId, historyId)
+            if (restored != null) {
+                _ocrState.value = _ocrState.value.copy(
+                    documentId = documentId,
+                    extractedText = restored.extractedText,
+                    languageCode = restored.languageCode,
+                    error = null
+                )
+                emitIsland(TopIslandKind.SAVED, "Restored OCR snapshot")
+            }
+        }
+    }
+
+    fun deleteOcrHistoryEntry(historyId: Long) {
+        viewModelScope.launch {
+            repository.deleteOcrHistoryEntry(historyId)
+            emitIsland(TopIslandKind.SAVED, "Removed OCR entry")
+        }
+    }
+
     fun runOcrForDocument(doc: DocumentEntity, languageCode: String = preferences.value.ocrLanguageCode) {
         viewModelScope.launch {
             emitIsland(
@@ -1035,7 +1113,14 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     languageCode = languageCode,
                     visionExtractor = visionExtractor
                 )
-                repository.updateOcrText(doc.id, result.text, result.languageCode)
+                repository.updateOcrText(
+                    id = doc.id,
+                    ocrText = result.text,
+                    language = result.languageCode,
+                    engineName = if (result.languageCode == "km") "Khmer AI Vision" else "ML Kit On-Device",
+                    pageCountProcessed = result.pageCountProcessed,
+                    recordHistory = true
+                )
                 _ocrState.value = OcrUiState(
                     documentId = doc.id,
                     isRunning = false,
@@ -1064,7 +1149,13 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     fun updateOcrDraftText(docId: Long, editedText: String, languageCode: String) {
         _ocrState.value = _ocrState.value.copy(extractedText = editedText)
         viewModelScope.launch {
-            repository.updateOcrText(docId, editedText, languageCode)
+            repository.updateOcrText(
+                id = docId,
+                ocrText = editedText,
+                language = languageCode,
+                engineName = "Manual Edit",
+                recordHistory = true
+            )
             emitIsland(TopIslandKind.SAVED, "OCR text saved")
         }
     }
@@ -1087,7 +1178,8 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     fileType = DocumentFileType.TXT,
                     pageCount = 1,
                     folderId = defaultFolderId,
-                    ocrText = text
+                    ocrText = text,
+                    ocrEngineName = "OCR TXT Export"
                 )
                 emitIsland(TopIslandKind.EXPORTED, "Exported ${file.name}")
                 _successEvent.value = SuccessEvent(
@@ -1099,6 +1191,62 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 val msg = "TXT export failed: ${e.localizedMessage}"
                 _lastError.value = msg
                 emitIsland(TopIslandKind.ERROR, msg)
+            }
+        }
+    }
+
+    fun exportScanAndOcrToPdf(
+        doc: DocumentEntity,
+        ocrText: String,
+        ocrLanguage: String,
+        includeOcrTranscriptPages: Boolean = true,
+        onPdfReady: (file: File, newDocumentId: Long) -> Unit = { _, _ -> }
+    ) {
+        if (ocrText.isBlank()) {
+            emitIsland(TopIslandKind.ERROR, "Extract or enter OCR text first")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            emitIsland(TopIslandKind.OCR_RUNNING, "Building searchable PDF...")
+            try {
+                val base = "${doc.name.substringBeforeLast('.')}_Searchable_OCR"
+                val outPdf = storageManager.createTargetFile(base, "pdf")
+                val (_, totalPages) = PdfEngine.createPdfFromDocumentAndOcr(
+                    sourceFile = File(doc.filePath),
+                    isSourcePdf = doc.typeEnum == DocumentFileType.PDF,
+                    title = doc.name.substringBeforeLast('.'),
+                    ocrText = ocrText,
+                    ocrLanguage = ocrLanguage,
+                    outputFile = outPdf,
+                    quality = preferences.value.pdfQuality,
+                    pageSize = PdfPageSize.A4,
+                    includeOcrTranscriptPages = includeOcrTranscriptPages
+                )
+                val id = repository.registerSavedFile(
+                    name = base,
+                    file = outPdf,
+                    fileType = DocumentFileType.PDF,
+                    pageCount = totalPages,
+                    folderId = doc.folderId,
+                    ocrText = ocrText,
+                    ocrLanguage = ocrLanguage,
+                    isScanned = doc.isScanned,
+                    ocrEngineName = if (ocrLanguage == "km") "Khmer AI Vision" else "ML Kit On-Device"
+                )
+                emitIsland(TopIslandKind.EXPORTED, "Created ${outPdf.name}")
+                _successEvent.value = SuccessEvent(
+                    title = "Shareable PDF ready",
+                    message = "Saved $totalPages-page PDF combining scanned pages and recognized text.",
+                    documentId = id
+                )
+                onPdfReady(outPdf, id)
+            } catch (e: Exception) {
+                val msg = "Scan + OCR PDF failed: ${e.localizedMessage ?: "Export error"}"
+                _lastError.value = msg
+                emitIsland(TopIslandKind.ERROR, msg)
+            } finally {
+                _isBusy.value = false
             }
         }
     }

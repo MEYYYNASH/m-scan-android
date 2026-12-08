@@ -49,6 +49,12 @@ interface DocumentDao {
     @Query("SELECT * FROM documents WHERE isDeleted = 0 ORDER BY updatedAt DESC")
     fun observeActiveDocuments(): Flow<List<DocumentEntity>>
 
+    @Query("SELECT * FROM documents WHERE isDeleted = 0 AND isScanned = 1 ORDER BY updatedAt DESC")
+    fun observeScannedDocuments(): Flow<List<DocumentEntity>>
+
+    @Query("SELECT * FROM documents WHERE isDeleted = 0 AND LENGTH(TRIM(ocrText)) > 0 ORDER BY updatedAt DESC")
+    fun observeDocumentsWithOcr(): Flow<List<DocumentEntity>>
+
     @Query("SELECT * FROM documents WHERE isDeleted = 0 AND isFavorite = 1 ORDER BY updatedAt DESC")
     fun observeFavoriteDocuments(): Flow<List<DocumentEntity>>
 
@@ -127,6 +133,40 @@ interface DocumentDao {
 
     @Query("DELETE FROM documents WHERE id = :id")
     suspend fun permanentlyDelete(id: Long)
+}
+
+@Dao
+interface OcrHistoryDao {
+    @Query("SELECT * FROM ocr_history WHERE documentId = :documentId ORDER BY createdAt DESC")
+    fun observeHistoryForDocument(documentId: Long): Flow<List<OcrHistoryEntity>>
+
+    @Query(
+        """
+        SELECT h.id, h.documentId, h.extractedText, h.languageCode, h.engineName,
+               h.pageCount, h.characterCount, h.createdAt,
+               d.name AS documentName, d.filePath AS filePath, d.thumbnailPath AS thumbnailPath,
+               d.fileType AS fileType, d.mimeType AS mimeType, d.isScanned AS isScanned,
+               d.isDeleted AS isDeleted
+        FROM ocr_history h
+        INNER JOIN documents d ON d.id = h.documentId
+        WHERE d.isDeleted = 0
+        ORDER BY h.createdAt DESC
+        LIMIT :limit
+        """
+    )
+    fun observeRecentOcrHistory(limit: Int = 50): Flow<List<OcrHistoryWithDocument>>
+
+    @Query("SELECT * FROM ocr_history WHERE id = :id LIMIT 1")
+    suspend fun getHistoryById(id: Long): OcrHistoryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertHistory(entry: OcrHistoryEntity): Long
+
+    @Query("DELETE FROM ocr_history WHERE id = :id")
+    suspend fun deleteHistoryEntry(id: Long)
+
+    @Query("DELETE FROM ocr_history WHERE documentId = :documentId")
+    suspend fun clearHistoryForDocument(documentId: Long)
 }
 
 @Dao

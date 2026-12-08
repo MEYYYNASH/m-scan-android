@@ -44,8 +44,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -59,6 +61,10 @@ import com.example.ui.components.MScanIcons
 import com.example.ui.components.pressScale
 import com.example.ui.theme.LocalMScanColors
 import com.example.ui.theme.MScanRadii
+import kotlinx.coroutines.flow.flowOf
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun OcrScreen(
@@ -74,13 +80,20 @@ fun OcrScreen(
     val ocrState by viewModel.ocrState.collectAsStateWithLifecycle()
     val hasApiKey by viewModel.hasApiKey.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val ext = LocalMScanColors.current
 
     var selectedDocId by remember(initialDocumentId, ocrEligibleDocs) {
         mutableStateOf(initialDocumentId ?: ocrEligibleDocs.firstOrNull()?.id)
     }
     val selectedDoc = ocrEligibleDocs.firstOrNull { it.id == selectedDocId }
+
+    val ocrHistory by remember(selectedDoc?.id) {
+        val docId = selectedDoc?.id
+        if (docId != null) viewModel.observeOcrHistoryForDocument(docId) else flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
 
     var selectedLang by remember { mutableStateOf("en") }
     var editableText by remember(ocrState.extractedText, selectedDoc?.ocrText) {
@@ -412,7 +425,7 @@ fun OcrScreen(
                                     val doc = selectedDoc ?: return@OutlinedButton
                                     viewModel.updateOcrDraftText(doc.id, editableText, selectedLang)
                                 },
-                                enabled = selectedDoc != null && editableText.isNotBlank(),
+                                enabled = selectedDoc != null && editableText.isNotBlank() && !isBusy,
                                 shape = MScanRadii.PillShape,
                                 modifier = Modifier.weight(1f).height(48.dp)
                             ) {
@@ -425,7 +438,7 @@ fun OcrScreen(
                                     val doc = selectedDoc ?: return@Button
                                     viewModel.exportOcrAsTxt(doc.name, editableText)
                                 },
-                                enabled = selectedDoc != null && editableText.isNotBlank(),
+                                enabled = selectedDoc != null && editableText.isNotBlank() && !isBusy,
                                 shape = MScanRadii.PillShape,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = ext.actionAccent,
@@ -437,6 +450,150 @@ fun OcrScreen(
                                     .testTag("ocr_export_txt_button")
                             ) {
                                 Text("Export TXT")
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        Button(
+                            onClick = {
+                                val doc = selectedDoc ?: return@Button
+                                viewModel.exportScanAndOcrToPdf(
+                                    doc = doc,
+                                    ocrText = editableText,
+                                    ocrLanguage = selectedLang,
+                                    includeOcrTranscriptPages = true,
+                                    onPdfReady = { pdfFile, _ ->
+                                        context.startActivity(
+                                            viewModel.storageManager.createShareIntent(
+                                                file = pdfFile,
+                                                mimeType = "application/pdf",
+                                                title = "Share searchable PDF"
+                                            )
+                                        )
+                                    }
+                                )
+                            },
+                            enabled = selectedDoc != null && editableText.isNotBlank() && !isBusy,
+                            shape = MScanRadii.PillShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ext.actionAccent,
+                                contentColor = ext.onActionAccent
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("ocr_share_pdf_button")
+                        ) {
+                            Icon(MScanIcons.Share, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Create & share PDF (Scan + OCR)", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+
+            if (selectedDoc != null && ocrHistory.isNotEmpty()) {
+                item(key = "ocr_history_card") {
+                    GlassSurface(
+                        shape = MScanRadii.CardShape,
+                        strong = false,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = MScanIcons.History,
+                                        contentDescription = null,
+                                        tint = ext.actionAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "OCR text history (${ocrHistory.size})",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                }
+                                Text(
+                                    text = "Saved in Room",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            val formatter = remember {
+                                SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
+                            }
+                            ocrHistory.take(10).forEach { entry ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(MScanRadii.SmallShape)
+                                        .background(ext.glassSurface)
+                                        .border(1.dp, ext.glassBorder, MScanRadii.SmallShape)
+                                        .padding(12.dp)
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "${entry.engineName} • ${entry.languageCode.uppercase(Locale.US)}",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                color = ext.actionAccent,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = "${entry.characterCount} chars • ${formatter.format(Date(entry.createdAt))}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Text(
+                                            text = entry.extractedText.replace("\n", " "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    editableText = entry.extractedText
+                                                    selectedLang = entry.languageCode
+                                                    viewModel.restoreOcrHistory(selectedDoc.id, entry.id)
+                                                },
+                                                shape = MScanRadii.PillShape,
+                                                modifier = Modifier.height(40.dp)
+                                            ) {
+                                                Text("Restore", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                            OutlinedButton(
+                                                onClick = { viewModel.deleteOcrHistoryEntry(entry.id) },
+                                                shape = MScanRadii.PillShape,
+                                                modifier = Modifier.height(40.dp)
+                                            ) {
+                                                Text(
+                                                    "Remove",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

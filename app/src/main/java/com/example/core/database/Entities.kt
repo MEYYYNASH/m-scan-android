@@ -47,6 +47,7 @@ data class FolderEntity(
         Index(value = ["name"]),
         Index(value = ["fileType"]),
         Index(value = ["isDeleted"]),
+        Index(value = ["isScanned"]),
         Index(value = ["updatedAt"])
     ]
 )
@@ -72,6 +73,50 @@ data class DocumentEntity(
     val typeEnum: DocumentFileType
         get() = runCatching { DocumentFileType.valueOf(fileType) }.getOrDefault(DocumentFileType.OTHER)
 }
+
+@Entity(
+    tableName = "ocr_history",
+    foreignKeys = [
+        ForeignKey(
+            entity = DocumentEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["documentId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["documentId", "createdAt"]),
+        Index(value = ["createdAt"])
+    ]
+)
+data class OcrHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val documentId: Long,
+    val extractedText: String,
+    val languageCode: String = "en",
+    val engineName: String = "ML Kit On-Device",
+    val pageCount: Int = 1,
+    val characterCount: Int = extractedText.length,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class OcrHistoryWithDocument(
+    val id: Long,
+    val documentId: Long,
+    val extractedText: String,
+    val languageCode: String,
+    val engineName: String,
+    val pageCount: Int,
+    val characterCount: Int,
+    val createdAt: Long,
+    val documentName: String,
+    val filePath: String,
+    val thumbnailPath: String?,
+    val fileType: String,
+    val mimeType: String,
+    val isScanned: Boolean,
+    val isDeleted: Boolean
+)
 
 @Entity(tableName = "search_history")
 data class SearchHistoryEntity(

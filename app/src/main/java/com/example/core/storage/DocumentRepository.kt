@@ -7,18 +7,25 @@ import com.example.core.database.DocumentFileType
 import com.example.core.database.FolderDao
 import com.example.core.database.FolderEntity
 import com.example.core.database.FolderWithStats
+import com.example.core.database.OcrHistoryDao
+import com.example.core.database.OcrHistoryEntity
+import com.example.core.database.OcrHistoryWithDocument
 import com.example.core.database.SearchHistoryDao
 import com.example.core.database.SearchHistoryEntity
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import java.io.File
 
 class DocumentRepository(
     private val documentDao: DocumentDao,
     private val folderDao: FolderDao,
     private val searchHistoryDao: SearchHistoryDao,
-    val storageManager: DocumentStorageManager
+    val storageManager: DocumentStorageManager,
+    private val ocrHistoryDao: OcrHistoryDao? = null
 ) {
     val activeDocuments: Flow<List<DocumentEntity>> = documentDao.observeActiveDocuments()
+    val scannedDocuments: Flow<List<DocumentEntity>> = documentDao.observeScannedDocuments()
+    val documentsWithOcr: Flow<List<DocumentEntity>> = documentDao.observeDocumentsWithOcr()
     val favoriteDocuments: Flow<List<DocumentEntity>> = documentDao.observeFavoriteDocuments()
     val deletedDocuments: Flow<List<DocumentEntity>> = documentDao.observeDeletedDocuments()
     val foldersWithStats: Flow<List<FolderWithStats>> = folderDao.observeFoldersWithStats()
@@ -27,6 +34,8 @@ class DocumentRepository(
     val totalPages: Flow<Int> = documentDao.observeTotalPages()
     val totalDocumentCount: Flow<Int> = documentDao.observeTotalDocumentCount()
     val recentSearches: Flow<List<SearchHistoryEntity>> = searchHistoryDao.observeRecentSearches()
+    val recentOcrHistory: Flow<List<OcrHistoryWithDocument>> =
+        ocrHistoryDao?.observeRecentOcrHistory(60) ?: flowOf(emptyList())
 
     suspend fun ensureDefaultFolders() {
         if (folderDao.countFolders() == 0) {
@@ -41,6 +50,9 @@ class DocumentRepository(
 
     fun observeFolderDocuments(folderId: Long): Flow<List<DocumentEntity>> =
         documentDao.observeDocumentsInFolder(folderId)
+
+    fun observeOcrHistory(documentId: Long): Flow<List<OcrHistoryEntity>> =
+        ocrHistoryDao?.observeHistoryForDocument(documentId) ?: flowOf(emptyList())
 
     fun searchDocuments(query: String): Flow<List<DocumentEntity>> =
         documentDao.searchDocuments(query.trim())
@@ -67,7 +79,8 @@ class DocumentRepository(
         folderId: Long? = null,
         ocrText: String = "",
         ocrLanguage: String = "en",
-        isScanned: Boolean = false
+        isScanned: Boolean = false,
+        ocrEngineName: String? = null
     ): Long {
         val thumb = storageManager.generateThumbnail(file, fileType)
         val displayName = if (name.endsWith(".${fileType.extension}", ignoreCase = true)) {
@@ -75,6 +88,7 @@ class DocumentRepository(
         } else {
             "$name.${fileType.extension}"
         }
+        val normalizedPages = pageCount.coerceAtLeast(1)
         val entity = DocumentEntity(
             name = displayName,
             filePath = file.absolutePath,
@@ -82,13 +96,26 @@ class DocumentRepository(
             fileType = fileType.name,
             mimeType = fileType.mimeType,
             fileSizeBytes = file.length(),
-            pageCount = pageCount.coerceAtLeast(1),
+            pageCount = normalizedPages,
             folderId = folderId,
             ocrText = ocrText,
             ocrLanguage = ocrLanguage,
             isScanned = isScanned
         )
-        return documentDao.insertDocument(entity)
+        val docId = documentDao.insertDocument(entity)
+        if (ocrText.isNotBlank()) {
+            ocrHistoryDao?.insertHistory(
+                OcrHistoryEntity(
+                    documentId = docId,
+                    extractedText = ocrText,
+                    languageCode = ocrLanguage,
+                    engineName = ocrEngineName ?: defaultEngineLabel(ocrLanguage),
+                    pageCount = normalizedPages,
+                    characterCount = ocrText.length
+                )
+            )
+        }
+        return docId
     }
 
     suspend fun importDocument(uri: Uri, folderId: Long? = null): DocumentEntity {
@@ -144,14 +171,45 @@ class DocumentRepository(
         )
     }
 
-    suspend fun updateOcrText(id: Long, ocrText: String, language: String) {
+    suspend fun updateOcrText(
+        id: Long,
+        ocrText: String,
+        language: String,
+        engineName: String? = null,
+        pageCountProcessed: Int? = null,
+        recordHistory: Boolean = true
+    ) {
+        val doc = documentDao.getDocumentById(id)
         documentDao.updateOcrText(id, ocrText, language)
+        if (recordHistory && ocrText.isNotBlank()) {
+            ocrHistoryDao?.insertHistory(
+                OcrHistoryEntity(
+                    documentId = id,
+                    extractedText = ocrText,
+                    languageCode = language,
+                    engineName = engineName ?: defaultEngineLabel(language),
+                    pageCount = (pageCountProcessed ?: doc?.pageCount ?: 1).coerceAtLeast(1),
+                    characterCount = ocrText.length
+                )
+            )
+        }
+    }
+
+    suspend fun restoreOcrHistoryEntry(documentId: Long, historyId: Long): OcrHistoryEntity? {
+        val entry = ocrHistoryDao?.getHistoryById(historyId) ?: return null
+        if (entry.documentId != documentId) return null
+        documentDao.updateOcrText(documentId, entry.extractedText, entry.languageCode)
+        return entry
+    }
+
+    suspend fun deleteOcrHistoryEntry(historyId: Long) {
+        ocrHistoryDao?.deleteHistoryEntry(historyId)
     }
 
     /**
      * Saves user-typed document edits.
      * - For TXT files inside M-Scan's app-private storage, writes directly to disk after path confinement check.
-     * - For non-TXT documents, updates the searchable text/notes layer in Room.
+     * - For non-TXT documents, updates the searchable text/notes layer in Room and records a revision.
      */
     suspend fun updateDocumentTextContent(id: Long, newText: String): Boolean {
         val doc = documentDao.getDocumentById(id) ?: return false
@@ -173,7 +231,14 @@ class DocumentRepository(
             )
             return true
         } else {
-            documentDao.updateOcrText(id, newText, doc.ocrLanguage)
+            updateOcrText(
+                id = id,
+                ocrText = newText,
+                language = doc.ocrLanguage,
+                engineName = "Manual Edit",
+                pageCountProcessed = doc.pageCount,
+                recordHistory = true
+            )
             return true
         }
     }
@@ -205,4 +270,7 @@ class DocumentRepository(
     suspend fun removeSearchHistory(query: String) = searchHistoryDao.deleteSearch(query)
 
     suspend fun clearSearchHistory() = searchHistoryDao.clearAll()
+
+    private fun defaultEngineLabel(languageCode: String): String =
+        if (languageCode.equals("km", ignoreCase = true)) "Khmer AI Vision" else "ML Kit On-Device"
 }

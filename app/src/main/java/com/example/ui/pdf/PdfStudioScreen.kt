@@ -104,11 +104,17 @@ fun PdfStudioScreen(
     var textPdfTitle by remember { mutableStateOf("") }
     var textPdfBody by remember { mutableStateOf("") }
     var imagesPdfTitle by remember { mutableStateOf("Photo_Pack") }
+    var imagesPdfNotes by remember { mutableStateOf("") }
     val multiImagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = 25)
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
-            viewModel.createPdfFromImageUris(uris, imagesPdfTitle, onDone = onOpenDocument)
+            viewModel.createPdfFromImageUris(
+                uris = uris,
+                title = imagesPdfTitle,
+                recognizedText = imagesPdfNotes,
+                onDone = onOpenDocument
+            )
         }
     }
 
@@ -210,12 +216,21 @@ fun PdfStudioScreen(
             when (selectedTab) {
                 StudioTab.CREATE -> {
                     item {
-                        StudioSectionCard(title = "Images to PDF") {
+                        StudioSectionCard(title = "Images + OCR Text to PDF") {
                             OutlinedTextField(
                                 value = imagesPdfTitle,
                                 onValueChange = { imagesPdfTitle = it },
                                 label = { Text("PDF File Name") },
                                 singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = imagesPdfNotes,
+                                onValueChange = { imagesPdfNotes = it },
+                                label = { Text("Recognized text / notes to embed (optional)") },
+                                minLines = 2,
+                                maxLines = 5,
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Spacer(Modifier.height(10.dp))

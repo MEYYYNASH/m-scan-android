@@ -1,6 +1,9 @@
 package com.example
 
 import com.example.core.ai.LocalPlaceholderAiRepository
+import com.example.core.database.DocumentEntity
+import com.example.core.database.DocumentFileType
+import com.example.core.database.OcrHistoryEntity
 import com.example.core.pdf.PdfEngine
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -26,6 +29,31 @@ class PdfAndAiUnitTest {
         val missing = tempFolder.newFile("bad.pdf")
         missing.writeText("NOT_A_PDF")
         assertFalse(PdfEngine.validatePdf(missing))
+    }
+
+    @Test
+    fun `OcrHistoryEntity and DocumentEntity preserve scanned metadata and character counts`() {
+        val doc = DocumentEntity(
+            id = 7L,
+            name = "Contract_Scan.pdf",
+            filePath = "/files/documents/Contract_Scan.pdf",
+            fileType = DocumentFileType.PDF.name,
+            isScanned = true,
+            ocrText = "Khmer & English text",
+            ocrLanguage = "km"
+        )
+        val history = OcrHistoryEntity(
+            documentId = doc.id,
+            extractedText = doc.ocrText,
+            languageCode = doc.ocrLanguage,
+            engineName = "Khmer AI Vision",
+            pageCount = 2
+        )
+        assertTrue(doc.isScanned)
+        assertEquals(DocumentFileType.PDF, doc.typeEnum)
+        assertEquals(7L, history.documentId)
+        assertEquals(doc.ocrText.length, history.characterCount)
+        assertEquals("Khmer AI Vision", history.engineName)
     }
 
     @Test
