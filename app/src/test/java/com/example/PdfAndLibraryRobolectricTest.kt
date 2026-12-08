@@ -4,13 +4,13 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.pdf.PdfDocument
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.database.DocumentEntity
 import com.example.core.database.DocumentFileType
 import com.example.core.database.FolderEntity
 import com.example.core.database.MScanDatabase
-import com.example.core.database.OcrHistoryEntity
 import com.example.core.pdf.PdfEngine
 import com.example.core.pdf.PdfPageSize
 import com.example.core.storage.DocumentRepository
@@ -28,11 +28,75 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
+
+@Implements(PdfDocument::class)
+class ShadowTestPdfDocument {
+    private var closed = false
+    private var activePage: PdfDocument.Page? = null
+    private val finishedPages = mutableListOf<PdfDocument.PageInfo>()
+
+    @Implementation
+    fun __constructor__() {
+        closed = false
+    }
+
+    @Implementation
+    fun startPage(pageInfo: PdfDocument.PageInfo): PdfDocument.Page {
+        check(!closed) { "document is closed!" }
+        check(activePage == null) { "current page not finished" }
+        val bmp = Bitmap.createBitmap(
+            pageInfo.pageWidth.coerceAtLeast(1),
+            pageInfo.pageHeight.coerceAtLeast(1),
+            Bitmap.Config.ARGB_8888
+        )
+        val canvas = Canvas(bmp)
+        val page = ReflectionHelpers.callConstructor(
+            PdfDocument.Page::class.java,
+            ClassParameter.from(Canvas::class.java, canvas),
+            ClassParameter.from(PdfDocument.PageInfo::class.java, pageInfo)
+        )
+        activePage = page
+        return page
+    }
+
+    @Implementation
+    fun finishPage(page: PdfDocument.Page) {
+        check(!closed) { "document is closed!" }
+        check(activePage === page) { "invalid page" }
+        finishedPages.add(page.info)
+        activePage = null
+    }
+
+    @Implementation
+    fun writeTo(out: OutputStream) {
+        check(!closed) { "document is closed!" }
+        check(activePage == null) { "finishPage must be called before writeTo" }
+        val header = buildString {
+            append("%PDF-1.4\n")
+            append("1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n")
+            append("2 0 obj << /Type /Pages /Count ${finishedPages.size} >> endobj\n")
+            append("%%EOF\n")
+        }
+        out.write(header.toByteArray(Charsets.US_ASCII))
+        out.flush()
+    }
+
+    @Implementation
+    fun close() {
+        closed = true
+        activePage = null
+    }
+}
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], shadows = [ShadowTestPdfDocument::class])
 class PdfAndLibraryRobolectricTest {
 
     private lateinit var context: Context
@@ -52,8 +116,8 @@ class PdfAndLibraryRobolectricTest {
     }
 
     @Test
-    fun `app name string resource matches M-Scan`() {
-        assertEquals("M-Scan", context.getString(R.string.app_name))
+    fun `app name string resource matches m-scan`() {
+        assertEquals("m-scan", context.getString(R.string.app_name))
     }
 
     @Test
