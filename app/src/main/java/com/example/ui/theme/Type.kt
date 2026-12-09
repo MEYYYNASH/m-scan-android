@@ -41,6 +41,82 @@ val SpaceGroteskFontFamily = FontFamily(
 
 val OutfitFontFamily = SpaceGroteskFontFamily
 
+/**
+ * Figtree bundled variable typeface supporting weights 400, 500, 600, and 700
+ * for the My Library interface.
+ */
+@OptIn(ExperimentalTextApi::class)
+val FigtreeFontFamily = FontFamily(
+    Font(
+        resId = R.font.figtree,
+        weight = FontWeight.Normal,
+        variationSettings = FontVariation.Settings(FontVariation.weight(400))
+    ),
+    Font(
+        resId = R.font.figtree,
+        weight = FontWeight.Medium,
+        variationSettings = FontVariation.Settings(FontVariation.weight(500))
+    ),
+    Font(
+        resId = R.font.figtree,
+        weight = FontWeight.SemiBold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(600))
+    ),
+    Font(
+        resId = R.font.figtree,
+        weight = FontWeight.Bold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(700))
+    )
+)
+
+object LibraryType {
+    val title = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 28.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.025).em
+    )
+    val name = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp,
+        lineHeight = 21.sp,
+        letterSpacing = (-0.01).em
+    )
+    val subtitle = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 14.sp,
+        lineHeight = 19.sp
+    )
+    val tag = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 12.sp,
+        lineHeight = 16.sp
+    )
+    val menuTitle = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.04.em
+    )
+    val menuItem = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 14.sp,
+        lineHeight = 18.sp
+    )
+    val chip = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 18.sp
+    )
+}
+
 val MScanWordmarkStyle = TextStyle(
     fontFamily = SpaceGroteskFontFamily,
     fontWeight = FontWeight.Bold,

@@ -330,15 +330,16 @@ fun MScanBottomIsland(
                                 if (tab == BottomNavTab.SCAN) {
                                     Box(
                                         modifier = Modifier
-                                            .size(56.dp)
+                                            .size(58.dp)
                                             .shadow(
-                                                elevation = 12.dp,
+                                                elevation = 16.dp,
                                                 shape = CircleShape,
-                                                ambientColor = ext.actionAccent.copy(alpha = 0.45f),
-                                                spotColor = ext.actionAccent.copy(alpha = 0.45f)
+                                                ambientColor = ext.actionAccent.copy(alpha = 0.55f),
+                                                spotColor = ext.actionAccent.copy(alpha = 0.55f)
                                             )
                                             .clip(CircleShape)
                                             .background(ext.actionAccent)
+                                            .border(2.dp, Color.White.copy(alpha = 0.32f), CircleShape)
                                             .pressScale { scanMenuExpanded = !scanMenuExpanded }
                                             .semantics {
                                                 contentDescription = if (scanMenuExpanded) "Close scan actions" else "New scan"
@@ -351,7 +352,7 @@ fun MScanBottomIsland(
                                             contentDescription = null,
                                             tint = ext.onActionAccent,
                                             modifier = Modifier
-                                                .size(26.dp)
+                                                .size(27.dp)
                                                 .graphicsLayer { rotationZ = plusRotation }
                                         )
                                     }

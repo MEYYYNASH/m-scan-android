@@ -41,7 +41,9 @@ data class UserPreferences(
     val githubOwner: String = BuildConfig.GITHUB_OWNER,
     val githubRepo: String = BuildConfig.GITHUB_REPO,
     val includeBetaUpdates: Boolean = false,
-    val lastUpdateCheckTimestamp: Long = 0L
+    val lastUpdateCheckTimestamp: Long = 0L,
+    val librarySortOption: String = "DATE_DESC",
+    val libraryGridView: Boolean = false
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -62,6 +64,8 @@ class UserPreferencesRepository(private val context: Context) {
         val GITHUB_REPO = stringPreferencesKey("github_repo")
         val INCLUDE_BETA = booleanPreferencesKey("include_beta")
         val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check")
+        val LIBRARY_SORT_OPTION = stringPreferencesKey("library_sort_option")
+        val LIBRARY_GRID_VIEW = booleanPreferencesKey("library_grid_view")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.mScanDataStore.data
@@ -91,7 +95,9 @@ class UserPreferencesRepository(private val context: Context) {
             githubRepo = prefs[Keys.GITHUB_REPO]?.ifBlank { BuildConfig.GITHUB_REPO }
                 ?: BuildConfig.GITHUB_REPO,
             includeBetaUpdates = prefs[Keys.INCLUDE_BETA] ?: false,
-            lastUpdateCheckTimestamp = prefs[Keys.LAST_UPDATE_CHECK] ?: 0L
+            lastUpdateCheckTimestamp = prefs[Keys.LAST_UPDATE_CHECK] ?: 0L,
+            librarySortOption = prefs[Keys.LIBRARY_SORT_OPTION] ?: "DATE_DESC",
+            libraryGridView = prefs[Keys.LIBRARY_GRID_VIEW] ?: false
         )
     }
 
@@ -156,5 +162,13 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun recordUpdateCheck(timestampMs: Long = System.currentTimeMillis()) {
         context.mScanDataStore.edit { it[Keys.LAST_UPDATE_CHECK] = timestampMs }
+    }
+
+    suspend fun setLibrarySortOption(optionName: String) {
+        context.mScanDataStore.edit { it[Keys.LIBRARY_SORT_OPTION] = optionName }
+    }
+
+    suspend fun setLibraryGridView(isGrid: Boolean) {
+        context.mScanDataStore.edit { it[Keys.LIBRARY_GRID_VIEW] = isGrid }
     }
 }

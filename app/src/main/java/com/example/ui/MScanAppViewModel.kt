@@ -477,6 +477,14 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { preferencesRepository.setIncludeBetaUpdates(include) }
     }
 
+    fun setLibrarySortOption(optionName: String) {
+        viewModelScope.launch { preferencesRepository.setLibrarySortOption(optionName) }
+    }
+
+    fun setLibraryGridView(isGrid: Boolean) {
+        viewModelScope.launch { preferencesRepository.setLibraryGridView(isGrid) }
+    }
+
     // --- Search ---
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
@@ -681,6 +689,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         pdfPageSize: PdfPageSize = PdfPageSize.A4,
         runAutoOcr: Boolean = true,
         tags: List<String> = emptyList(),
+        overlays: List<com.example.core.pdf.PdfOverlayPlacement> = emptyList(),
         onSaved: (Long) -> Unit = {}
     ) {
         if (pages.isEmpty()) return
@@ -781,6 +790,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                             ocrLanguage = detectedLanguage,
                             includeOcrTranscriptPages = false,
                             embedSearchableLayer = true,
+                            overlays = overlays,
                             onProgress = { done, total ->
                                 val pdfFrac = 0.80f + (done.toFloat() / total.coerceAtLeast(1)) * 0.16f
                                 _scanExportProgress.value = ScanExportProgress(

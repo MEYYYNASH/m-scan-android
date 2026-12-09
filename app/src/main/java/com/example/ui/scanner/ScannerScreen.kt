@@ -171,6 +171,17 @@ fun ScannerScreen(
                 onUpdateConfig = { newConfig ->
                     pages[safeIndex] = pages[safeIndex].copy(config = newConfig)
                 },
+                onApplyFilterToAllPages = { filter, removeShadows ->
+                    for (i in pages.indices) {
+                        pages[i] = pages[i].copy(
+                            config = pages[i].config.copy(
+                                filter = filter,
+                                removeShadows = removeShadows
+                            )
+                        )
+                    }
+                    viewModel.postStatusMessage("Applied ${filter.label} to all ${pages.size} pages")
+                },
                 onAutoDetectCrop = {
                     val draft = pages[safeIndex]
                     scope.launch {
@@ -220,7 +231,7 @@ fun ScannerScreen(
                         selectedPageIndex = safeIndex.coerceAtMost(pages.lastIndex)
                     }
                 },
-                onExport = { title, format, pageSize, runAutoOcr, tags ->
+                onExport = { title, format, pageSize, runAutoOcr, tags, overlays ->
                     viewModel.saveScannedPages(
                         pages = pages.toList(),
                         documentTitle = title,
@@ -228,6 +239,7 @@ fun ScannerScreen(
                         pdfPageSize = pageSize,
                         runAutoOcr = runAutoOcr,
                         tags = tags,
+                        overlays = overlays,
                         onSaved = { docId ->
                             pages.clear()
                             openExportOnEntry = false

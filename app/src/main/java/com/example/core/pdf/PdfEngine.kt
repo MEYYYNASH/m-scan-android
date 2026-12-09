@@ -32,6 +32,34 @@ enum class PdfPageSize(val label: String, val widthPt: Int, val heightPt: Int) {
     LEGAL("Legal", 612, 1008)
 }
 
+enum class PdfStampPreset(val label: String, val defaultColorHex: String) {
+    APPROVED("APPROVED", "#0F766E"),
+    CONFIDENTIAL("CONFIDENTIAL", "#DC2626"),
+    PAID("PAID", "#16A34A"),
+    REVIEWED("REVIEWED", "#2563EB"),
+    SIGNED("SIGNED", "#111827"),
+    DRAFT("DRAFT", "#D97706"),
+    COPY("COPY", "#475569"),
+    URGENT("URGENT", "#EA580C")
+}
+
+/**
+ * Positioned signature or rubber-stamp overlay rendered onto one or all PDF pages.
+ * [pageIndex] == -1 applies the overlay to every page; >= 0 targets a 0-based output page.
+ */
+data class PdfOverlayPlacement(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val label: String,
+    val bitmap: Bitmap,
+    val pageIndex: Int = -1,
+    val normalizedX: Float = 0.72f,
+    val normalizedY: Float = 0.84f,
+    val widthFraction: Float = 0.30f,
+    val rotationDeg: Float = 0f,
+    val opacity: Float = 1f,
+    val isStamp: Boolean = false
+)
+
 data class PdfAnnotationSpec(
     val pageIndex: Int,
     val text: String,
@@ -48,6 +76,7 @@ data class PdfEditSpec(
     val addPageNumbers: Boolean = false,
     val signatureBitmap: Bitmap? = null,
     val signaturePageIndex: Int = 0,
+    val overlays: List<PdfOverlayPlacement> = emptyList(),
     val annotations: List<PdfAnnotationSpec> = emptyList()
 )
 
@@ -182,6 +211,7 @@ object PdfEngine {
         ocrLanguage: String = "en",
         includeOcrTranscriptPages: Boolean = true,
         embedSearchableLayer: Boolean = true,
+        overlays: List<PdfOverlayPlacement> = emptyList(),
         onProgress: ((completed: Int, total: Int) -> Unit)? = null
     ): Pair<File, Int> = withContext(Dispatchers.IO) {
         if (imageFiles.isEmpty()) throw IllegalArgumentException("Select at least one image to create a PDF.")
@@ -228,6 +258,11 @@ object PdfEngine {
                 val pageSlice = perPageOcrSlices.getOrNull(idx).orEmpty()
                 if (embedSearchableLayer && pageSlice.isNotBlank()) {
                     drawHiddenSearchableTextLayer(canvas, pageSlice, dstRect)
+                }
+
+                // Positioned digital signatures and stamps
+                overlays.filter { it.pageIndex == -1 || it.pageIndex == idx }.forEach { overlay ->
+                    drawOverlayPlacement(canvas, pageW, pageH, overlay)
                 }
 
                 pdfDocument.finishPage(page)
@@ -609,7 +644,7 @@ object PdfEngine {
                                 )
                             }
 
-                            // E-Signature overlay
+                            // Legacy E-Signature overlay (backwards compatibility)
                             val sig = spec.signatureBitmap
                             if (sig != null && outIdx == spec.signaturePageIndex.coerceIn(0, order.lastIndex)) {
                                 val sigW = pageW * 0.34f
@@ -622,6 +657,13 @@ object PdfEngine {
                                 )
                                 canvas.drawBitmap(sig, null, rect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
                             }
+
+                            // Positioned digital signatures and rubber stamps
+                            spec.overlays
+                                .filter { it.pageIndex == -1 || it.pageIndex == outIdx }
+                                .forEach { overlay ->
+                                    drawOverlayPlacement(canvas, pageW, pageH, overlay)
+                                }
 
                             // Page numbers
                             if (spec.addPageNumbers) {
@@ -795,5 +837,144 @@ object PdfEngine {
         }
         canvas.drawText(watermark.take(32), 0f, 0f, paint)
         canvas.restore()
+    }
+
+    fun drawOverlayPlacement(
+        canvas: Canvas,
+        pageW: Int,
+        pageH: Int,
+        overlay: PdfOverlayPlacement
+    ) {
+        val bmp = overlay.bitmap
+        if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) return
+        val wFrac = overlay.widthFraction.coerceIn(0.10f, 0.80f)
+        val drawW = pageW * wFrac
+        val drawH = drawW * (bmp.height.toFloat() / bmp.width.coerceAtLeast(1).toFloat())
+        val cx = (overlay.normalizedX.coerceIn(0.05f, 0.95f)) * pageW
+        val cy = (overlay.normalizedY.coerceIn(0.05f, 0.95f)) * pageH
+        val rect = RectF(cx - drawW / 2f, cy - drawH / 2f, cx + drawW / 2f, cy + drawH / 2f)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            alpha = (overlay.opacity.coerceIn(0.15f, 1f) * 255).toInt()
+        }
+        canvas.save()
+        if (overlay.rotationDeg != 0f) {
+            canvas.rotate(overlay.rotationDeg, cx, cy)
+        }
+        canvas.drawBitmap(bmp, null, rect, paint)
+        canvas.restore()
+    }
+
+    /**
+     * Generates a crisp transparent double-bordered rubber stamp bitmap ready to overlay onto PDFs.
+     */
+    fun renderStampBitmap(
+        label: String,
+        colorInt: Int,
+        includeDate: Boolean = true,
+        subtext: String = ""
+    ): Bitmap {
+        val mainText = label.trim().uppercase().ifBlank { "APPROVED" }.take(22)
+        val dateText = if (includeDate) {
+            java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        } else {
+            ""
+        }
+        val bottomLine = listOf(subtext.trim(), dateText).filter { it.isNotBlank() }.joinToString(" • ")
+
+        val width = 560
+        val height = if (bottomLine.isNotBlank()) 220 else 176
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+
+        val outerRect = RectF(10f, 10f, width - 10f, height - 10f)
+        val innerRect = RectF(22f, 22f, width - 22f, height - 22f)
+
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(18, Color.red(colorInt), Color.green(colorInt), Color.blue(colorInt))
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(outerRect, 24f, 24f, fillPaint)
+
+        val outerStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colorInt
+            style = Paint.Style.STROKE
+            strokeWidth = 9f
+        }
+        canvas.drawRoundRect(outerRect, 24f, 24f, outerStroke)
+
+        val innerStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colorInt
+            style = Paint.Style.STROKE
+            strokeWidth = 3.5f
+        }
+        canvas.drawRoundRect(innerRect, 16f, 16f, innerStroke)
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colorInt
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+            letterSpacing = 0.08f
+            textSize = 60f
+        }
+        val maxTextW = width - 76f
+        while (titlePaint.measureText(mainText) > maxTextW && titlePaint.textSize > 24f) {
+            titlePaint.textSize -= 2f
+        }
+
+        val titleCenterY = if (bottomLine.isNotBlank()) height * 0.44f else height * 0.50f
+        val titleBaseline = titleCenterY - (titlePaint.descent() + titlePaint.ascent()) / 2f
+        canvas.drawText(mainText, width / 2f, titleBaseline, titlePaint)
+
+        if (bottomLine.isNotBlank()) {
+            val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = colorInt
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+                letterSpacing = 0.06f
+                textSize = 24f
+            }
+            val subY = height * 0.77f
+            canvas.drawText(bottomLine, width / 2f, subY, subPaint)
+        }
+        return bmp
+    }
+
+    /**
+     * Generates a transparent handwritten-style typed signature bitmap.
+     */
+    fun renderTypedSignatureBitmap(
+        name: String,
+        colorInt: Int
+    ): Bitmap {
+        val clean = name.trim().ifBlank { "Signature" }.take(32)
+        val width = 620
+        val height = 210
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colorInt
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC)
+            textAlign = Paint.Align.CENTER
+            textSize = 86f
+        }
+        val maxW = width - 48f
+        while (paint.measureText(clean) > maxW && paint.textSize > 28f) {
+            paint.textSize -= 2f
+        }
+        val baseline = height * 0.56f - (paint.descent() + paint.ascent()) / 2f
+        canvas.drawText(clean, width / 2f, baseline, paint)
+
+        // Subtle fountain-pen underline flourish
+        val lineW = (paint.measureText(clean) * 0.85f).coerceIn(120f, width - 64f)
+        val lineY = height * 0.80f
+        val flourishPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colorInt
+            strokeWidth = 4.5f
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        canvas.drawLine((width - lineW) / 2f, lineY, (width + lineW) / 2f, lineY - 5f, flourishPaint)
+        return bmp
     }
 }

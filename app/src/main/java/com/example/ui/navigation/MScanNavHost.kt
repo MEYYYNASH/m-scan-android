@@ -194,6 +194,8 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
     val currentRoute = navBackStackEntry?.destination?.route
     val isTopLevelTab = currentRoute == MScanRoutes.MAIN_TABS || currentRoute == null
     val isScanner = currentRoute?.startsWith("scanner") == true
+    var librarySelectionActive by remember { mutableStateOf(false) }
+    val bottomIslandVisible = isTopLevelTab && !(activeTab == BottomNavTab.FILES && librarySelectionActive)
 
     // Pressing system Back on Search / Library / Profile smoothly returns to Home
     BackHandler(enabled = isTopLevelTab && activeTab != BottomNavTab.HOME) {
@@ -306,6 +308,8 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                                     viewModel = viewModel,
                                     initialFolderId = filesFolderId,
                                     folderSelectionNonce = filesFolderNonce,
+                                    isTabActive = isTopLevelTab && activeTab == BottomNavTab.FILES,
+                                    onSelectionModeChange = { librarySelectionActive = it },
                                     onOpenScanner = { navController.navigate(MScanRoutes.scanner(false)) },
                                     onOpenDocument = { id -> navController.navigate(MScanRoutes.reader(id)) },
                                     onOpenOcr = { id -> navController.navigate(MScanRoutes.ocr(id)) },
@@ -472,14 +476,14 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                     MScanStatusToast(
                         state = topIsland,
                         onResetIdle = { viewModel.resetIslandToIdle() },
-                        bottomBarVisible = isTopLevelTab,
+                        bottomBarVisible = bottomIslandVisible || librarySelectionActive,
                         modifier = Modifier.align(Alignment.BottomCenter)
                     )
                 }
 
                 // Unified floating glass bottom island navigation
                 MScanBottomIsland(
-                    visible = isTopLevelTab,
+                    visible = bottomIslandVisible,
                     currentRoute = activeTab.route,
                     onTabSelected = { tab ->
                         if (tab == BottomNavTab.FILES) {

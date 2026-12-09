@@ -932,12 +932,12 @@ fun SmartScannerCamera(
                             ) {
                                 Icon(
                                     imageVector = MScanIcons.BatchScan,
-                                    contentDescription = "Process batch OCR and PDF",
+                                    contentDescription = "Combine batch pages into PDF",
                                     tint = ext.onSelectedTint,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "OCR & PDF (${pages.size})",
+                                    text = "Combine PDF (${pages.size})",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = ext.onSelectedTint
                                 )

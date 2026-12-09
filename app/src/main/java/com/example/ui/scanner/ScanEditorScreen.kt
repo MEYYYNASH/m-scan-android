@@ -86,13 +86,21 @@ import com.example.ui.components.TagSelectorSection
 import com.example.ui.components.pressScale
 import com.example.ui.theme.LocalMScanColors
 import com.example.ui.theme.MScanRadii
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntOffset
+import com.example.core.pdf.PdfOverlayPlacement
+import com.example.ui.pdf.DigitalSignatureDialog
+import com.example.ui.pdf.RubberStampDialog
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 private enum class EditorToolTab(val label: String) {
     CROP("Crop"),
     FILTERS("Filters"),
     ADJUST("Adjust"),
+    SIGN("Sign"),
     PAGES("Pages")
 }
 
@@ -114,13 +122,21 @@ fun ScanEditorScreen(
     exportProgress: ScanExportProgress?,
     onSelectPage: (Int) -> Unit,
     onUpdateConfig: (ScanEditConfig) -> Unit,
+    onApplyFilterToAllPages: (ScanFilter, Boolean) -> Unit = { _, _ -> },
     onAutoDetectCrop: () -> Unit,
     onRetakeCurrent: () -> Unit,
     onAddAnotherPage: () -> Unit,
     onImportMore: () -> Unit,
     onMovePage: (fromIdx: Int, toIdx: Int) -> Unit,
     onDeletePage: () -> Unit,
-    onExport: (title: String, format: DocumentFileType, pageSize: PdfPageSize, runAutoOcr: Boolean, tags: List<String>) -> Unit,
+    onExport: (
+        title: String,
+        format: DocumentFileType,
+        pageSize: PdfPageSize,
+        runAutoOcr: Boolean,
+        tags: List<String>,
+        overlays: List<PdfOverlayPlacement>
+    ) -> Unit,
     onCancelExport: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -133,6 +149,10 @@ fun ScanEditorScreen(
     var compareOriginal by remember { mutableStateOf(false) }
     var dismissQualityBannerForId by remember(current.id) { mutableStateOf(false) }
     var showExportDialog by remember(initialShowExportDialog) { mutableStateOf(initialShowExportDialog) }
+    val placedOverlays = remember { mutableStateListOf<PdfOverlayPlacement>() }
+    var selectedOverlayId by remember { mutableStateOf<String?>(null) }
+    var showSignatureDialog by remember { mutableStateOf(false) }
+    var showStampDialog by remember { mutableStateOf(false) }
 
     // Per-page Undo / Redo stacks
     val undoStack = remember(current.id) { mutableStateListOf<ScanEditConfig>() }
@@ -376,6 +396,60 @@ fun ScanEditorScreen(
                                 redoStack.clear()
                             }
                         )
+                    } else if (!compareOriginal) {
+                        // Render placed digital signatures & stamps on this page (draggable in Sign mode)
+                        val pageOverlays = placedOverlays.filter { it.pageIndex == -1 || it.pageIndex == safeIndex }
+                        pageOverlays.forEach { item ->
+                            val isSel = item.id == selectedOverlayId && activeTab == EditorToolTab.SIGN
+                            val itemW = fittedW * item.widthFraction.coerceIn(0.12f, 0.78f)
+                            val aspect = item.bitmap.height.toFloat() / item.bitmap.width.coerceAtLeast(1).toFloat()
+                            val itemH = itemW * aspect
+                            val itemWPx = with(density) { itemW.toPx() }
+                            val itemHPx = with(density) { itemH.toPx() }
+                            val leftPx = (item.normalizedX * fittedWPx - itemWPx / 2f).roundToInt()
+                            val topPx = (item.normalizedY * fittedHPx - itemHPx / 2f).roundToInt()
+                            var liveItem by remember(item) { mutableStateOf(item) }
+
+                            Box(
+                                modifier = Modifier
+                                    .offset { IntOffset(leftPx, topPx) }
+                                    .size(width = itemW, height = itemH)
+                                    .graphicsLayer {
+                                        rotationZ = item.rotationDeg
+                                        alpha = item.opacity
+                                    }
+                                    .then(
+                                        if (isSel) {
+                                            Modifier.border(1.8.dp, ext.actionAccent, RoundedCornerShape(6.dp))
+                                        } else Modifier
+                                    )
+                                    .then(
+                                        if (activeTab == EditorToolTab.SIGN) {
+                                            Modifier.pointerInput(item.id, fittedWPx, fittedHPx) {
+                                                detectDragGestures(
+                                                    onDragStart = { selectedOverlayId = item.id },
+                                                    onDrag = { change, drag ->
+                                                        change.consume()
+                                                        val nx = (liveItem.normalizedX + drag.x / fittedWPx).coerceIn(0.08f, 0.92f)
+                                                        val ny = (liveItem.normalizedY + drag.y / fittedHPx).coerceIn(0.06f, 0.94f)
+                                                        val next = liveItem.copy(normalizedX = nx, normalizedY = ny)
+                                                        liveItem = next
+                                                        val idx = placedOverlays.indexOfFirst { it.id == next.id }
+                                                        if (idx >= 0) placedOverlays[idx] = next
+                                                    }
+                                                )
+                                            }.clickable { selectedOverlayId = item.id }
+                                        } else Modifier
+                                    )
+                            ) {
+                                Image(
+                                    bitmap = item.bitmap.asImageBitmap(),
+                                    contentDescription = item.label,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
                     }
 
                     if (isRendering) {
@@ -537,6 +611,21 @@ fun ScanEditorScreen(
                                 labelDescription = "Shadow correction"
                             )
                         }
+
+                        if (pages.size > 1) {
+                            OutlinedButton(
+                                onClick = {
+                                    onApplyFilterToAllPages(current.config.filter, current.config.removeShadows)
+                                },
+                                shape = MScanRadii.PillShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .testTag("editor_apply_filter_all_btn")
+                            ) {
+                                Text("Apply ${current.config.filter.label} to all ${pages.size} pages")
+                            }
+                        }
                     }
 
                     EditorToolTab.ADJUST -> {
@@ -561,6 +650,83 @@ fun ScanEditorScreen(
                             displayValue = "${(current.config.sharpness * 100).toInt()}%",
                             onValueChange = { onUpdateConfig(current.config.copy(sharpness = it)) }
                         )
+                    }
+
+                    EditorToolTab.SIGN -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            EditorPillButton(
+                                label = "Add signature",
+                                icon = MScanIcons.Edit,
+                                onClick = { showSignatureDialog = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("editor_add_signature_btn")
+                            )
+                            EditorPillButton(
+                                label = "Add stamp",
+                                icon = MScanIcons.CheckCircle,
+                                onClick = { showStampDialog = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("editor_add_stamp_btn")
+                            )
+                        }
+                        val selOverlay = placedOverlays.firstOrNull { it.id == selectedOverlayId }
+                        if (selOverlay != null) {
+                            EditorSliderRow(
+                                label = "Size",
+                                value = selOverlay.widthFraction,
+                                range = 0.14f..0.72f,
+                                displayValue = "${(selOverlay.widthFraction * 100).toInt()}%",
+                                onValueChange = { nextSize ->
+                                    val idx = placedOverlays.indexOfFirst { it.id == selOverlay.id }
+                                    if (idx >= 0) placedOverlays[idx] = selOverlay.copy(widthFraction = nextSize)
+                                }
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (pages.size > 1) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val idx = placedOverlays.indexOfFirst { it.id == selOverlay.id }
+                                            if (idx >= 0) {
+                                                val nextPage = if (selOverlay.pageIndex == -1) safeIndex else -1
+                                                placedOverlays[idx] = selOverlay.copy(pageIndex = nextPage)
+                                            }
+                                        },
+                                        shape = MScanRadii.PillShape,
+                                        modifier = Modifier.weight(1f).height(40.dp)
+                                    ) {
+                                        Text(if (selOverlay.pageIndex == -1) "On all pages" else "Only page ${safeIndex + 1}")
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        placedOverlays.removeAll { it.id == selOverlay.id }
+                                        selectedOverlayId = null
+                                    },
+                                    shape = MScanRadii.PillShape,
+                                    modifier = Modifier.weight(1f).height(40.dp)
+                                ) {
+                                    Text("Remove", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = if (placedOverlays.isEmpty()) {
+                                    "Add a signature or rubber stamp, then drag it anywhere on the page before exporting."
+                                } else {
+                                    "${placedOverlays.size} item(s) added — tap or drag on the page to resize or move."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
 
                     EditorToolTab.PAGES -> {
@@ -657,15 +823,57 @@ fun ScanEditorScreen(
     if (showExportDialog || exportProgress != null) {
         ExportScanDialog(
             pageCount = pages.size,
+            overlayCount = placedOverlays.size,
             availableTags = availableTags,
             exportProgress = exportProgress,
             onDismiss = { if (exportProgress == null) showExportDialog = false },
             onExport = { title, format, pageSize, autoOcr, tags ->
-                onExport(title, format, pageSize, autoOcr, tags)
+                onExport(title, format, pageSize, autoOcr, tags, placedOverlays.toList())
             },
             onCancelExport = {
                 onCancelExport()
                 showExportDialog = false
+            }
+        )
+    }
+
+    if (showSignatureDialog) {
+        DigitalSignatureDialog(
+            onDismiss = { showSignatureDialog = false },
+            onSignatureReady = { bmp, label ->
+                val item = PdfOverlayPlacement(
+                    label = label,
+                    bitmap = bmp,
+                    pageIndex = safeIndex,
+                    normalizedX = 0.72f,
+                    normalizedY = 0.84f,
+                    widthFraction = 0.34f,
+                    isStamp = false
+                )
+                placedOverlays.add(item)
+                selectedOverlayId = item.id
+                showSignatureDialog = false
+            }
+        )
+    }
+
+    if (showStampDialog) {
+        RubberStampDialog(
+            onDismiss = { showStampDialog = false },
+            onStampReady = { bmp, label ->
+                val item = PdfOverlayPlacement(
+                    label = label,
+                    bitmap = bmp,
+                    pageIndex = safeIndex,
+                    normalizedX = 0.32f,
+                    normalizedY = 0.24f,
+                    widthFraction = 0.34f,
+                    rotationDeg = -10f,
+                    isStamp = true
+                )
+                placedOverlays.add(item)
+                selectedOverlayId = item.id
+                showStampDialog = false
             }
         )
     }
@@ -854,6 +1062,7 @@ private fun EditorSliderRow(
 @Composable
 private fun ExportScanDialog(
     pageCount: Int,
+    overlayCount: Int = 0,
     availableTags: List<String>,
     exportProgress: ScanExportProgress?,
     onDismiss: () -> Unit,
@@ -876,7 +1085,7 @@ private fun ExportScanDialog(
         shape = MScanRadii.CardShape,
         title = {
             Text(
-                text = if (exportProgress != null) "Exporting scan..." else "Export scanned document",
+                text = if (exportProgress != null) "Exporting scan..." else if (pageCount > 1) "Export $pageCount-page batch" else "Export scanned document",
                 style = MaterialTheme.typography.titleLarge
             )
         },
@@ -904,6 +1113,32 @@ private fun ExportScanDialog(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (pageCount > 1 || overlayCount > 0) {
+                        val summaryParts = buildList {
+                            if (pageCount > 1 && format == DocumentFileType.PDF) {
+                                add("Combining $pageCount pages into 1 multi-page PDF")
+                            }
+                            if (overlayCount > 0 && format == DocumentFileType.PDF) {
+                                add("$overlayCount signature/stamp overlay${if (overlayCount == 1) "" else "s"} attached")
+                            }
+                        }
+                        if (summaryParts.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MScanRadii.SmallShape)
+                                    .background(ext.selectedTint)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = summaryParts.joinToString(" • "),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = ext.onSelectedTint
+                                )
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = docTitle,
                         onValueChange = { docTitle = it },

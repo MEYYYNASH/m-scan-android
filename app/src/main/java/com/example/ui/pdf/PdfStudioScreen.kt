@@ -60,17 +60,18 @@ import com.example.core.datastore.QualityPreset
 import com.example.core.pdf.PdfAnnotationSpec
 import com.example.core.pdf.PdfEditSpec
 import com.example.core.pdf.PdfEngine
+import com.example.core.pdf.PdfOverlayPlacement
 import com.example.core.storage.DocumentStorageManager
 import com.example.ui.MScanAppViewModel
 import com.example.ui.components.MScanIcons
-import com.example.ui.components.SignaturePadDialog
 import java.io.File
 
 private enum class StudioTab(val key: String, val label: String) {
+    SIGN_STAMP("sign", "Sign & Stamp"),
     CREATE("create", "Create PDF"),
     MERGE("merge", "Merge"),
     SPLIT("split", "Split"),
-    EDIT("edit", "Edit & Sign"),
+    EDIT("edit", "Edit Pages"),
     COMPRESS("compress", "Compress"),
     CONVERT("convert", "PDF to Img")
 }
@@ -123,14 +124,18 @@ fun PdfStudioScreen(
     var splitPageExpr by remember { mutableStateOf("1") }
     var splitTitle by remember { mutableStateOf("") }
 
-    // Edit & Sign state
+    // Edit & Sign / Stamp state
     val pageOrder = remember { mutableStateListOf<Int>() }
     val pageRotations = remember { mutableStateMapOf<Int, Int>() }
     var watermarkText by remember { mutableStateOf("") }
     var annotationText by remember { mutableStateOf("") }
     var addPageNumbers by remember { mutableStateOf(true) }
     var showSignatureDialog by remember { mutableStateOf(false) }
-    var signatureBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var showStampDialog by remember { mutableStateOf(false) }
+    val placedOverlays = remember { mutableStateListOf<PdfOverlayPlacement>() }
+    var selectedOverlayId by remember { mutableStateOf<String?>(null) }
+    var signPreviewPageIdx by remember { mutableIntStateOf(0) }
+    var signPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var editOutputTitle by remember { mutableStateOf("") }
     var loadedDocPageCount by remember { mutableIntStateOf(0) }
 
@@ -147,7 +152,21 @@ fun PdfStudioScreen(
         pageOrder.clear()
         pageOrder.addAll(0 until count)
         pageRotations.clear()
+        placedOverlays.clear()
+        selectedOverlayId = null
+        signPreviewPageIdx = 0
         splitPageExpr = if (count > 1) "1-$count" else "1"
+    }
+
+    LaunchedEffect(targetDoc?.id, signPreviewPageIdx, loadedDocPageCount, selectedTab) {
+        val d = targetDoc ?: run {
+            signPreviewBitmap = null
+            return@LaunchedEffect
+        }
+        if (selectedTab == StudioTab.SIGN_STAMP || selectedTab == StudioTab.EDIT) {
+            val safeIdx = signPreviewPageIdx.coerceIn(0, (loadedDocPageCount - 1).coerceAtLeast(0))
+            signPreviewBitmap = PdfEngine.renderPage(File(d.filePath), safeIdx, targetWidthPx = 900)
+        }
     }
 
     Column(
@@ -205,6 +224,134 @@ fun PdfStudioScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             when (selectedTab) {
+                StudioTab.SIGN_STAMP -> {
+                    item {
+                        PdfTargetSelector(pdfDocs, targetDocId) { targetDocId = it }
+                    }
+                    if (targetDoc != null) {
+                        item {
+                            StudioSectionCard(title = "Digital Signature & Rubber Stamps") {
+                                Text(
+                                    text = "Draw, type, or reuse signatures and insert custom stamps. Drag directly on the page preview to position before exporting.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = { showSignatureDialog = true },
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("studio_add_signature_btn")
+                                    ) {
+                                        Icon(MScanIcons.Edit, contentDescription = null, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Signature")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { showStampDialog = true },
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("studio_add_stamp_btn")
+                                    ) {
+                                        Icon(MScanIcons.CheckCircle, contentDescription = null, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Stamp")
+                                    }
+                                }
+
+                                if (loadedDocPageCount > 1) {
+                                    Spacer(Modifier.height(12.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        OutlinedButton(
+                                            enabled = signPreviewPageIdx > 0,
+                                            onClick = { signPreviewPageIdx = (signPreviewPageIdx - 1).coerceAtLeast(0) },
+                                            shape = CircleShape,
+                                            modifier = Modifier.height(40.dp)
+                                        ) { Text("Prev") }
+                                        Text(
+                                            text = "Page ${signPreviewPageIdx + 1} of $loadedDocPageCount",
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                        OutlinedButton(
+                                            enabled = signPreviewPageIdx < loadedDocPageCount - 1,
+                                            onClick = { signPreviewPageIdx = (signPreviewPageIdx + 1).coerceAtMost(loadedDocPageCount - 1) },
+                                            shape = CircleShape,
+                                            modifier = Modifier.height(40.dp)
+                                        ) { Text("Next") }
+                                    }
+                                }
+
+                                Spacer(Modifier.height(12.dp))
+
+                                InteractiveOverlayPageCanvas(
+                                    pageBitmap = signPreviewBitmap,
+                                    pageIndex = signPreviewPageIdx,
+                                    totalPages = loadedDocPageCount.coerceAtLeast(1),
+                                    overlays = placedOverlays,
+                                    selectedOverlayId = selectedOverlayId,
+                                    onSelectOverlay = { selectedOverlayId = it },
+                                    onUpdateOverlay = { updated ->
+                                        val i = placedOverlays.indexOfFirst { it.id == updated.id }
+                                        if (i >= 0) placedOverlays[i] = updated
+                                    },
+                                    onDeleteOverlay = { id ->
+                                        placedOverlays.removeAll { it.id == id }
+                                        if (selectedOverlayId == id) selectedOverlayId = null
+                                    }
+                                )
+
+                                Spacer(Modifier.height(12.dp))
+                                OutlinedTextField(
+                                    value = editOutputTitle,
+                                    onValueChange = { editOutputTitle = it },
+                                    label = { Text("Exported PDF name (optional)") },
+                                    placeholder = { Text("${targetDoc.name.substringBeforeLast('.')}_Signed") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                Button(
+                                    onClick = {
+                                        val title = editOutputTitle.ifBlank {
+                                            "${targetDoc.name.substringBeforeLast('.')}_Signed"
+                                        }
+                                        viewModel.applyPdfEdits(
+                                            doc = targetDoc,
+                                            spec = PdfEditSpec(
+                                                pageOrder = pageOrder.toList(),
+                                                pageRotations = pageRotations.toMap(),
+                                                overlays = placedOverlays.toList()
+                                            ),
+                                            outputTitle = title,
+                                            onDone = onOpenDocument
+                                        )
+                                    },
+                                    enabled = !isBusy && placedOverlays.isNotEmpty() && pageOrder.isNotEmpty(),
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .testTag("studio_export_signed_pdf_btn")
+                                ) {
+                                    Text("Export Signed PDF (${placedOverlays.size} item${if (placedOverlays.size == 1) "" else "s"})")
+                                }
+                            }
+                        }
+                    }
+                }
+
                 StudioTab.CREATE -> {
                     item {
                         StudioSectionCard(title = "Images + OCR Text to PDF") {
@@ -456,18 +603,36 @@ fun PdfStudioScreen(
                                     Switch(checked = addPageNumbers, onCheckedChange = { addPageNumbers = it })
                                 }
                                 Spacer(Modifier.height(10.dp))
-                                OutlinedButton(
-                                    onClick = { showSignatureDialog = true },
-                                    shape = CircleShape,
-                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(
-                                        if (signatureBitmap != null) MScanIcons.Check else MScanIcons.Edit,
-                                        null,
-                                        modifier = Modifier.size(18.dp)
+                                    OutlinedButton(
+                                        onClick = { showSignatureDialog = true },
+                                        shape = CircleShape,
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) {
+                                        Icon(MScanIcons.Edit, null, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Add Signature")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { showStampDialog = true },
+                                        shape = CircleShape,
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) {
+                                        Icon(MScanIcons.CheckCircle, null, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Add Stamp")
+                                    }
+                                }
+                                if (placedOverlays.isNotEmpty()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = "${placedOverlays.size} signature/stamp overlay(s) attached — switch to Sign & Stamp tab to drag position.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
                                     )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(if (signatureBitmap != null) "E-Signature Ready (Tap to Redraw)" else "Draw E-Signature")
                                 }
                                 Spacer(Modifier.height(10.dp))
                                 OutlinedTextField(
@@ -490,8 +655,7 @@ fun PdfStudioScreen(
                                                 pageRotations = pageRotations.toMap(),
                                                 watermarkText = watermarkText,
                                                 addPageNumbers = addPageNumbers,
-                                                signatureBitmap = signatureBitmap,
-                                                signaturePageIndex = pageOrder.lastIndex.coerceAtLeast(0),
+                                                overlays = placedOverlays.toList(),
                                                 annotations = annotations
                                             ),
                                             outputTitle = editOutputTitle,
@@ -587,12 +751,44 @@ fun PdfStudioScreen(
     }
 
     if (showSignatureDialog) {
-        SignaturePadDialog(
+        DigitalSignatureDialog(
             onDismiss = { showSignatureDialog = false },
-            onSignatureSaved = { bmp ->
-                signatureBitmap = bmp
+            onSignatureReady = { bmp, label ->
+                val placement = PdfOverlayPlacement(
+                    label = label,
+                    bitmap = bmp,
+                    pageIndex = signPreviewPageIdx,
+                    normalizedX = 0.72f,
+                    normalizedY = 0.84f,
+                    widthFraction = 0.34f,
+                    isStamp = false
+                )
+                placedOverlays.add(placement)
+                selectedOverlayId = placement.id
                 showSignatureDialog = false
-                viewModel.postStatusMessage("E-Signature captured")
+                viewModel.postStatusMessage("Signature added — drag to position")
+            }
+        )
+    }
+
+    if (showStampDialog) {
+        RubberStampDialog(
+            onDismiss = { showStampDialog = false },
+            onStampReady = { bmp, label ->
+                val placement = PdfOverlayPlacement(
+                    label = label,
+                    bitmap = bmp,
+                    pageIndex = signPreviewPageIdx,
+                    normalizedX = 0.30f,
+                    normalizedY = 0.24f,
+                    widthFraction = 0.34f,
+                    rotationDeg = -10f,
+                    isStamp = true
+                )
+                placedOverlays.add(placement)
+                selectedOverlayId = placement.id
+                showStampDialog = false
+                viewModel.postStatusMessage("Stamp '$label' added — drag to position")
             }
         )
     }

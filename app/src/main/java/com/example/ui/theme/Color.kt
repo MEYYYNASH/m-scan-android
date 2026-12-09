@@ -41,6 +41,29 @@ val MScanErrorDark = Color(0xFFF87171)
 val MScanWarningLight = Color(0xFFB45309)
 val MScanWarningDark = Color(0xFFFBBF24)
 
+// My Library Design System Color Roles (matching CSS variables: --bg1..--pop)
+val LibraryLightBg1 = Color(0xFFF9F7F4)
+val LibraryLightBg2 = Color(0xFFF2EFEA)
+val LibraryLightCard = Color(0xFFFFFFFF)
+val LibraryLightInk = Color(0xFF141518)
+val LibraryLightSub = Color(0xFF6B7280)
+val LibraryLightLine = Color(0xFFE7E4DE)
+val LibraryLightAcc = Color(0xFFFF5A36)
+val LibraryLightAccT = Color(0xFFFFEFEA)
+val LibraryLightAccD = Color(0xFFD93F1E)
+val LibraryLightPop = Color(0xFFFFFFFF)
+
+val LibraryDarkBg1 = Color(0xFF0F131A)
+val LibraryDarkBg2 = Color(0xFF161C27)
+val LibraryDarkCard = Color(0xFF1C2432)
+val LibraryDarkInk = Color(0xFFF8FAFC)
+val LibraryDarkSub = Color(0xFF94A3B8)
+val LibraryDarkLine = Color(0xFF2B3548)
+val LibraryDarkAcc = Color(0xFFFF6B47)
+val LibraryDarkAccT = Color(0x2EFF5A36)
+val LibraryDarkAccD = Color(0xFFFF8A6B)
+val LibraryDarkPop = Color(0xFF212B3B)
+
 /**
  * Curated m-scan themes plus Custom color theme support.
  */

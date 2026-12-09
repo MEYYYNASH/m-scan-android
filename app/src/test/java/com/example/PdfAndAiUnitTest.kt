@@ -162,4 +162,45 @@ class PdfAndAiUnitTest {
         )
         assertTrue(replyPrompt.contains("U: What time? | A: At 3 PM."))
     }
+
+    @Test
+    fun `LibrarySortOption sorts documents accurately and parses stored keys safely`() {
+        val docs = listOf(
+            DocumentEntity(id = 1L, name = "Beta.pdf", filePath = "/a", fileSizeBytes = 500L, updatedAt = 1000L),
+            DocumentEntity(id = 2L, name = "alpha.pdf", filePath = "/b", fileSizeBytes = 3000L, updatedAt = 3000L),
+            DocumentEntity(id = 3L, name = "Gamma.jpg", filePath = "/c", fileSizeBytes = 1200L, updatedAt = 2000L)
+        )
+
+        assertEquals(
+            listOf(2L, 3L, 1L),
+            com.example.ui.files.LibrarySortOption.sortDocuments(docs, com.example.ui.files.LibrarySortOption.DATE_DESC).map { it.id }
+        )
+        assertEquals(
+            listOf(1L, 3L, 2L),
+            com.example.ui.files.LibrarySortOption.sortDocuments(docs, com.example.ui.files.LibrarySortOption.DATE_ASC).map { it.id }
+        )
+        assertEquals(
+            listOf(2L, 1L, 3L),
+            com.example.ui.files.LibrarySortOption.sortDocuments(docs, com.example.ui.files.LibrarySortOption.NAME_ASC).map { it.id }
+        )
+        assertEquals(
+            listOf(2L, 3L, 1L),
+            com.example.ui.files.LibrarySortOption.sortDocuments(docs, com.example.ui.files.LibrarySortOption.SIZE_DESC).map { it.id }
+        )
+        assertEquals(
+            com.example.ui.files.LibrarySortOption.DATE_ASC,
+            com.example.ui.files.LibrarySortOption.fromStored("DATE_ASC")
+        )
+        assertEquals(
+            com.example.ui.files.LibrarySortOption.DATE_DESC,
+            com.example.ui.files.LibrarySortOption.fromStored("UNKNOWN_KEY")
+        )
+    }
+
+    @Test
+    fun `PdfStampPreset exposes standard approval stamps with valid hex colors`() {
+        assertTrue(com.example.core.pdf.PdfStampPreset.entries.any { it.label == "APPROVED" })
+        assertTrue(com.example.core.pdf.PdfStampPreset.entries.any { it.label == "CONFIDENTIAL" })
+        assertTrue(com.example.core.pdf.PdfStampPreset.entries.all { it.defaultColorHex.startsWith("#") && it.defaultColorHex.length == 7 })
+    }
 }

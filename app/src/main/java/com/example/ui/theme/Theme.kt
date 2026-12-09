@@ -34,10 +34,14 @@ object MScanRadii {
     val Card = 26.dp
     val Hero = 30.dp
     val Island = 36.dp
+    val LibraryCard = 22.dp
+    val LibraryThumb = 14.dp
     val SmallShape = RoundedCornerShape(16.dp)
     val CardShape = RoundedCornerShape(26.dp)
     val HeroShape = RoundedCornerShape(30.dp)
     val IslandShape = RoundedCornerShape(36.dp)
+    val LibraryCardShape = RoundedCornerShape(22.dp)
+    val LibraryThumbShape = RoundedCornerShape(14.dp)
     val PillShape = CircleShape
 }
 
@@ -190,8 +194,57 @@ private fun buildExtendedColors(
     }
 }
 
+@Immutable
+data class LibraryColorRoles(
+    val bg1: Color,
+    val bg2: Color,
+    val card: Color,
+    val ink: Color,
+    val sub: Color,
+    val line: Color,
+    val acc: Color,
+    val accT: Color,
+    val accD: Color,
+    val pop: Color
+)
+
+private fun buildLibraryColorRoles(darkTheme: Boolean, accent: Color): LibraryColorRoles {
+    val isDefaultOrange = accent == MScanAccentOrange
+    return if (!darkTheme) {
+        LibraryColorRoles(
+            bg1 = LibraryLightBg1,
+            bg2 = LibraryLightBg2,
+            card = LibraryLightCard,
+            ink = LibraryLightInk,
+            sub = LibraryLightSub,
+            line = LibraryLightLine,
+            acc = if (isDefaultOrange) LibraryLightAcc else accent,
+            accT = if (isDefaultOrange) LibraryLightAccT else accent.copy(alpha = 0.12f),
+            accD = if (isDefaultOrange) LibraryLightAccD else blendColors(accent, Color.Black, 0.18f),
+            pop = LibraryLightPop
+        )
+    } else {
+        LibraryColorRoles(
+            bg1 = LibraryDarkBg1,
+            bg2 = LibraryDarkBg2,
+            card = LibraryDarkCard,
+            ink = LibraryDarkInk,
+            sub = LibraryDarkSub,
+            line = LibraryDarkLine,
+            acc = if (isDefaultOrange) LibraryDarkAcc else accent,
+            accT = if (isDefaultOrange) LibraryDarkAccT else accent.copy(alpha = 0.20f),
+            accD = if (isDefaultOrange) LibraryDarkAccD else blendColors(accent, Color.White, 0.22f),
+            pop = LibraryDarkPop
+        )
+    }
+}
+
 val LocalMScanColors = staticCompositionLocalOf {
     buildExtendedColors(darkTheme = false, action = MScanAccentOrange, selected = MScanLime)
+}
+
+val LocalLibraryColors = staticCompositionLocalOf {
+    buildLibraryColorRoles(darkTheme = false, accent = MScanAccentOrange)
 }
 
 val LocalReducedMotion = staticCompositionLocalOf { false }
@@ -292,9 +345,13 @@ fun MScanTheme(
     val extended = remember(darkTheme, actionColor, selectedColor) {
         buildExtendedColors(darkTheme, actionColor, selectedColor)
     }
+    val libraryColors = remember(darkTheme, actionColor) {
+        buildLibraryColorRoles(darkTheme, actionColor)
+    }
 
     CompositionLocalProvider(
         LocalMScanColors provides extended,
+        LocalLibraryColors provides libraryColors,
         LocalReducedMotion provides reducedMotion
     ) {
         MaterialTheme(
