@@ -13,9 +13,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DocumentEntity::class,
         DocumentTagEntity::class,
         OcrHistoryEntity::class,
-        SearchHistoryEntity::class
+        SearchHistoryEntity::class,
+        ChatMessageEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class MScanDatabase : RoomDatabase() {
@@ -24,6 +25,7 @@ abstract class MScanDatabase : RoomDatabase() {
     abstract fun documentTagDao(): DocumentTagDao
     abstract fun ocrHistoryDao(): OcrHistoryDao
     abstract fun searchHistoryDao(): SearchHistoryDao
+    abstract fun chatMessageDao(): ChatMessageDao
 
     companion object {
         @Volatile
@@ -82,6 +84,24 @@ abstract class MScanDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `chat_messages` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `fileId` TEXT NOT NULL,
+                        `role` TEXT NOT NULL,
+                        `text` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `modelName` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_chat_messages_fileId_createdAt` ON `chat_messages` (`fileId`, `createdAt`)")
+            }
+        }
+
         fun getInstance(context: Context): MScanDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -89,7 +109,7 @@ abstract class MScanDatabase : RoomDatabase() {
                     MScanDatabase::class.java,
                     "mscan_library.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

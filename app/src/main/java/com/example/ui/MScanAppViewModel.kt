@@ -22,6 +22,7 @@ import com.example.core.ai.OfficeFileExtractor
 import com.example.core.ai.TranslationLanguage
 import com.example.core.ai.UploadedDocumentPayload
 import com.example.core.ai.UploadedFileAnalysis
+import com.example.core.database.ChatMessageEntity
 import com.example.core.database.DocumentEntity
 import com.example.core.database.DocumentFileType
 import com.example.core.database.FolderWithStats
@@ -30,6 +31,9 @@ import com.example.core.database.OcrHistoryEntity
 import com.example.core.database.OcrHistoryWithDocument
 import com.example.core.database.SearchHistoryEntity
 import com.example.core.database.TagMetadata
+import com.example.ui.assistant.ChatFileKey
+import com.example.ui.assistant.FileChatHubState
+import com.example.ui.assistant.toAiChatMessage
 import com.example.core.datastore.QualityPreset
 import com.example.core.datastore.UserPreferences
 import com.example.core.datastore.UserPreferencesRepository
@@ -70,6 +74,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -184,7 +189,8 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         searchHistoryDao = database.searchHistoryDao(),
         storageManager = storageManager,
         ocrHistoryDao = database.ocrHistoryDao(),
-        documentTagDao = database.documentTagDao()
+        documentTagDao = database.documentTagDao(),
+        chatMessageDao = database.chatMessageDao()
     )
     val preferencesRepository = UserPreferencesRepository(application)
     val ocrEngine = OcrEngine()
@@ -304,6 +310,11 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     private val _aiState = MutableStateFlow(AiScreenState())
     val aiState: StateFlow<AiScreenState> = _aiState.asStateFlow()
     private var analyzeDocumentJob: Job? = null
+
+    private val _fileChatState = MutableStateFlow(FileChatHubState())
+    val fileChatState: StateFlow<FileChatHubState> = _fileChatState.asStateFlow()
+    private var loadFileChatJob: Job? = null
+    private val activeFileAskJobs = mutableMapOf<String, Job>()
 
     private val _uploadedFileAiState = MutableStateFlow(UploadedFileAiState())
     val uploadedFileAiState: StateFlow<UploadedFileAiState> = _uploadedFileAiState.asStateFlow()
@@ -663,7 +674,19 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
 
     fun moveToTrash(ids: List<Long>) {
         viewModelScope.launch {
-            ids.forEach { repository.moveToTrash(it) }
+            ids.forEach { id ->
+                repository.moveToTrash(id)
+                val fileKey = ChatFileKey.forDocument(id)
+                activeFileAskJobs.remove(fileKey)?.cancel()
+                _fileChatState.update { cur ->
+                    cur.copy(
+                        selectedFileId = if (cur.selectedFileId == fileKey) null else cur.selectedFileId,
+                        answeringFileIds = cur.answeringFileIds - fileKey,
+                        streamingByFile = cur.streamingByFile - fileKey,
+                        unreadFileIds = cur.unreadFileIds - fileKey
+                    )
+                }
+            }
             emitIsland(
                 TopIslandKind.SAVED,
                 if (ids.size == 1) "Moved to trash" else "${ids.size} files moved to trash"
@@ -680,7 +703,20 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
 
     fun permanentlyDelete(id: Long) {
         viewModelScope.launch {
+            val fileKey = ChatFileKey.forDocument(id)
+            activeFileAskJobs.remove(fileKey)?.cancel()
             repository.permanentlyDelete(id)
+            _fileChatState.update { cur ->
+                cur.copy(
+                    selectedFileId = if (cur.selectedFileId == fileKey) null else cur.selectedFileId,
+                    chatsByFile = cur.chatsByFile - fileKey,
+                    draftsByFile = cur.draftsByFile - fileKey,
+                    streamingByFile = cur.streamingByFile - fileKey,
+                    answeringFileIds = cur.answeringFileIds - fileKey,
+                    unreadFileIds = cur.unreadFileIds - fileKey,
+                    loadedFileIds = cur.loadedFileIds - fileKey
+                )
+            }
             emitIsland(TopIslandKind.SAVED, "Deleted permanently")
         }
     }
@@ -1454,250 +1490,388 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectAiDocumentForChat(docId: Long?) {
-        if (_aiState.value.selectedDocumentId == docId) return
-        analyzeDocumentJob?.cancel()
-        _aiState.value = AiScreenState(selectedDocumentId = docId)
+        if (docId == null) {
+            selectChatFile(null)
+            return
+        }
+        selectChatFile(ChatFileKey.forDocument(docId))
+    }
+
+    /**
+     * Switches the active AI Hub conversation to [fileId], cancelling any stale Room load
+     * so rapid tapping never mixes messages across files, and clears the unread badge for [fileId].
+     */
+    fun selectChatFile(fileId: String?) {
+        if (fileId == null) {
+            loadFileChatJob?.cancel()
+            _fileChatState.update { it.copy(selectedFileId = null) }
+            return
+        }
+        val previousSelected = _fileChatState.value.selectedFileId
+        if (previousSelected == fileId && fileId in _fileChatState.value.loadedFileIds) {
+            if (fileId in _fileChatState.value.unreadFileIds) {
+                _fileChatState.update { it.copy(unreadFileIds = it.unreadFileIds - fileId) }
+            }
+            return
+        }
+        _fileChatState.update { cur ->
+            cur.copy(
+                selectedFileId = fileId,
+                unreadFileIds = cur.unreadFileIds - fileId
+            )
+        }
+        loadFileChatJob?.cancel()
+        if (fileId in _fileChatState.value.loadedFileIds) {
+            return
+        }
+        loadFileChatJob = viewModelScope.launch {
+            val savedRows = withContext(Dispatchers.IO) {
+                repository.getChatMessages(fileId)
+            }
+            ensureActive()
+            // Guard against rapid-tap race: only commit if this file is still selected or needs cache hydration
+            _fileChatState.update { cur ->
+                if (cur.selectedFileId != fileId && fileId in cur.loadedFileIds) {
+                    return@update cur
+                }
+                val existingInFlight = if (fileId in cur.answeringFileIds) {
+                    cur.chatsByFile[fileId]
+                } else {
+                    null
+                }
+                val resolvedMessages = existingInFlight ?: savedRows.map { it.toAiChatMessage(fromHistory = true) }
+                cur.copy(
+                    chatsByFile = cur.chatsByFile + (fileId to resolvedMessages),
+                    loadedFileIds = cur.loadedFileIds + fileId,
+                    unreadFileIds = if (cur.selectedFileId == fileId) cur.unreadFileIds - fileId else cur.unreadFileIds
+                )
+            }
+        }
+    }
+
+    fun updateChatDraft(fileId: String?, text: String) {
+        if (fileId == null) return
+        _fileChatState.update { cur ->
+            val nextDrafts = if (text.isEmpty()) {
+                cur.draftsByFile - fileId
+            } else {
+                cur.draftsByFile + (fileId to text)
+            }
+            cur.copy(draftsByFile = nextDrafts)
+        }
+    }
+
+    fun clearChatForFile(fileId: String) {
+        activeFileAskJobs.remove(fileId)?.cancel()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                repository.clearChatMessagesForFile(fileId)
+            }
+            _fileChatState.update { cur ->
+                cur.copy(
+                    chatsByFile = cur.chatsByFile + (fileId to emptyList()),
+                    streamingByFile = cur.streamingByFile - fileId,
+                    answeringFileIds = cur.answeringFileIds - fileId,
+                    unreadFileIds = cur.unreadFileIds - fileId,
+                    uploadedErrors = cur.uploadedErrors - fileId,
+                    loadedFileIds = cur.loadedFileIds + fileId
+                )
+            }
+            emitIsland(TopIslandKind.SAVED, "Chat cleared")
+        }
     }
 
     fun clearAiDocsError() {
         _aiState.value = _aiState.value.copy(error = null)
         _uploadedFileAiState.value = _uploadedFileAiState.value.copy(error = null)
+        val activeId = _fileChatState.value.selectedFileId
+        if (activeId != null) {
+            _fileChatState.update { it.copy(uploadedErrors = it.uploadedErrors - activeId) }
+        }
     }
 
+    /**
+     * Sends a question scoped strictly to [doc] (keyed by doc:<id>) or an uploaded file (keyed by uri:<uri>).
+     * If the user switches to another file while Gemini is answering, the request finishes in the background,
+     * writes ONLY to the original file's Room table & state, and marks that chip with an unread dot.
+     */
     fun askAiAboutDocument(doc: DocumentEntity?, question: String) {
         val trimmed = question.trim()
+        if (trimmed.isEmpty() || doc == null) return
+        val fileId = ChatFileKey.forDocument(doc.id)
+        dispatchPerFileQuestion(
+            fileId = fileId,
+            documentName = doc.name,
+            documentText = doc.ocrText,
+            uploadedPayload = null,
+            question = trimmed
+        )
+    }
+
+    fun askAboutUploadedFile(question: String, uploadedFileId: String? = null) {
+        val trimmed = question.trim()
         if (trimmed.isEmpty()) return
+        val state = _fileChatState.value
+        val resolvedId = uploadedFileId
+            ?: state.selectedFileId?.takeIf { ChatFileKey.isUploadedKey(it) }
+            ?: return
+        val payload = state.uploadedPayloads[resolvedId] ?: return
+        dispatchPerFileQuestion(
+            fileId = resolvedId,
+            documentName = payload.fileName,
+            documentText = payload.extractedOfficeText.orEmpty(),
+            uploadedPayload = payload,
+            question = trimmed
+        )
+    }
+
+    private fun dispatchPerFileQuestion(
+        fileId: String,
+        documentName: String,
+        documentText: String,
+        uploadedPayload: UploadedDocumentPayload?,
+        question: String
+    ) {
+        // Prevent duplicate concurrent sends on the exact same file while allowing other files to run
+        if (fileId in _fileChatState.value.answeringFileIds) return
+
+        // Clear only this file's draft
+        _fileChatState.update { cur ->
+            cur.copy(
+                draftsByFile = cur.draftsByFile - fileId,
+                unreadFileIds = cur.unreadFileIds - fileId,
+                uploadedErrors = cur.uploadedErrors - fileId
+            )
+        }
+
         if (!isOnline.value) {
-            val userMsg = AiChatMessage(isUser = true, text = trimmed)
+            val userMsg = AiChatMessage(isUser = true, text = question, isFromHistory = false)
             val errMsg = AiChatMessage(
                 isUser = false,
-                text = "You are offline. Connect to the internet to ask Gemini AI.",
-                isError = true
+                text = "You are offline. Connect to the internet to ask Gemini AI about $documentName.",
+                isError = true,
+                isFromHistory = false
             )
-            _aiState.value = _aiState.value.copy(
-                chatMessages = _aiState.value.chatMessages + userMsg + errMsg
-            )
+            _fileChatState.update { cur ->
+                val existing = cur.chatsByFile[fileId].orEmpty()
+                cur.copy(chatsByFile = cur.chatsByFile + (fileId to (existing + userMsg + errMsg)))
+            }
             return
         }
+
         val selectedModel = AiModelOption.fromStored(preferences.value.aiModelId)
         val deepMode = preferences.value.aiDeepThinking
-        val docName = doc?.name ?: "M-Scan Workspace"
-        val docText = doc?.ocrText.orEmpty()
-        viewModelScope.launch {
-            val userMsg = AiChatMessage(isUser = true, text = trimmed)
-            val updatedHistory = _aiState.value.chatMessages + userMsg
-            _aiState.value = _aiState.value.copy(
-                selectedDocumentId = doc?.id,
-                chatMessages = updatedHistory,
-                streamingAnswer = "",
-                isAnswering = true,
-                error = null
-            )
-            try {
-                val reply = if (apiKeyStore.hasApiKey()) {
-                    userKeyAiRepo.askQuestionStreaming(
-                        documentName = docName,
-                        extractedText = docText,
-                        history = updatedHistory.dropLast(1).filterNot { it.isError },
-                        question = trimmed,
-                        modelOption = selectedModel,
-                        deepThinking = deepMode,
-                        onChunk = { partial ->
-                            _aiState.value = _aiState.value.copy(streamingAnswer = partial)
-                        }
+
+        val job = viewModelScope.launch {
+            // Ensure Room history for THIS file is hydrated before sending context to Gemini
+            val priorHistory = if (fileId in _fileChatState.value.loadedFileIds) {
+                _fileChatState.value.chatsByFile[fileId].orEmpty()
+            } else {
+                withContext(Dispatchers.IO) {
+                    repository.getChatMessages(fileId).map { it.toAiChatMessage(fromHistory = true) }
+                }
+            }
+
+            val userTimestamp = System.currentTimeMillis()
+            val savedUserId = withContext(Dispatchers.IO) {
+                repository.insertChatMessage(
+                    ChatMessageEntity(
+                        fileId = fileId,
+                        role = "user",
+                        text = question,
+                        createdAt = userTimestamp,
+                        modelName = selectedModel.displayName
                     )
+                )
+            }
+            val userMsg = AiChatMessage(
+                id = if (savedUserId > 0L) savedUserId else System.nanoTime(),
+                isUser = true,
+                text = question,
+                timestampMs = userTimestamp,
+                modelName = selectedModel.displayName,
+                isFromHistory = false
+            )
+            val updatedHistory = priorHistory + userMsg
+
+            _fileChatState.update { cur ->
+                cur.copy(
+                    chatsByFile = cur.chatsByFile + (fileId to updatedHistory),
+                    streamingByFile = cur.streamingByFile + (fileId to ""),
+                    answeringFileIds = cur.answeringFileIds + fileId,
+                    loadedFileIds = cur.loadedFileIds + fileId
+                )
+            }
+
+            try {
+                val contextHistory = priorHistory.filterNot { it.isError }
+                val onChunk: (String) -> Unit = { partial ->
+                    _fileChatState.update { cur ->
+                        if (fileId !in cur.answeringFileIds) cur
+                        else cur.copy(streamingByFile = cur.streamingByFile + (fileId to partial))
+                    }
+                }
+                val reply = if (uploadedPayload != null) {
+                    if (apiKeyStore.hasApiKey()) {
+                        userKeyAiRepo.askAboutUploadedFileStreaming(
+                            payload = uploadedPayload,
+                            history = contextHistory,
+                            question = question,
+                            modelOption = selectedModel,
+                            deepThinking = deepMode,
+                            onChunk = onChunk
+                        )
+                    } else {
+                        firebaseAiRepo.askAboutUploadedFileStreaming(
+                            payload = uploadedPayload,
+                            history = contextHistory,
+                            question = question,
+                            modelOption = selectedModel,
+                            deepThinking = deepMode,
+                            onChunk = onChunk
+                        )
+                    }
                 } else {
-                    firebaseAiRepo.askQuestionStreaming(
-                        documentName = docName,
-                        extractedText = docText,
-                        history = updatedHistory.dropLast(1).filterNot { it.isError },
-                        question = trimmed,
-                        modelOption = selectedModel,
-                        deepThinking = deepMode,
-                        onChunk = { partial ->
-                            _aiState.value = _aiState.value.copy(streamingAnswer = partial)
-                        }
+                    if (apiKeyStore.hasApiKey()) {
+                        userKeyAiRepo.askQuestionStreaming(
+                            documentName = documentName,
+                            extractedText = documentText,
+                            history = contextHistory,
+                            question = question,
+                            modelOption = selectedModel,
+                            deepThinking = deepMode,
+                            onChunk = onChunk
+                        )
+                    } else {
+                        firebaseAiRepo.askQuestionStreaming(
+                            documentName = documentName,
+                            extractedText = documentText,
+                            history = contextHistory,
+                            question = question,
+                            modelOption = selectedModel,
+                            deepThinking = deepMode,
+                            onChunk = onChunk
+                        )
+                    }
+                }
+
+                val assistantTimestamp = System.currentTimeMillis()
+                val savedAssistantId = withContext(Dispatchers.IO) {
+                    repository.insertChatMessage(
+                        ChatMessageEntity(
+                            fileId = fileId,
+                            role = "assistant",
+                            text = reply,
+                            createdAt = assistantTimestamp,
+                            modelName = selectedModel.displayName
+                        )
                     )
                 }
-                _aiState.value = _aiState.value.copy(
-                    chatMessages = updatedHistory + AiChatMessage(isUser = false, text = reply),
-                    streamingAnswer = "",
-                    isAnswering = false
+                val assistantMsg = AiChatMessage(
+                    id = if (savedAssistantId > 0L) savedAssistantId else System.nanoTime(),
+                    isUser = false,
+                    text = reply,
+                    timestampMs = assistantTimestamp,
+                    modelName = selectedModel.displayName,
+                    isFromHistory = false
                 )
+
+                _fileChatState.update { cur ->
+                    val currentList = cur.chatsByFile[fileId] ?: updatedHistory
+                    val markUnread = cur.selectedFileId != fileId
+                    cur.copy(
+                        chatsByFile = cur.chatsByFile + (fileId to (currentList + assistantMsg)),
+                        streamingByFile = cur.streamingByFile - fileId,
+                        answeringFileIds = cur.answeringFileIds - fileId,
+                        unreadFileIds = if (markUnread) cur.unreadFileIds + fileId else cur.unreadFileIds - fileId
+                    )
+                }
             } catch (e: CancellationException) {
+                _fileChatState.update { cur ->
+                    cur.copy(
+                        streamingByFile = cur.streamingByFile - fileId,
+                        answeringFileIds = cur.answeringFileIds - fileId
+                    )
+                }
                 throw e
             } catch (e: Exception) {
                 val msg = FirebaseAiLogicRepository.formatFriendlyAiError(e)
                 val recoverable = FirebaseAiLogicRepository.isSettingsRecoverableError(e)
-                _aiState.value = _aiState.value.copy(
-                    chatMessages = updatedHistory + AiChatMessage(
-                        isUser = false,
-                        text = msg,
-                        isError = true,
-                        showSettingsAction = recoverable
-                    ),
-                    streamingAnswer = "",
-                    isAnswering = false,
-                    error = null
+                val errMsg = AiChatMessage(
+                    isUser = false,
+                    text = msg,
+                    isError = true,
+                    showSettingsAction = recoverable,
+                    isFromHistory = false
                 )
+                _fileChatState.update { cur ->
+                    val currentList = cur.chatsByFile[fileId] ?: updatedHistory
+                    val markUnread = cur.selectedFileId != fileId
+                    cur.copy(
+                        chatsByFile = cur.chatsByFile + (fileId to (currentList + errMsg)),
+                        streamingByFile = cur.streamingByFile - fileId,
+                        answeringFileIds = cur.answeringFileIds - fileId,
+                        unreadFileIds = if (markUnread) cur.unreadFileIds + fileId else cur.unreadFileIds - fileId
+                    )
+                }
+            } finally {
+                activeFileAskJobs.remove(fileId)
             }
         }
+        activeFileAskJobs[fileId] = job
     }
 
     fun analyzeUploadedOfficeFile(uri: Uri) {
+        val fileId = ChatFileKey.forUploadedUri(uri.toString())
         if (!isOnline.value) {
-            _uploadedFileAiState.value = _uploadedFileAiState.value.copy(
-                error = "Connect to the internet to analyze uploaded files with Gemini AI."
-            )
+            _fileChatState.update { cur ->
+                cur.copy(
+                    selectedFileId = fileId,
+                    uploadedErrors = cur.uploadedErrors + (fileId to "Connect to the internet to analyze uploaded files with Gemini AI.")
+                )
+            }
             return
         }
         analyzeUploadedFileJob?.cancel()
         analyzeUploadedFileJob = viewModelScope.launch {
-            _uploadedFileAiState.value = UploadedFileAiState(
-                isAnalyzing = true,
-                progressFraction = 0.06f,
-                progressStage = "Opening selected file..."
-            )
-            emitIsland(TopIslandKind.OCR_RUNNING, "Analyzing uploaded file")
-            val tickerJob = launch {
-                while (isActive && _uploadedFileAiState.value.isAnalyzing) {
-                    delay(350)
-                    val cur = _uploadedFileAiState.value
-                    val nextPct = AiProgressMath.asymptoticTick(cur.progressFraction, ceiling = 0.89f, stepRatio = 0.12f)
-                    if (nextPct > cur.progressFraction) {
-                        _uploadedFileAiState.value = cur.copy(progressFraction = nextPct)
-                    }
-                }
+            _fileChatState.update { cur ->
+                cur.copy(
+                    selectedFileId = fileId,
+                    analyzingUploadedFileId = fileId,
+                    uploadedErrors = cur.uploadedErrors - fileId
+                )
             }
+            emitIsland(TopIslandKind.OCR_RUNNING, "Opening uploaded file")
             try {
-                val payload = OfficeFileExtractor.loadFromUri(getApplication(), uri) { pct, stage ->
-                    val cur = _uploadedFileAiState.value
-                    _uploadedFileAiState.value = cur.copy(
-                        progressFraction = maxOf(cur.progressFraction, AiProgressMath.clampFraction(pct)),
-                        progressStage = stage
+                val payload = OfficeFileExtractor.loadFromUri(getApplication(), uri) { _, _ -> }
+                val savedRows = withContext(Dispatchers.IO) {
+                    repository.getChatMessages(fileId)
+                }
+                _fileChatState.update { cur ->
+                    val existing = cur.chatsByFile[fileId]
+                        ?: savedRows.map { it.toAiChatMessage(fromHistory = true) }
+                    cur.copy(
+                        selectedFileId = fileId,
+                        analyzingUploadedFileId = null,
+                        uploadedPayloads = cur.uploadedPayloads + (fileId to payload),
+                        chatsByFile = cur.chatsByFile + (fileId to existing),
+                        loadedFileIds = cur.loadedFileIds + fileId,
+                        unreadFileIds = cur.unreadFileIds - fileId
                     )
                 }
-                _uploadedFileAiState.value = _uploadedFileAiState.value.copy(
-                    payload = payload,
-                    isAnalyzing = true,
-                    progressFraction = maxOf(_uploadedFileAiState.value.progressFraction, 0.38f),
-                    progressStage = "Preparing ${payload.fileName} for Gemini AI..."
-                )
-                val analysis = if (apiKeyStore.hasApiKey()) {
-                    userKeyAiRepo.analyzeUploadedFile(payload) { pct, stage ->
-                        val cur = _uploadedFileAiState.value
-                        _uploadedFileAiState.value = cur.copy(
-                            progressFraction = maxOf(cur.progressFraction, AiProgressMath.clampFraction(pct)),
-                            progressStage = stage
-                        )
-                    }
-                } else {
-                    firebaseAiRepo.analyzeUploadedFile(payload) { pct, stage ->
-                        val cur = _uploadedFileAiState.value
-                        _uploadedFileAiState.value = cur.copy(
-                            progressFraction = maxOf(cur.progressFraction, AiProgressMath.clampFraction(pct)),
-                            progressStage = stage
-                        )
-                    }
-                }
-                tickerJob.cancel()
-                _uploadedFileAiState.value = UploadedFileAiState(
-                    payload = payload,
-                    isAnalyzing = false,
-                    progressFraction = 1.0f,
-                    progressStage = "Analysis complete",
-                    analysis = analysis
-                )
-                emitIsland(TopIslandKind.SAVED, "Analyzed ${payload.fileName}")
+                emitIsland(TopIslandKind.SAVED, "Loaded ${payload.fileName}")
             } catch (e: CancellationException) {
-                tickerJob.cancel()
+                _fileChatState.update { it.copy(analyzingUploadedFileId = null) }
                 throw e
             } catch (e: Exception) {
-                tickerJob.cancel()
                 val msg = FirebaseAiLogicRepository.formatFriendlyAiError(e)
-                _uploadedFileAiState.value = _uploadedFileAiState.value.copy(
-                    isAnalyzing = false,
-                    progressFraction = 0f,
-                    progressStage = "",
-                    error = msg
-                )
+                _fileChatState.update { cur ->
+                    cur.copy(
+                        analyzingUploadedFileId = null,
+                        uploadedErrors = cur.uploadedErrors + (fileId to msg)
+                    )
+                }
                 emitIsland(TopIslandKind.ERROR, msg)
-            }
-        }
-    }
-
-    fun askAboutUploadedFile(question: String) {
-        val trimmed = question.trim()
-        val payload = _uploadedFileAiState.value.payload ?: return
-        if (trimmed.isEmpty()) return
-        if (!isOnline.value) {
-            val userMsg = AiChatMessage(isUser = true, text = trimmed)
-            val errMsg = AiChatMessage(
-                isUser = false,
-                text = "You are offline. Connect to the internet to ask about ${payload.fileName}.",
-                isError = true
-            )
-            _uploadedFileAiState.value = _uploadedFileAiState.value.copy(
-                chatMessages = _uploadedFileAiState.value.chatMessages + userMsg + errMsg
-            )
-            return
-        }
-        val selectedModel = AiModelOption.fromStored(preferences.value.aiModelId)
-        val deepMode = preferences.value.aiDeepThinking
-        viewModelScope.launch {
-            val userMsg = AiChatMessage(isUser = true, text = trimmed)
-            val updatedHistory = _uploadedFileAiState.value.chatMessages + userMsg
-            _uploadedFileAiState.value = _uploadedFileAiState.value.copy(
-                chatMessages = updatedHistory,
-                streamingAnswer = "",
-                isAnswering = true,
-                error = null
-            )
-            try {
-                val reply = if (apiKeyStore.hasApiKey()) {
-                    userKeyAiRepo.askAboutUploadedFileStreaming(
-                        payload = payload,
-                        history = updatedHistory.dropLast(1).filterNot { it.isError },
-                        question = trimmed,
-                        modelOption = selectedModel,
-                        deepThinking = deepMode,
-                        onChunk = { partial ->
-                            _uploadedFileAiState.value = _uploadedFileAiState.value.copy(streamingAnswer = partial)
-                        }
-                    )
-                } else {
-                    firebaseAiRepo.askAboutUploadedFileStreaming(
-                        payload = payload,
-                        history = updatedHistory.dropLast(1).filterNot { it.isError },
-                        question = trimmed,
-                        modelOption = selectedModel,
-                        deepThinking = deepMode,
-                        onChunk = { partial ->
-                            _uploadedFileAiState.value = _uploadedFileAiState.value.copy(streamingAnswer = partial)
-                        }
-                    )
-                }
-                _uploadedFileAiState.value = _uploadedFileAiState.value.copy(
-                    chatMessages = updatedHistory + AiChatMessage(isUser = false, text = reply),
-                    streamingAnswer = "",
-                    isAnswering = false
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val msg = FirebaseAiLogicRepository.formatFriendlyAiError(e)
-                val recoverable = FirebaseAiLogicRepository.isSettingsRecoverableError(e)
-                _uploadedFileAiState.value = _uploadedFileAiState.value.copy(
-                    chatMessages = updatedHistory + AiChatMessage(
-                        isUser = false,
-                        text = msg,
-                        isError = true,
-                        showSettingsAction = recoverable
-                    ),
-                    streamingAnswer = "",
-                    isAnswering = false,
-                    error = null
-                )
             }
         }
     }
@@ -1706,6 +1880,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         analyzeUploadedFileJob?.cancel()
         analyzeUploadedFileJob = null
         _uploadedFileAiState.value = UploadedFileAiState()
+        _fileChatState.update { it.copy(analyzingUploadedFileId = null) }
     }
 
     // --- AI Hub: Live Translation ---

@@ -160,3 +160,18 @@ data class FolderWithStats(
     val documentCount: Int,
     val totalSizeBytes: Long
 )
+
+@Entity(
+    tableName = "chat_messages",
+    indices = [
+        Index(value = ["fileId", "createdAt"])
+    ]
+)
+data class ChatMessageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val fileId: String,
+    val role: String,
+    val text: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    val modelName: String = ""
+)

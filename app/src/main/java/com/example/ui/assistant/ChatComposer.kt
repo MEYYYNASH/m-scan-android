@@ -48,12 +48,14 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
+import android.graphics.Matrix
+import android.graphics.SweepGradient
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -104,16 +106,19 @@ fun ChatComposer(
     isListening: Boolean,
     onSend: () -> Unit,
     onVoiceClick: () -> Unit,
+    placeholders: List<String> = ROTATING_PLACEHOLDERS,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalAiHubColors.current
     val reducedMotion = LocalReducedMotion.current
     var isFocused by remember { mutableStateOf(false) }
+    val shaderMatrix = remember { Matrix() }
+    val activePlaceholders = placeholders.ifEmpty { ROTATING_PLACEHOLDERS }
 
     // Rotating placeholder every 3.4s while empty & not listening
-    var placeholderIndex by remember { mutableIntStateOf(0) }
-    var placeholderOut by remember { mutableStateOf(false) }
-    LaunchedEffect(value.isEmpty(), isListening, reducedMotion) {
+    var placeholderIndex by remember(activePlaceholders) { mutableIntStateOf(0) }
+    var placeholderOut by remember(activePlaceholders) { mutableStateOf(false) }
+    LaunchedEffect(value.isEmpty(), isListening, reducedMotion, activePlaceholders) {
         if (value.isNotEmpty() || isListening) {
             placeholderOut = false
             return@LaunchedEffect
@@ -124,7 +129,7 @@ fun ChatComposer(
                 placeholderOut = true
                 delay(350L)
             }
-            placeholderIndex = (placeholderIndex + 1) % ROTATING_PLACEHOLDERS.size
+            placeholderIndex = (placeholderIndex + 1) % activePlaceholders.size
             placeholderOut = false
         }
     }
@@ -189,28 +194,32 @@ fun ChatComposer(
                         style = Stroke(width = glowStroke)
                     )
                 }
-                // Rotating sweep-gradient thinking ring
+                // Rotating sweep-gradient thinking ring (rotates shader colors only, keeping border stationary)
                 if (ringAlpha > 0.01f) {
                     val ringStroke = 2.6.dp.toPx()
-                    val outerRadius = 32.dp.toPx()
-                    val brush = Brush.sweepGradient(
-                        colors = listOf(
-                            colors.ringColor1.copy(alpha = ringAlpha),
-                            colors.ringColor2.copy(alpha = ringAlpha),
-                            colors.ringColor3.copy(alpha = ringAlpha),
-                            colors.ringColor1.copy(alpha = ringAlpha)
+                    val halfStroke = ringStroke / 2f
+                    val outerRadius = 30.dp.toPx() + halfStroke
+                    val sweepShader = SweepGradient(
+                        center.x,
+                        center.y,
+                        intArrayOf(
+                            colors.ringColor1.copy(alpha = ringAlpha).toArgb(),
+                            colors.ringColor2.copy(alpha = ringAlpha).toArgb(),
+                            colors.ringColor3.copy(alpha = ringAlpha).toArgb(),
+                            colors.ringColor1.copy(alpha = ringAlpha).toArgb()
                         ),
-                        center = center
+                        null
                     )
-                    rotate(degrees = if (reducedMotion) 0f else ringAngle, pivot = center) {
-                        drawRoundRect(
-                            brush = brush,
-                            topLeft = Offset(-ringStroke / 2f, -ringStroke / 2f),
-                            size = Size(size.width + ringStroke, size.height + ringStroke),
-                            cornerRadius = CornerRadius(outerRadius),
-                            style = Stroke(width = ringStroke)
-                        )
-                    }
+                    shaderMatrix.reset()
+                    shaderMatrix.setRotate(if (reducedMotion) 0f else ringAngle, center.x, center.y)
+                    sweepShader.setLocalMatrix(shaderMatrix)
+                    drawRoundRect(
+                        brush = ShaderBrush(sweepShader),
+                        topLeft = Offset(-halfStroke, -halfStroke),
+                        size = Size(size.width + ringStroke, size.height + ringStroke),
+                        cornerRadius = CornerRadius(outerRadius),
+                        style = Stroke(width = ringStroke)
+                    )
                 }
             }
             .shadow(
@@ -235,8 +244,9 @@ fun ChatComposer(
                 contentAlignment = Alignment.CenterStart
             ) {
                 if (value.isEmpty() || placeholderAlpha > 0.01f) {
+                    val safeIndex = placeholderIndex.coerceIn(0, activePlaceholders.lastIndex)
                     Text(
-                        text = if (isListening) "Listening…" else ROTATING_PLACEHOLDERS[placeholderIndex],
+                        text = if (isListening) "Listening…" else activePlaceholders[safeIndex],
                         style = AiHubType.composer,
                         color = if (isListening) colors.composerText else colors.composerHint,
                         maxLines = 1,

@@ -32,7 +32,9 @@ data class AiChatMessage(
     val text: String,
     val timestampMs: Long = System.currentTimeMillis(),
     val isError: Boolean = false,
-    val showSettingsAction: Boolean = false
+    val showSettingsAction: Boolean = false,
+    val modelName: String = "",
+    val isFromHistory: Boolean = false
 )
 
 /**

@@ -1,6 +1,8 @@
 package com.example.core.storage
 
 import android.net.Uri
+import com.example.core.database.ChatMessageDao
+import com.example.core.database.ChatMessageEntity
 import com.example.core.database.DocumentDao
 import com.example.core.database.DocumentEntity
 import com.example.core.database.DocumentFileType
@@ -25,7 +27,8 @@ class DocumentRepository(
     private val searchHistoryDao: SearchHistoryDao,
     val storageManager: DocumentStorageManager,
     private val ocrHistoryDao: OcrHistoryDao? = null,
-    private val documentTagDao: DocumentTagDao? = null
+    private val documentTagDao: DocumentTagDao? = null,
+    private val chatMessageDao: ChatMessageDao? = null
 ) {
     val activeDocuments: Flow<List<DocumentEntity>> = documentDao.observeActiveDocuments()
     val scannedDocuments: Flow<List<DocumentEntity>> = documentDao.observeScannedDocuments()
@@ -298,7 +301,21 @@ class DocumentRepository(
             storageManager.deleteFileQuietly(doc.filePath)
             storageManager.deleteFileQuietly(doc.thumbnailPath)
         }
+        chatMessageDao?.deleteMessagesForFile("doc:$id")
         documentDao.permanentlyDelete(id)
+    }
+
+    fun observeChatMessages(fileId: String): Flow<List<ChatMessageEntity>> =
+        chatMessageDao?.observeMessagesForFile(fileId) ?: flowOf(emptyList())
+
+    suspend fun getChatMessages(fileId: String): List<ChatMessageEntity> =
+        chatMessageDao?.getMessagesForFile(fileId).orEmpty()
+
+    suspend fun insertChatMessage(message: ChatMessageEntity): Long =
+        chatMessageDao?.insertMessage(message) ?: 0L
+
+    suspend fun clearChatMessagesForFile(fileId: String) {
+        chatMessageDao?.deleteMessagesForFile(fileId)
     }
 
     suspend fun recordSearch(query: String) {

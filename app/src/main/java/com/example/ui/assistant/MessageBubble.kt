@@ -66,6 +66,7 @@ fun MessageBubble(
     text: String,
     isUser: Boolean,
     isStreaming: Boolean = false,
+    animateEntrance: Boolean = true,
     showActions: Boolean = false,
     showSettingsAction: Boolean = false,
     onCopy: () -> Unit = {},
@@ -75,11 +76,12 @@ fun MessageBubble(
 ) {
     val colors = LocalAiHubColors.current
     val reducedMotion = LocalReducedMotion.current
+    val shouldAnimate = animateEntrance && !reducedMotion
     val startOffsetPx = with(LocalDensity.current) { 16.dp.toPx() }
 
-    val animProgress = remember { Animatable(if (reducedMotion) 1f else 0f) }
-    LaunchedEffect(Unit) {
-        if (!reducedMotion) {
+    val animProgress = remember(shouldAnimate) { Animatable(if (shouldAnimate) 0f else 1f) }
+    LaunchedEffect(shouldAnimate) {
+        if (shouldAnimate) {
             animProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f)
@@ -181,6 +183,7 @@ fun MessageBubble(
                     if (showSettingsAction) {
                         StaggeredBubbleActionButton(
                             index = 0,
+                            animateEntrance = shouldAnimate,
                             icon = AiHubIcons.Sparkle,
                             label = "Open Settings",
                             highlighted = true,
@@ -191,6 +194,7 @@ fun MessageBubble(
                     if (showActions) {
                         StaggeredBubbleActionButton(
                             index = if (showSettingsAction) 1 else 0,
+                            animateEntrance = shouldAnimate,
                             icon = if (copied) AiHubIcons.Check else AiHubIcons.Copy,
                             label = if (copied) "Copied" else "Copy",
                             highlighted = false,
@@ -202,6 +206,7 @@ fun MessageBubble(
                         )
                         StaggeredBubbleActionButton(
                             index = if (showSettingsAction) 2 else 1,
+                            animateEntrance = shouldAnimate,
                             icon = if (saved) AiHubIcons.Check else AiHubIcons.Bookmark,
                             label = if (saved) "Saved" else "Save note",
                             highlighted = false,
@@ -221,6 +226,7 @@ fun MessageBubble(
 @Composable
 private fun StaggeredBubbleActionButton(
     index: Int,
+    animateEntrance: Boolean,
     icon: ImageVector,
     label: String,
     highlighted: Boolean,
@@ -228,12 +234,11 @@ private fun StaggeredBubbleActionButton(
     testTag: String
 ) {
     val colors = LocalAiHubColors.current
-    val reducedMotion = LocalReducedMotion.current
     val risePx = with(LocalDensity.current) { 8.dp.toPx() }
-    val anim = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    val anim = remember(animateEntrance) { Animatable(if (animateEntrance) 0f else 1f) }
 
-    LaunchedEffect(Unit) {
-        if (!reducedMotion) {
+    LaunchedEffect(animateEntrance) {
+        if (animateEntrance) {
             delay(index * 90L)
             anim.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
         }

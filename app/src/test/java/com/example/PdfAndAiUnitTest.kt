@@ -6,6 +6,7 @@ import com.example.core.database.DocumentFileType
 import com.example.core.database.OcrHistoryEntity
 import com.example.core.database.TagMetadata
 import com.example.core.pdf.PdfEngine
+import com.example.ui.assistant.toAiChatMessage
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -268,5 +269,91 @@ class PdfAndAiUnitTest {
         assertFalse(com.example.core.ai.TranslationLanguageCatalog.supported.any { it.code == "th" })
         assertTrue(com.example.core.ai.TranslationLanguageCatalog.supported.any { it.code == "km" })
         assertTrue(com.example.core.ai.TranslationLanguageCatalog.supported.any { it.code == "en" })
+    }
+
+    @Test
+    fun `ChatFileKey keeps duplicate filenames strictly separate by database id and uri`() {
+        val docA = DocumentEntity(id = 101L, name = "Example1.pdf", filePath = "/files/a/Example1.pdf")
+        val docB = DocumentEntity(id = 202L, name = "Example1.pdf", filePath = "/files/b/Example1.pdf")
+
+        val keyA = com.example.ui.assistant.ChatFileKey.forDocument(docA.id)
+        val keyB = com.example.ui.assistant.ChatFileKey.forDocument(docB.id)
+        val uriKey = com.example.ui.assistant.ChatFileKey.forUploadedUri("content://docs/Example1.pdf")
+
+        assertEquals("doc:101", keyA)
+        assertEquals("doc:202", keyB)
+        assertFalse(keyA == keyB)
+        assertFalse(keyA == uriKey)
+        assertEquals(101L, com.example.ui.assistant.ChatFileKey.parseDocumentId(keyA))
+        assertEquals(null, com.example.ui.assistant.ChatFileKey.parseDocumentId(uriKey))
+        assertTrue(com.example.ui.assistant.ChatFileKey.isUploadedKey(uriKey))
+        assertFalse(com.example.ui.assistant.ChatFileKey.isUploadedKey(keyA))
+    }
+
+    @Test
+    fun `FileChatHubState isolates messages, drafts, streaming tokens, and unread badges per file`() {
+        val file1 = com.example.ui.assistant.ChatFileKey.forDocument(1L)
+        val file2 = com.example.ui.assistant.ChatFileKey.forDocument(2L)
+
+        val msg1 = com.example.core.ai.AiChatMessage(id = 1L, isUser = true, text = "Summarize Example1")
+        val msg2 = com.example.core.ai.AiChatMessage(id = 2L, isUser = false, text = "Answer for Example2")
+
+        val stateOnFile1 = com.example.ui.assistant.FileChatHubState(
+            selectedFileId = file1,
+            chatsByFile = mapOf(file1 to listOf(msg1), file2 to listOf(msg2)),
+            draftsByFile = mapOf(file1 to "Draft for 1", file2 to "Draft for 2"),
+            streamingByFile = mapOf(file2 to "Streaming token..."),
+            answeringFileIds = setOf(file2),
+            unreadFileIds = setOf(file1, file2)
+        )
+
+        assertEquals(listOf(msg1), stateOnFile1.messagesFor(file1))
+        assertEquals(listOf(msg2), stateOnFile1.messagesFor(file2))
+        assertEquals("Draft for 1", stateOnFile1.draftFor(file1))
+        assertEquals("Draft for 2", stateOnFile1.draftFor(file2))
+        assertEquals("", stateOnFile1.streamingFor(file1))
+        assertEquals("Streaming token...", stateOnFile1.streamingFor(file2))
+        assertFalse(stateOnFile1.isAnswering(file1))
+        assertTrue(stateOnFile1.isAnswering(file2))
+        // Currently selected file never shows unread badge, background file does
+        assertFalse(stateOnFile1.hasUnread(file1))
+        assertTrue(stateOnFile1.hasUnread(file2))
+    }
+
+    @Test
+    fun `ChatMessageEntity maps Room history without entrance animation and file-scoped hints adapt`() {
+        val userRow = com.example.core.database.ChatMessageEntity(
+            id = 10L,
+            fileId = "doc:1",
+            role = "user",
+            text = "What is the total?",
+            createdAt = 123456L,
+            modelName = "Gemini 3.5 Flash-Lite"
+        )
+        val aiRow = com.example.core.database.ChatMessageEntity(
+            id = 11L,
+            fileId = "doc:1",
+            role = "assistant",
+            text = "The total is $24.20.",
+            createdAt = 123499L,
+            modelName = "Gemini 3.5 Flash-Lite"
+        )
+
+        val userMsg = userRow.toAiChatMessage(fromHistory = true)
+        val aiMsg = aiRow.toAiChatMessage(fromHistory = true)
+
+        assertTrue(userMsg.isUser)
+        assertTrue(userMsg.isFromHistory)
+        assertFalse(aiMsg.isUser)
+        assertTrue(aiMsg.isFromHistory)
+        assertEquals("Gemini 3.5 Flash-Lite", aiMsg.modelName)
+
+        val receiptSuggestions = com.example.ui.assistant.suggestionsForSelectedFile("sample_receipt.pdf")
+        val generalSuggestions = com.example.ui.assistant.suggestionsForSelectedFile("meeting_notes.pdf")
+        assertTrue(receiptSuggestions.any { it.contains("total", ignoreCase = true) })
+        assertFalse(generalSuggestions.any { it.contains("total", ignoreCase = true) })
+
+        val placeholders = com.example.ui.assistant.placeholdersForSelectedFile("Example1.pdf")
+        assertTrue(placeholders.first().contains("Example1.pdf"))
     }
 }

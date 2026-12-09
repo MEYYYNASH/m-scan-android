@@ -221,3 +221,21 @@ interface SearchHistoryDao {
     @Query("DELETE FROM search_history")
     suspend fun clearAll()
 }
+
+@Dao
+interface ChatMessageDao {
+    @Query("SELECT * FROM chat_messages WHERE fileId = :fileId ORDER BY createdAt ASC, id ASC")
+    fun observeMessagesForFile(fileId: String): Flow<List<ChatMessageEntity>>
+
+    @Query("SELECT * FROM chat_messages WHERE fileId = :fileId ORDER BY createdAt ASC, id ASC")
+    suspend fun getMessagesForFile(fileId: String): List<ChatMessageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMessage(message: ChatMessageEntity): Long
+
+    @Query("DELETE FROM chat_messages WHERE fileId = :fileId")
+    suspend fun deleteMessagesForFile(fileId: String)
+
+    @Query("DELETE FROM chat_messages WHERE fileId IN (:fileIds)")
+    suspend fun deleteMessagesForFiles(fileIds: List<String>)
+}

@@ -31,16 +31,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -81,8 +78,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Redesigned AI Hub screen matching mscan-ai-chat-v2.html while preserving M-Scan's
- * Firebase AI Logic calls, Room document catalog, DataStore preferences, and navigation contract.
+ * AI Hub screen with fully isolated per-file conversations persisted in Room,
+ * per-file unsent drafts, background answering with pulsing/unread chip indicators,
+ * and adaptive Light/Dark + theme-colored UI.
  */
 @Composable
 fun AiAssistantScreen(
@@ -100,8 +98,7 @@ fun AiAssistantScreen(
 
     val activeDocs by viewModel.activeDocuments.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
-    val aiState by viewModel.aiState.collectAsStateWithLifecycle()
-    val uploadedState by viewModel.uploadedFileAiState.collectAsStateWithLifecycle()
+    val chatState by viewModel.fileChatState.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
 
     var activeTabName by rememberSaveable(initialTabKey) {
@@ -111,35 +108,68 @@ fun AiAssistantScreen(
         runCatching { AiHubTab.valueOf(activeTabName) }.getOrDefault(AiHubTab.DOCS)
     }
 
-    var selectedDocId by rememberSaveable(initialDocumentId) {
-        mutableStateOf(initialDocumentId)
-    }
-    LaunchedEffect(activeDocs, selectedDocId) {
-        if (selectedDocId == null && activeDocs.isNotEmpty()) {
-            selectedDocId = activeDocs.first().id
+    // Apply explicit navigation target document once when launched from a specific document
+    var appliedInitialDocId by rememberSaveable { mutableStateOf<Long?>(null) }
+    LaunchedEffect(initialDocumentId) {
+        if (initialDocumentId != null && appliedInitialDocId != initialDocumentId) {
+            appliedInitialDocId = initialDocumentId
+            viewModel.selectChatFile(ChatFileKey.forDocument(initialDocumentId))
         }
     }
-    val selectedDoc = remember(activeDocs, selectedDocId) {
-        activeDocs.firstOrNull { it.id == selectedDocId }
+
+    // Keep selected file valid across library updates, deletion, rotation, and re-entry
+    val activeFileId = remember(chatState.selectedFileId, chatState.uploadedPayloads, activeDocs) {
+        val current = chatState.selectedFileId
+        val isValidUploaded = current != null &&
+            (current in chatState.uploadedPayloads || current == chatState.analyzingUploadedFileId)
+        val isValidLibraryDoc = current != null &&
+            activeDocs.any { ChatFileKey.forDocument(it.id) == current }
+        when {
+            isValidUploaded || isValidLibraryDoc -> current
+            activeDocs.isNotEmpty() -> ChatFileKey.forDocument(activeDocs.first().id)
+            chatState.uploadedPayloads.isNotEmpty() -> chatState.uploadedPayloads.keys.first()
+            else -> null
+        }
     }
+
+    // Ensure Room history is loaded for the resolved active file
+    LaunchedEffect(activeFileId) {
+        if (activeFileId != null) {
+            viewModel.selectChatFile(activeFileId)
+        }
+    }
+
+    val selectedDoc = remember(activeDocs, activeFileId) {
+        val docId = ChatFileKey.parseDocumentId(activeFileId)
+        if (docId != null) activeDocs.firstOrNull { it.id == docId } else null
+    }
+    val selectedUploaded = remember(chatState.uploadedPayloads, activeFileId) {
+        if (activeFileId != null) chatState.uploadedPayloads[activeFileId] else null
+    }
+    val activeFileName = selectedUploaded?.fileName ?: selectedDoc?.name
+    val promptText = chatState.draftFor(activeFileId)
+    val isActiveFileBusy = chatState.isAnswering(activeFileId)
 
     val selectedModel = remember(prefs.aiModelId) { AiModelOption.fromStored(prefs.aiModelId) }
     val deepThinking = prefs.aiDeepThinking
 
-    var promptText by rememberSaveable { mutableStateOf("") }
     var modelMenuOpen by remember { mutableStateOf(false) }
     var isVoiceListening by remember { mutableStateOf(false) }
     var introPlayed by rememberSaveable { mutableStateOf(false) }
 
-    val isUsingUploaded = uploadedState.payload != null || uploadedState.isAnalyzing
-    val isBusy = if (isUsingUploaded) uploadedState.isAnswering else aiState.isAnswering
+    val fileSuggestions = remember(activeFileName) {
+        suggestionsForSelectedFile(activeFileName)
+    }
+    val filePlaceholders = remember(activeFileName) {
+        placeholdersForSelectedFile(activeFileName)
+    }
 
     // Close the model menu on system Back before popping the AI Hub screen
     BackHandler(enabled = modelMenuOpen) {
         modelMenuOpen = false
     }
 
-    // Inline speech dictation into the composer field
+    // Inline speech dictation into the active file's composer draft
     val recognizerHolder = remember { mutableStateOf<SpeechRecognizer?>(null) }
     DisposableEffect(Unit) {
         onDispose {
@@ -160,6 +190,7 @@ fun AiAssistantScreen(
             isVoiceListening = false
             return
         }
+        val dictationFileId = activeFileId
         stopDictation()
         val sr = SpeechRecognizer.createSpeechRecognizer(context)
         recognizerHolder.value = sr
@@ -177,12 +208,12 @@ fun AiAssistantScreen(
             }
             override fun onResults(results: Bundle?) {
                 val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (spoken.isNotBlank()) promptText = spoken
+                if (spoken.isNotBlank()) viewModel.updateChatDraft(dictationFileId, spoken)
                 stopDictation()
             }
             override fun onPartialResults(partialResults: Bundle?) {
                 val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (partial.isNotBlank()) promptText = partial
+                if (partial.isNotBlank()) viewModel.updateChatDraft(dictationFileId, partial)
             }
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
         })
@@ -213,11 +244,11 @@ fun AiAssistantScreen(
 
     fun sendCurrentPrompt() {
         val text = promptText.trim()
-        if (text.isEmpty() || isBusy) return
-        promptText = ""
+        val targetId = activeFileId ?: return
+        if (text.isEmpty() || isActiveFileBusy) return
         modelMenuOpen = false
-        if (isUsingUploaded) {
-            viewModel.askAboutUploadedFile(text)
+        if (ChatFileKey.isUploadedKey(targetId)) {
+            viewModel.askAboutUploadedFile(text, uploadedFileId = targetId)
         } else {
             viewModel.askAiAboutDocument(selectedDoc, text)
         }
@@ -339,8 +370,11 @@ fun AiAssistantScreen(
                         when (tab) {
                             AiHubTab.DOCS -> AiDocsPanel(
                                 viewModel = viewModel,
-                                selectedDoc = selectedDoc,
-                                onSelectDoc = { selectedDocId = it },
+                                activeFileId = activeFileId,
+                                onSelectFileId = { nextId ->
+                                    modelMenuOpen = false
+                                    viewModel.selectChatFile(nextId)
+                                },
                                 deepThinking = deepThinking,
                                 onOpenOcr = onOpenOcr,
                                 onOpenSettings = onOpenSettings
@@ -372,28 +406,34 @@ fun AiAssistantScreen(
                                 .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 12.dp)
                         ) {
                             SuggestionChips(
-                                visible = !isBusy,
-                                onSelectSuggestion = { promptText = it }
+                                visible = !isActiveFileBusy && activeFileId != null,
+                                suggestions = fileSuggestions,
+                                onSelectSuggestion = { suggestion ->
+                                    viewModel.updateChatDraft(activeFileId, suggestion)
+                                }
                             )
                             ChatComposer(
                                 value = promptText,
-                                onValueChange = { promptText = it },
+                                onValueChange = { updated ->
+                                    viewModel.updateChatDraft(activeFileId, updated)
+                                },
                                 selectedModel = selectedModel,
                                 modelMenuExpanded = modelMenuOpen,
                                 onToggleModelMenu = { modelMenuOpen = !modelMenuOpen },
                                 deepThinking = deepThinking,
                                 onToggleDeep = { viewModel.setAiDeepThinking(!deepThinking) },
-                                isBusy = isBusy,
+                                isBusy = isActiveFileBusy,
                                 isListening = isVoiceListening,
                                 onSend = ::sendCurrentPrompt,
-                                onVoiceClick = ::toggleVoiceInput
+                                onVoiceClick = ::toggleVoiceInput,
+                                placeholders = filePlaceholders
                             )
                         }
                     }
                 }
             }
 
-            // Dismiss scrim + upward-anchored dark model picker popover
+            // Dismiss scrim + upward-anchored model picker popover
             if (modelMenuOpen) {
                 Box(
                     modifier = Modifier

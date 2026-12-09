@@ -202,4 +202,45 @@ object AiHubIcons {
             }
         }.build()
     }
+
+    val MoreVert: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "ai_more_vert",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 7.5f)
+                arcTo(1.5f, 1.5f, 0f, true, true, 12f, 4.5f)
+                arcTo(1.5f, 1.5f, 0f, true, true, 12f, 7.5f)
+                close()
+                moveTo(12f, 13.5f)
+                arcTo(1.5f, 1.5f, 0f, true, true, 12f, 10.5f)
+                arcTo(1.5f, 1.5f, 0f, true, true, 12f, 13.5f)
+                close()
+                moveTo(12f, 19.5f)
+                arcTo(1.5f, 1.5f, 0f, true, true, 12f, 16.5f)
+                arcTo(1.5f, 1.5f, 0f, true, true, 12f, 19.5f)
+                close()
+            }
+        }.build()
+    }
+
+    val Trash: ImageVector by lazy {
+        strokeIcon("ai_trash") {
+            path(stroke = stroke, strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(3f, 6f); lineTo(21f, 6f)
+                moveTo(8f, 6f); lineTo(8f, 4f); lineTo(16f, 4f); lineTo(16f, 6f)
+                moveTo(19f, 6f); lineTo(18f, 20f)
+                curveTo(17.95f, 20.6f, 17.45f, 21f, 16.85f, 21f)
+                lineTo(7.15f, 21f)
+                curveTo(6.55f, 21f, 6.05f, 20.6f, 6f, 20f)
+                lineTo(5f, 6f)
+                moveTo(10f, 11f); lineTo(10f, 17f)
+                moveTo(14f, 11f); lineTo(14f, 17f)
+            }
+        }
+    }
 }

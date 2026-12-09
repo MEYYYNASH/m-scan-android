@@ -21,7 +21,8 @@ data class UploadedDocumentPayload(
     val mimeType: String,
     val sizeBytes: Long,
     val nativeInlineBytes: ByteArray? = null,
-    val extractedOfficeText: String? = null
+    val extractedOfficeText: String? = null,
+    val sourceUri: String = ""
 ) {
     val fileExtension: String
         get() = fileName.substringAfterLast('.', "").lowercase()
@@ -78,7 +79,8 @@ object OfficeFileExtractor {
                         fileName = displayName,
                         mimeType = "application/pdf",
                         sizeBytes = bytes.size.toLong(),
-                        nativeInlineBytes = bytes
+                        nativeInlineBytes = bytes,
+                        sourceUri = uri.toString()
                     )
                 }
                 resolvedMime.startsWith("image/") || ext in setOf("jpg", "jpeg", "png", "webp") -> {
@@ -92,7 +94,8 @@ object OfficeFileExtractor {
                         fileName = displayName,
                         mimeType = safeMime,
                         sizeBytes = bytes.size.toLong(),
-                        nativeInlineBytes = bytes
+                        nativeInlineBytes = bytes,
+                        sourceUri = uri.toString()
                     )
                 }
                 ext == "docx" || resolvedMime.contains("wordprocessingml") -> {
@@ -106,7 +109,8 @@ object OfficeFileExtractor {
                         fileName = displayName,
                         mimeType = resolvedMime,
                         sizeBytes = bytes.size.toLong(),
-                        extractedOfficeText = text.take(MAX_EXTRACTED_CHARS)
+                        extractedOfficeText = text.take(MAX_EXTRACTED_CHARS),
+                        sourceUri = uri.toString()
                     )
                 }
                 ext == "xlsx" || resolvedMime.contains("spreadsheetml") -> {
@@ -120,7 +124,8 @@ object OfficeFileExtractor {
                         fileName = displayName,
                         mimeType = resolvedMime,
                         sizeBytes = bytes.size.toLong(),
-                        extractedOfficeText = text.take(MAX_EXTRACTED_CHARS)
+                        extractedOfficeText = text.take(MAX_EXTRACTED_CHARS),
+                        sourceUri = uri.toString()
                     )
                 }
                 ext == "pptx" || resolvedMime.contains("presentationml") -> {
@@ -134,7 +139,8 @@ object OfficeFileExtractor {
                         fileName = displayName,
                         mimeType = resolvedMime,
                         sizeBytes = bytes.size.toLong(),
-                        extractedOfficeText = text.take(MAX_EXTRACTED_CHARS)
+                        extractedOfficeText = text.take(MAX_EXTRACTED_CHARS),
+                        sourceUri = uri.toString()
                     )
                 }
                 ext in setOf("txt", "md", "csv", "json", "xml") || resolvedMime.startsWith("text/") -> {
@@ -147,7 +153,8 @@ object OfficeFileExtractor {
                         fileName = displayName,
                         mimeType = resolvedMime.ifBlank { "text/plain" },
                         sizeBytes = bytes.size.toLong(),
-                        extractedOfficeText = text.take(MAX_EXTRACTED_CHARS)
+                        extractedOfficeText = text.take(MAX_EXTRACTED_CHARS),
+                        sourceUri = uri.toString()
                     )
                 }
                 else -> {
