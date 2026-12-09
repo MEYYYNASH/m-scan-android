@@ -37,7 +37,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -64,10 +63,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
@@ -235,30 +236,30 @@ fun ChatComposer(
         label = "composer_deep_aura"
     )
 
-    // Smoothly morphing multi-hue palette for busy/thinking state (harmonized with active theme accent)
-    val busyPalette = remember(deepThinking, colors.teal, colors.ringColor1, colors.deepRing1) {
+    // Harmonious analogous aurora palette for busy/thinking state (no muddy clashing hues)
+    val busyPalette = remember(deepThinking, colors.teal) {
         if (deepThinking) {
             listOf(
                 Color(0xFFF59E0B), // Radiant Gold
                 Color(0xFFFF6B1A), // Solar Amber
-                Color(0xFFF43F5E), // Luminous Rose
-                Color(0xFF6366F1), // Electric Indigo
-                Color(0xFFFDE047)  // Warm Champagne
+                Color(0xFFEC4899), // Luminous Rose
+                Color(0xFF8B5CF6), // Electric Violet
+                Color(0xFFFBBF24)  // Warm Champagne
             )
         } else {
             listOf(
-                colors.teal,       // Active theme accent
-                Color(0xFFFF7E5F), // Coral Peach
-                Color(0xFFEC4899), // Vivid Rose
-                Color(0xFF8B5CF6), // Soft Violet
-                Color(0xFF14B8A6)  // Luminous Teal
+                Color(0xFFCC4A0A), // Signature Ember Orange
+                Color(0xFFFF6B35), // Luminous Coral
+                Color(0xFFF43F5E), // Warm Rose
+                Color(0xFFF59E0B), // Sunset Amber
+                Color(0xFFFB923C)  // Soft Apricot Glow
             )
         }
     }
     val effectiveCycle = if (reducedMotion) 0f else colorCyclePhase
     val liveBusyPrimary = sampleCyclicColor(busyPalette, effectiveCycle)
-    val liveBusySecondary = sampleCyclicColor(busyPalette, (effectiveCycle + 0.33f) % 1f)
-    val liveBusyTertiary = sampleCyclicColor(busyPalette, (effectiveCycle + 0.66f) % 1f)
+    val liveBusySecondary = sampleCyclicColor(busyPalette, (effectiveCycle + 0.18f) % 1f)
+    val liveBusyTertiary = sampleCyclicColor(busyPalette, (effectiveCycle + 0.36f) % 1f)
 
     val ringAlpha by animateFloatAsState(
         targetValue = if (isBusy) 1f else 0f,
@@ -558,107 +559,115 @@ private fun ComposerBusyStatusHint(
     tertiaryColor: Color,
     deepThinking: Boolean
 ) {
+    val colors = LocalAiHubColors.current
     val reducedMotion = LocalReducedMotion.current
+    val sparklePath = remember { Path() }
     val infinite = rememberInfiniteTransition(label = "composer_busy_hint")
-    val orbScale by infinite.animateFloat(
-        initialValue = 0.80f,
-        targetValue = 1.22f,
+    val starPulse by infinite.animateFloat(
+        initialValue = 0.86f,
+        targetValue = 1.12f,
         animationSpec = infiniteRepeatable(
-            animation = tween(if (deepThinking) 560 else 720, easing = FastOutSlowInEasing),
+            animation = tween(if (deepThinking) 700 else 950, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "busy_orb_scale"
+        label = "busy_star_pulse"
     )
-    val rippleProgress by infinite.animateFloat(
+    val starRotation by infinite.animateFloat(
         initialValue = 0f,
-        targetValue = 1f,
+        targetValue = 180f,
         animationSpec = infiniteRepeatable(
-            animation = tween(if (deepThinking) 1050 else 1350, easing = FastOutSlowInEasing),
+            animation = tween(if (deepThinking) 2200 else 3200, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "busy_orb_ripple"
+        label = "busy_star_rotation"
     )
-    val arcAngle by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
+    val glowBreath by infinite.animateFloat(
+        initialValue = 0.22f,
+        targetValue = 0.52f,
         animationSpec = infiniteRepeatable(
-            animation = tween(if (deepThinking) 1100 else 1600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
+            animation = tween(if (deepThinking) 700 else 950, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
         ),
-        label = "busy_orb_arc"
-    )
-    val wavePhase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI.toFloat()),
-        animationSpec = infiniteRepeatable(
-            animation = tween(if (deepThinking) 850 else 1150, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "busy_wave_phase"
+        label = "busy_star_glow"
     )
     val shimmerX by infinite.animateFloat(
-        initialValue = -180f,
-        targetValue = 540f,
+        initialValue = -160f,
+        targetValue = 520f,
         animationSpec = infiniteRepeatable(
-            animation = tween(if (deepThinking) 1100 else 1450, easing = LinearEasing),
+            animation = tween(if (deepThinking) 1250 else 1650, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "busy_text_shimmer"
     )
 
+    val specularHighlight = if (colors.isDark) Color(0xFFFFF5E4) else Color(0xFFFFF8EE)
+    val baseInk = lerp(colors.composerText, primaryColor, 0.58f)
     val textBrush = if (reducedMotion) {
-        Brush.linearGradient(listOf(primaryColor, secondaryColor))
+        Brush.linearGradient(listOf(baseInk, primaryColor))
     } else {
         Brush.linearGradient(
-            colors = listOf(primaryColor, secondaryColor, tertiaryColor, primaryColor),
+            colors = listOf(
+                baseInk,
+                primaryColor,
+                specularHighlight,
+                secondaryColor,
+                baseInk
+            ),
             start = Offset(shimmerX, 0f),
-            end = Offset(shimmerX + 210f, 0f)
+            end = Offset(shimmerX + 185f, 0f)
         )
     }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
         modifier = Modifier.testTag("ai_composer_busy_status")
     ) {
-        // Multi-ring pulsing AI core orb with expanding sonar ripple + orbiting arc
-        Canvas(modifier = Modifier.size(22.dp)) {
-            val coreBase = size.minDimension * 0.25f
-            if (!reducedMotion) {
-                // Expanding sonar ripple
-                val rippleR = coreBase + rippleProgress * (size.minDimension * 0.34f)
-                drawCircle(
-                    color = primaryColor.copy(alpha = (1f - rippleProgress) * 0.55f),
-                    radius = rippleR,
-                    center = center,
-                    style = Stroke(width = 1.6.dp.toPx())
-                )
-                // Orbiting gradient arc
-                val arcInset = 2.dp.toPx()
-                drawArc(
-                    brush = Brush.linearGradient(listOf(primaryColor, secondaryColor)),
-                    startAngle = arcAngle,
-                    sweepAngle = 140f,
-                    useCenter = false,
-                    topLeft = Offset(arcInset, arcInset),
-                    size = Size(size.width - arcInset * 2f, size.height - arcInset * 2f),
-                    style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
-                )
-            }
-            // Breathing radial-gradient core
-            val coreRadius = coreBase * (if (reducedMotion) 1f else orbScale)
+        // Sleek luminous 4-point AI sparkle star with soft breathing aurora halo
+        Canvas(modifier = Modifier.size(20.dp)) {
+            val scale = if (reducedMotion) 1f else starPulse
+            val glowAlpha = if (reducedMotion) 0.30f else glowBreath
+            val half = size.minDimension * 0.5f
+
+            // Soft ambient aurora halo behind sparkle
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(tertiaryColor, secondaryColor, primaryColor),
+                    colors = listOf(
+                        secondaryColor.copy(alpha = glowAlpha),
+                        primaryColor.copy(alpha = glowAlpha * 0.35f),
+                        Color.Transparent
+                    ),
                     center = center,
-                    radius = coreRadius * 1.25f
+                    radius = half * 1.15f
                 ),
-                radius = coreRadius,
+                radius = half * 1.15f,
                 center = center
             )
+
+            // Smooth 4-point Gemini-style curved star
+            val r = half * 0.84f * scale
+            val inner = r * 0.22f
+            sparklePath.reset()
+            sparklePath.moveTo(center.x, center.y - r)
+            sparklePath.quadraticTo(center.x + inner, center.y - inner, center.x + r, center.y)
+            sparklePath.quadraticTo(center.x + inner, center.y + inner, center.x, center.y + r)
+            sparklePath.quadraticTo(center.x - inner, center.y + inner, center.x - r, center.y)
+            sparklePath.quadraticTo(center.x - inner, center.y - inner, center.x, center.y - r)
+            sparklePath.close()
+
+            rotate(degrees = if (reducedMotion) 0f else starRotation, pivot = center) {
+                drawPath(
+                    path = sparklePath,
+                    brush = Brush.linearGradient(
+                        colors = listOf(primaryColor, secondaryColor, tertiaryColor),
+                        start = Offset(center.x - r, center.y - r),
+                        end = Offset(center.x + r, center.y + r)
+                    )
+                )
+            }
         }
 
-        // Smoothly crossfading shimmering status label
+        // Clean crossfading shimmering status text — no bulky equalizer bars
         AnimatedContent(
             targetState = statusText,
             transitionSpec = {
@@ -669,48 +678,17 @@ private fun ComposerBusyStatusHint(
                         .togetherWith(fadeOut(tween(180)) + slideOutVertically(tween(200)) { -it / 3 })
                 }
             },
-            label = "busy_status_phase_swap",
-            modifier = Modifier.weight(1f, fill = false)
+            label = "busy_status_phase_swap"
         ) { phaseLabel ->
             Text(
                 text = phaseLabel,
                 style = AiHubType.composer.copy(
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     brush = textBrush
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-        }
-
-        // 3-bar mini thinking wave micro-interaction
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            for (barIndex in 0 until 3) {
-                val factor = if (reducedMotion) {
-                    0.55f
-                } else {
-                    (0.5f + 0.5f * sin(wavePhase + barIndex * 1.05f)).coerceIn(0.15f, 1f)
-                }
-                val barColor = when (barIndex) {
-                    0 -> primaryColor
-                    1 -> secondaryColor
-                    else -> tertiaryColor
-                }
-                Box(
-                    modifier = Modifier
-                        .width(3.dp)
-                        .height(14.dp)
-                        .graphicsLayer {
-                            scaleY = 0.35f + 0.65f * factor
-                            alpha = 0.6f + 0.4f * factor
-                        }
-                        .clip(CircleShape)
-                        .background(barColor)
-                )
-            }
         }
     }
 }
