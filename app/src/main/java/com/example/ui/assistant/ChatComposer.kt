@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -68,6 +69,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -176,7 +178,7 @@ fun ChatComposer(
         label = "composer_ph_y"
     )
 
-    // Continuous animations for busy rotating gradient border, light sweep, and Deep aura pulse
+    // Continuous animations for busy dynamic color cycling, rotating gradient border, shimmer sweep, and Deep aura
     val infiniteTransition = rememberInfiniteTransition(label = "composer_infinite")
     val normalRingAngle by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -196,11 +198,29 @@ fun ChatComposer(
         ),
         label = "composer_ring_deep"
     )
-    val lightSweepProgress by infiniteTransition.animateFloat(
-        initialValue = -0.5f,
-        targetValue = 1.5f,
+    val colorCyclePhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (deepThinking) 1700 else 2300, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = if (deepThinking) 2600 else 4200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "composer_color_cycle"
+    )
+    val busyBreath by infiniteTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (deepThinking) 900 else 1300, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "composer_busy_breath"
+    )
+    val lightSweepProgress by infiniteTransition.animateFloat(
+        initialValue = -0.55f,
+        targetValue = 1.55f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (deepThinking) 1550 else 2100, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "composer_light_sweep"
@@ -214,6 +234,31 @@ fun ChatComposer(
         ),
         label = "composer_deep_aura"
     )
+
+    // Smoothly morphing multi-hue palette for busy/thinking state (harmonized with active theme accent)
+    val busyPalette = remember(deepThinking, colors.teal, colors.ringColor1, colors.deepRing1) {
+        if (deepThinking) {
+            listOf(
+                Color(0xFFF59E0B), // Radiant Gold
+                Color(0xFFFF6B1A), // Solar Amber
+                Color(0xFFF43F5E), // Luminous Rose
+                Color(0xFF6366F1), // Electric Indigo
+                Color(0xFFFDE047)  // Warm Champagne
+            )
+        } else {
+            listOf(
+                colors.teal,       // Active theme accent
+                Color(0xFFFF7E5F), // Coral Peach
+                Color(0xFFEC4899), // Vivid Rose
+                Color(0xFF8B5CF6), // Soft Violet
+                Color(0xFF14B8A6)  // Luminous Teal
+            )
+        }
+    }
+    val effectiveCycle = if (reducedMotion) 0f else colorCyclePhase
+    val liveBusyPrimary = sampleCyclicColor(busyPalette, effectiveCycle)
+    val liveBusySecondary = sampleCyclicColor(busyPalette, (effectiveCycle + 0.33f) % 1f)
+    val liveBusyTertiary = sampleCyclicColor(busyPalette, (effectiveCycle + 0.66f) % 1f)
 
     val ringAlpha by animateFloatAsState(
         targetValue = if (isBusy) 1f else 0f,
@@ -286,24 +331,31 @@ fun ChatComposer(
                     )
                 }
 
-                // Rotating gradient border while busy (orange/peach/rose; gold & faster in Deep mode)
+                // Dynamic color-cycling outer breathing halo + rotating sweep-gradient border while busy
                 if (ringAlpha > 0.01f) {
-                    val ringStroke = 2.8.dp.toPx()
+                    val breath = if (reducedMotion) 0.6f else busyBreath
+                    val haloStroke = (5.5f + 3.5f * breath).dp.toPx()
+                    drawRoundRect(
+                        color = liveBusyPrimary.copy(alpha = 0.20f * ringAlpha * breath),
+                        topLeft = Offset(-haloStroke / 2f, -haloStroke / 2f),
+                        size = Size(size.width + haloStroke, size.height + haloStroke),
+                        cornerRadius = CornerRadius(radiusPx + haloStroke / 2f),
+                        style = Stroke(width = haloStroke)
+                    )
+
+                    val ringStroke = 2.9.dp.toPx()
                     val halfStroke = ringStroke / 2f
                     val outerRadius = radiusPx + halfStroke
-                    val c1 = if (deepThinking) colors.deepRing1 else colors.ringColor1
-                    val c2 = if (deepThinking) colors.deepRing2 else colors.ringColor2
-                    val c3 = if (deepThinking) colors.deepRing3 else colors.ringColor3
                     val activeAngle = if (deepThinking) deepRingAngle else normalRingAngle
 
                     val sweepShader = SweepGradient(
                         center.x,
                         center.y,
                         intArrayOf(
-                            c1.copy(alpha = ringAlpha).toArgb(),
-                            c2.copy(alpha = ringAlpha).toArgb(),
-                            c3.copy(alpha = ringAlpha).toArgb(),
-                            c1.copy(alpha = ringAlpha).toArgb()
+                            liveBusyPrimary.copy(alpha = ringAlpha).toArgb(),
+                            liveBusySecondary.copy(alpha = ringAlpha).toArgb(),
+                            liveBusyTertiary.copy(alpha = ringAlpha).toArgb(),
+                            liveBusyPrimary.copy(alpha = ringAlpha).toArgb()
                         ),
                         null
                     )
@@ -328,16 +380,18 @@ fun ChatComposer(
             .then(glassModifier)
             .drawWithContent {
                 drawContent()
-                // Diagonal light sweep travelling gently across the glass surface while busy
+                // Dual-layer dynamic color-cycling prism shimmer sweep across the glass card while busy
                 if (isBusy && !reducedMotion) {
-                    val sweepWidth = size.width * 0.48f
+                    val sweepWidth = size.width * 0.54f
                     val startX = lightSweepProgress * size.width - sweepWidth * 0.5f
-                    val sweepTint = if (deepThinking) colors.deepRing3 else colors.ringColor2
+                    val alphaPeak = if (colors.isDark) 0.16f else 0.24f
                     drawRect(
                         brush = Brush.linearGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                sweepTint.copy(alpha = if (colors.isDark) 0.14f else 0.22f),
+                                liveBusyPrimary.copy(alpha = alphaPeak * 0.65f),
+                                liveBusySecondary.copy(alpha = alphaPeak),
+                                liveBusyTertiary.copy(alpha = alphaPeak * 0.55f),
                                 Color.Transparent
                             ),
                             start = Offset(startX, 0f),
@@ -362,6 +416,9 @@ fun ChatComposer(
                 if (isBusy && value.isEmpty()) {
                     ComposerBusyStatusHint(
                         statusText = busyStatusText,
+                        primaryColor = liveBusyPrimary,
+                        secondaryColor = liveBusySecondary,
+                        tertiaryColor = liveBusyTertiary,
                         deepThinking = deepThinking
                     )
                 } else if (value.isEmpty() || placeholderAlpha > 0.01f) {
@@ -385,7 +442,7 @@ fun ChatComposer(
                     value = value,
                     onValueChange = onValueChange,
                     textStyle = AiHubType.composer.copy(color = colors.composerText),
-                    cursorBrush = SolidColor(colors.composerSendActive),
+                    cursorBrush = SolidColor(if (isBusy) liveBusyPrimary else colors.composerSendActive),
                     minLines = 1,
                     maxLines = 5,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -410,34 +467,61 @@ fun ChatComposer(
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
+            // Live color-cycling hairline shimmer bar if the user is typing a follow-up while Gemini is busy
+            if (isBusy && value.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    liveBusyPrimary.copy(alpha = 0.25f),
+                                    liveBusySecondary,
+                                    liveBusyTertiary,
+                                    liveBusyPrimary.copy(alpha = 0.25f)
+                                )
+                            )
+                        )
+                )
+                Spacer(Modifier.height(6.dp))
+            } else {
+                Spacer(Modifier.height(12.dp))
+            }
 
-            // Bottom control bar: Animated Model pill, Spark-Bursting Deep toggle, Morphing Mic/Send/Stop orb
+            // Bottom control bar: left group (Model + Deep) and right-pinned Mic/Send/Stop orb
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Model picker pill with flipping chevron & sliding model name swap
-                AnimatedModelPill(
-                    selectedModel = selectedModel,
-                    expanded = modelMenuExpanded,
-                    onClick = onToggleModelMenu,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Model picker pill with flipping chevron & sliding model name swap
+                    AnimatedModelPill(
+                        selectedModel = selectedModel,
+                        expanded = modelMenuExpanded,
+                        onClick = onToggleModelMenu,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
 
-                // Deep toggle pill with pop, expanding ring, 16 sparks, spinning icon, and moving orange shine
-                AnimatedDeepTogglePill(
-                    active = deepThinking,
-                    onToggle = onToggleDeep
-                )
+                    // Deep toggle pill with pop, expanding ring, 16 sparks, spinning icon, and moving orange shine
+                    AnimatedDeepTogglePill(
+                        active = deepThinking,
+                        onToggle = onToggleDeep
+                    )
+                }
 
-                Spacer(Modifier.weight(0.001f))
-
-                // 52dp Morphing Mic / Send / Stop circular button
+                // 52dp Morphing Mic / Send / Stop circular button pinned cleanly to the right edge
                 ComposerActionOrb(
                     hasText = hasText,
                     isBusy = isBusy,
+                    busyRingColor = liveBusyPrimary,
                     isListening = isListening,
                     onClick = {
                         when {
@@ -452,42 +536,83 @@ fun ChatComposer(
     }
 }
 
+/**
+ * Smoothly interpolates along a closed cyclic palette of colors for phase in [0f, 1f).
+ */
+internal fun sampleCyclicColor(palette: List<Color>, phase: Float): Color {
+    if (palette.isEmpty()) return Color(0xFFCC4A0A)
+    if (palette.size == 1) return palette.first()
+    val wrapped = ((phase % 1f) + 1f) % 1f
+    val scaled = wrapped * palette.size
+    val idx0 = scaled.toInt() % palette.size
+    val idx1 = (idx0 + 1) % palette.size
+    val fraction = scaled - scaled.toInt()
+    return lerp(palette[idx0], palette[idx1], fraction)
+}
+
 @Composable
 private fun ComposerBusyStatusHint(
     statusText: String,
+    primaryColor: Color,
+    secondaryColor: Color,
+    tertiaryColor: Color,
     deepThinking: Boolean
 ) {
-    val colors = LocalAiHubColors.current
     val reducedMotion = LocalReducedMotion.current
     val infinite = rememberInfiniteTransition(label = "composer_busy_hint")
     val orbScale by infinite.animateFloat(
-        initialValue = 0.82f,
-        targetValue = 1.18f,
+        initialValue = 0.80f,
+        targetValue = 1.22f,
         animationSpec = infiniteRepeatable(
-            animation = tween(680, easing = FastOutSlowInEasing),
+            animation = tween(if (deepThinking) 560 else 720, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "busy_orb_scale"
     )
+    val rippleProgress by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (deepThinking) 1050 else 1350, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "busy_orb_ripple"
+    )
+    val arcAngle by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (deepThinking) 1100 else 1600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "busy_orb_arc"
+    )
+    val wavePhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI.toFloat()),
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (deepThinking) 850 else 1150, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "busy_wave_phase"
+    )
     val shimmerX by infinite.animateFloat(
         initialValue = -180f,
-        targetValue = 520f,
+        targetValue = 540f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = LinearEasing),
+            animation = tween(if (deepThinking) 1100 else 1450, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "busy_text_shimmer"
     )
 
-    val accentStart = if (deepThinking) colors.deepRing1 else colors.ringColor1
-    val accentPeak = if (deepThinking) colors.deepRing3 else Color(0xFFFF9B66)
     val textBrush = if (reducedMotion) {
-        Brush.linearGradient(listOf(accentStart, accentStart))
+        Brush.linearGradient(listOf(primaryColor, secondaryColor))
     } else {
         Brush.linearGradient(
-            colors = listOf(accentStart, accentPeak, accentStart),
+            colors = listOf(primaryColor, secondaryColor, tertiaryColor, primaryColor),
             start = Offset(shimmerX, 0f),
-            end = Offset(shimmerX + 180f, 0f)
+            end = Offset(shimmerX + 210f, 0f)
         )
     }
 
@@ -496,31 +621,97 @@ private fun ComposerBusyStatusHint(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.testTag("ai_composer_busy_status")
     ) {
-        // Pulsing warm orb
-        Box(
-            modifier = Modifier
-                .size(12.dp)
-                .graphicsLayer {
-                    val s = if (reducedMotion) 1f else orbScale
-                    scaleX = s
-                    scaleY = s
-                }
-                .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(accentPeak, accentStart)
-                    )
+        // Multi-ring pulsing AI core orb with expanding sonar ripple + orbiting arc
+        Canvas(modifier = Modifier.size(22.dp)) {
+            val coreBase = size.minDimension * 0.25f
+            if (!reducedMotion) {
+                // Expanding sonar ripple
+                val rippleR = coreBase + rippleProgress * (size.minDimension * 0.34f)
+                drawCircle(
+                    color = primaryColor.copy(alpha = (1f - rippleProgress) * 0.55f),
+                    radius = rippleR,
+                    center = center,
+                    style = Stroke(width = 1.6.dp.toPx())
                 )
-        )
-        Text(
-            text = statusText,
-            style = AiHubType.composer.copy(
-                fontWeight = FontWeight.SemiBold,
-                brush = textBrush
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+                // Orbiting gradient arc
+                val arcInset = 2.dp.toPx()
+                drawArc(
+                    brush = Brush.linearGradient(listOf(primaryColor, secondaryColor)),
+                    startAngle = arcAngle,
+                    sweepAngle = 140f,
+                    useCenter = false,
+                    topLeft = Offset(arcInset, arcInset),
+                    size = Size(size.width - arcInset * 2f, size.height - arcInset * 2f),
+                    style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+            // Breathing radial-gradient core
+            val coreRadius = coreBase * (if (reducedMotion) 1f else orbScale)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(tertiaryColor, secondaryColor, primaryColor),
+                    center = center,
+                    radius = coreRadius * 1.25f
+                ),
+                radius = coreRadius,
+                center = center
+            )
+        }
+
+        // Smoothly crossfading shimmering status label
+        AnimatedContent(
+            targetState = statusText,
+            transitionSpec = {
+                if (reducedMotion) {
+                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                } else {
+                    (fadeIn(tween(240)) + slideInVertically(tween(260)) { it / 3 })
+                        .togetherWith(fadeOut(tween(180)) + slideOutVertically(tween(200)) { -it / 3 })
+                }
+            },
+            label = "busy_status_phase_swap",
+            modifier = Modifier.weight(1f, fill = false)
+        ) { phaseLabel ->
+            Text(
+                text = phaseLabel,
+                style = AiHubType.composer.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    brush = textBrush
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // 3-bar mini thinking wave micro-interaction
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            for (barIndex in 0 until 3) {
+                val factor = if (reducedMotion) {
+                    0.55f
+                } else {
+                    (0.5f + 0.5f * sin(wavePhase + barIndex * 1.05f)).coerceIn(0.15f, 1f)
+                }
+                val barColor = when (barIndex) {
+                    0 -> primaryColor
+                    1 -> secondaryColor
+                    else -> tertiaryColor
+                }
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(14.dp)
+                        .graphicsLayer {
+                            scaleY = 0.35f + 0.65f * factor
+                            alpha = 0.6f + 0.4f * factor
+                        }
+                        .clip(CircleShape)
+                        .background(barColor)
+                )
+            }
+        }
     }
 }
 
@@ -846,6 +1037,7 @@ private fun AnimatedDeepTogglePill(
 private fun ComposerActionOrb(
     hasText: Boolean,
     isBusy: Boolean,
+    busyRingColor: Color,
     isListening: Boolean,
     onClick: () -> Unit
 ) {
@@ -902,6 +1094,15 @@ private fun ComposerActionOrb(
         ),
         label = "listening_ring"
     )
+    val stopPulse by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1250, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "stop_busy_ring"
+    )
 
     val actionLabel = when {
         isBusy -> "Stop generating answer"
@@ -920,6 +1121,14 @@ private fun ComposerActionOrb(
                         color = AiComposerListening.copy(alpha = (1f - listeningWave) * 0.55f),
                         radius = radius,
                         center = center
+                    )
+                } else if (isBusy && !reducedMotion) {
+                    val radius = (size.minDimension / 2f) + stopPulse * 10.dp.toPx()
+                    drawCircle(
+                        color = busyRingColor.copy(alpha = (1f - stopPulse) * 0.55f),
+                        radius = radius,
+                        center = center,
+                        style = Stroke(width = 2.dp.toPx())
                     )
                 }
             }
