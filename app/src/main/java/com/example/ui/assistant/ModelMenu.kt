@@ -71,6 +71,7 @@ fun ModelMenu(
     expanded: Boolean,
     selectedModel: AiModelOption,
     onSelectModel: (AiModelOption) -> Unit,
+    coolingDownIds: Set<String> = emptySet(),
     hazeState: HazeState? = null,
     modifier: Modifier = Modifier
 ) {
@@ -160,6 +161,7 @@ fun ModelMenu(
                     index = index,
                     menuOpen = expanded,
                     isSelected = option == selectedModel,
+                    isCoolingDown = option.id.lowercase() in coolingDownIds,
                     onClick = { onSelectModel(option) }
                 )
             }
@@ -173,6 +175,7 @@ private fun ModelMenuRow(
     index: Int,
     menuOpen: Boolean,
     isSelected: Boolean,
+    isCoolingDown: Boolean,
     onClick: () -> Unit
 ) {
     val colors = LocalAiHubColors.current
@@ -282,9 +285,9 @@ private fun ModelMenuRow(
                 }
             }
             Text(
-                text = option.subtitle,
+                text = if (isCoolingDown) "Temporarily busy · auto-failover active" else option.subtitle,
                 style = AiHubType.menuSub,
-                color = colors.composerMenuSub
+                color = if (isCoolingDown) colors.tealD else colors.composerMenuSub
             )
         }
         Spacer(Modifier.width(10.dp))

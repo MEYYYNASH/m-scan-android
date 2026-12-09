@@ -372,4 +372,40 @@ class PdfAndAiUnitTest {
         assertEquals("doc:2", summary.fileId)
         assertEquals(4, summary.messageCount)
     }
+
+    @Test
+    fun `AiModelHealthTracker deprioritizes cooling-down models and extracts compact question-focused excerpts`() {
+        val tracker = com.example.core.ai.AiModelHealthTracker
+        tracker.clearAll()
+        val t0 = 1_000_000L
+
+        tracker.recordFailure("gemini-4-hydrogen", com.example.core.ai.AiModelHealthTracker.FailureKind.QUOTA_EXHAUSTED, nowMs = t0)
+        assertTrue(tracker.isCoolingDown("gemini-4-hydrogen", nowMs = t0 + 5_000L))
+        assertFalse(tracker.isCoolingDown("gemini-3.8-flash", nowMs = t0 + 5_000L))
+
+        val ordered = tracker.prioritizeHealthy(
+            listOf("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"),
+            nowMs = t0 + 5_000L
+        )
+        assertEquals(listOf("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-hydrogen"), ordered)
+
+        // Cooldown expires cleanly after 120s
+        assertFalse(tracker.isCoolingDown("gemini-4-hydrogen", nowMs = t0 + 130_000L))
+
+        assertEquals("Gemini 2.5 Flash", tracker.formatModelDisplayName("models/gemini-2.5-flash"))
+        assertEquals("Gemini 3.8 Flash", tracker.formatModelDisplayName("gemini-3.8-flash"))
+
+        val hugeDoc = buildString {
+            appendLine("ACME INVOICE #INV-8821")
+            appendLine("Issued: 01 Dec 2026")
+            repeat(200) { idx -> appendLine("Filler clause paragraph $idx with unrelated legal wording.") }
+            appendLine("Grand Total Amount Due: $1,450.00 USD")
+            repeat(100) { idx -> appendLine("Appendix note $idx without relevant figures.") }
+        }
+        val compact = tracker.buildSmartTrimmedExcerpt(hugeDoc, "What is the grand total amount due?", maxChars = 600)
+        assertTrue(compact.length <= 600)
+        assertTrue(compact.contains("ACME INVOICE #INV-8821"))
+        assertTrue(compact.contains("$1,450.00"))
+        tracker.clearAll()
+    }
 }

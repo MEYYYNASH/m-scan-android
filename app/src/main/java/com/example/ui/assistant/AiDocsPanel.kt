@@ -623,12 +623,14 @@ fun FocusedFileChatThread(
     messages: List<AiChatMessage>,
     streamingAnswer: String,
     isAnswering: Boolean,
+    liveStatusText: String? = null,
     isAnalyzingUpload: Boolean,
     uploadError: String?,
     deepThinking: Boolean,
     onSaveNote: (String, String) -> Unit,
     onOpenOcr: (Long) -> Unit,
     onOpenSettings: () -> Unit,
+    onRetryPrompt: (String) -> Unit = {},
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
     modifier: Modifier = Modifier
@@ -733,15 +735,29 @@ fun FocusedFileChatThread(
 
         // Only THIS file's messages
         items(messages, key = { "${fileId}_${it.id}" }) { msg ->
+            val badgeLabel = remember(msg.modelName, msg.isUser) {
+                if (msg.isUser || msg.modelName.isBlank()) {
+                    null
+                } else if (msg.modelName.contains("(auto)", ignoreCase = true) ||
+                    msg.modelName.contains("Offline", ignoreCase = true)
+                ) {
+                    msg.modelName
+                } else {
+                    null
+                }
+            }
             MessageBubble(
                 text = msg.text,
                 isUser = msg.isUser,
                 animateEntrance = !msg.isFromHistory,
                 showActions = !msg.isUser && !msg.isError,
                 showSettingsAction = msg.showSettingsAction,
+                showRetryAction = !msg.isUser && !msg.retryPrompt.isNullOrBlank() && !isAnswering,
+                modelBadge = badgeLabel,
                 onCopy = { clipboard.setText(AnnotatedString(msg.text)) },
                 onSaveNote = { onSaveNote(targetName, msg.text) },
-                onOpenSettings = onOpenSettings
+                onOpenSettings = onOpenSettings,
+                onRetry = { msg.retryPrompt?.let(onRetryPrompt) }
             )
         }
 
@@ -751,7 +767,8 @@ fun FocusedFileChatThread(
                 if (streamingAnswer.isBlank()) {
                     ThinkingStatusBubble(
                         fileName = targetName,
-                        deepThinking = deepThinking
+                        deepThinking = deepThinking,
+                        liveStatusText = liveStatusText
                     )
                 } else {
                     MessageBubble(

@@ -182,43 +182,72 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
         createStructuredModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, fileAnalysisSchema)
     }
 
+    private data class NamedModel(
+        val id: String,
+        val model: GenerativeModel
+    )
+
     private fun buildModelFailoverChain(
         modelOption: AiModelOption,
         deepThinking: Boolean
-    ): List<GenerativeModel> = buildList {
-        add(createGeneralModel(modelOption.id, modelOption.thinkingLevelFor(deepThinking)))
-        if (modelOption != AiModelOption.GEMINI_3_8_FLASH) {
-            add(createGeneralModel(AiModelOption.GEMINI_3_8_FLASH.id, ThinkingLevel.LOW))
+    ): List<NamedModel> {
+        val rawChain = buildList {
+            add(NamedModel(modelOption.id, createGeneralModel(modelOption.id, modelOption.thinkingLevelFor(deepThinking))))
+            if (modelOption != AiModelOption.GEMINI_3_8_FLASH) {
+                add(NamedModel(AiModelOption.GEMINI_3_8_FLASH.id, createGeneralModel(AiModelOption.GEMINI_3_8_FLASH.id, ThinkingLevel.LOW)))
+            }
+            if (modelOption != AiModelOption.GEMINI_3_5_FLASH_LITE) {
+                add(NamedModel(AiModelOption.GEMINI_3_5_FLASH_LITE.id, fallbackModel))
+            }
         }
-        if (modelOption != AiModelOption.GEMINI_3_5_FLASH_LITE) {
-            add(fallbackModel)
-        }
+        val orderedIds = AiModelHealthTracker.prioritizeHealthy(rawChain.map { it.id })
+        return orderedIds.mapNotNull { id -> rawChain.firstOrNull { it.id.equals(id, ignoreCase = true) } }
     }
 
-    private suspend fun <T> runWithFallbackChain(
-        models: List<GenerativeModel>,
+    private suspend fun <T> runWithNamedFallbackChain(
+        models: List<NamedModel>,
+        requestedModelId: String? = null,
+        onStatusUpdate: (String) -> Unit = {},
+        onModelResolved: (String) -> Unit = {},
         block: suspend (GenerativeModel) -> T
     ): T {
         val perAttemptTimeout = if (models.size >= 3) 20_000L else PRIMARY_TIMEOUT_MS
         var lastError: Exception? = null
-        models.forEachIndexed { index, model ->
+        val firstModel = models.firstOrNull()
+        if (requestedModelId != null && firstModel != null && !firstModel.id.equals(requestedModelId, ignoreCase = true)) {
+            onStatusUpdate("Auto-switched to ${AiModelHealthTracker.formatModelDisplayName(firstModel.id)}…")
+        }
+        models.forEachIndexed { index, named ->
             val isLast = index == models.lastIndex
             val timeoutMs = if (isLast && models.size == 2) FALLBACK_TIMEOUT_MS else perAttemptTimeout
             try {
-                return withTimeout(timeoutMs) { block(model) }
+                val result = withTimeout(timeoutMs) { block(named.model) }
+                AiModelHealthTracker.recordSuccess(named.id)
+                onModelResolved(named.id)
+                return result
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
+                AiModelHealthTracker.recordFailure(named.id, AiModelHealthTracker.FailureKind.TIMED_OUT)
                 lastError = e
                 if (isLast) throw e
-                Log.w(TAG, "Model attempt #$index timed out after ${timeoutMs}ms; failing over", e)
+                val nextName = AiModelHealthTracker.formatModelDisplayName(models[index + 1].id)
+                onStatusUpdate("Timed out — switching to $nextName…")
+                Log.w(TAG, "Model ${named.id} timed out after ${timeoutMs}ms; failing over to $nextName", e)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val kind = classifyFailureKind(e)
+                if (kind != null) {
+                    AiModelHealthTracker.recordFailure(named.id, kind)
+                }
                 if (isLast || !isTransientAiFailure(e)) {
                     throw e
                 }
                 lastError = e
-                Log.w(TAG, "Model attempt #$index hit transient overload (${e.message}); failing over", e)
+                val nextName = AiModelHealthTracker.formatModelDisplayName(models[index + 1].id)
+                val reason = kind?.userLabel ?: "Model busy"
+                onStatusUpdate("$reason — switching to $nextName…")
+                Log.w(TAG, "Model ${named.id} failed ($reason: ${e.message}); failing over to $nextName", e)
             }
         }
         throw lastError ?: IllegalStateException("All AI model attempts failed.")
@@ -228,7 +257,13 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
         primary: GenerativeModel = primaryModel,
         fallback: GenerativeModel = fallbackModel,
         block: suspend (GenerativeModel) -> T
-    ): T = runWithFallbackChain(listOf(primary, fallback), block)
+    ): T = runWithNamedFallbackChain(
+        models = listOf(
+            NamedModel(AiModelOption.GEMINI_4_HYDROGEN.id, primary),
+            NamedModel(AiModelOption.GEMINI_3_5_FLASH_LITE.id, fallback)
+        ),
+        block = block
+    )
 
     override suspend fun analyzeDocument(
         documentName: String,
@@ -330,6 +365,8 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
         question: String,
         modelOption: AiModelOption = AiModelOption.GEMINI_3_8_FLASH,
         deepThinking: Boolean = false,
+        onStatusUpdate: (String) -> Unit = {},
+        onModelResolved: (String) -> Unit = {},
         onChunk: (String) -> Unit
     ): String {
         ensureFirebaseInitialized()
@@ -356,7 +393,12 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             }
         }
 
-        val reply = runWithFallbackChain(modelChain) { model ->
+        val reply = runWithNamedFallbackChain(
+            models = modelChain,
+            requestedModelId = modelOption.id,
+            onStatusUpdate = onStatusUpdate,
+            onModelResolved = onModelResolved
+        ) { model ->
             val chat = model.startChat(history = chatHistory)
             val accumulated = StringBuilder()
             chat.sendMessageStream(question).collect { chunk ->
@@ -436,6 +478,8 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
         question: String,
         modelOption: AiModelOption = AiModelOption.GEMINI_3_8_FLASH,
         deepThinking: Boolean = false,
+        onStatusUpdate: (String) -> Unit = {},
+        onModelResolved: (String) -> Unit = {},
         onChunk: (String) -> Unit
     ): String {
         ensureFirebaseInitialized()
@@ -461,7 +505,12 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             }
         )
 
-        val reply = runWithFallbackChain(modelChain) { model ->
+        val reply = runWithNamedFallbackChain(
+            models = modelChain,
+            requestedModelId = modelOption.id,
+            onStatusUpdate = onStatusUpdate,
+            onModelResolved = onModelResolved
+        ) { model ->
             val accumulated = StringBuilder()
             model.generateContentStream(promptContent).collect { chunk ->
                 val delta = chunk.text
@@ -948,8 +997,29 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             }
         }
 
+        fun classifyFailureKind(error: Throwable): AiModelHealthTracker.FailureKind? {
+            if (error is QuotaExceededException) return AiModelHealthTracker.FailureKind.QUOTA_EXHAUSTED
+            if (error is RequestTimeoutException || error is TimeoutCancellationException) {
+                return AiModelHealthTracker.FailureKind.TIMED_OUT
+            }
+            val combined = (error.message.orEmpty() + " " + error.cause?.message.orEmpty()).lowercase()
+            return when {
+                "quota" in combined || "429" in combined || "resource_exhausted" in combined ||
+                    "resource exhausted" in combined || "rate limit" in combined || "too many requests" in combined ->
+                    AiModelHealthTracker.FailureKind.QUOTA_EXHAUSTED
+                "token limit" in combined || "context length" in combined || "exceeds the maximum" in combined ->
+                    AiModelHealthTracker.FailureKind.TOKEN_LIMIT
+                "timed out" in combined || "timeout" in combined || "deadline exceeded" in combined ||
+                    "503" in combined || "504" in combined || "overloaded" in combined ->
+                    AiModelHealthTracker.FailureKind.TIMED_OUT
+                "not found" in combined || "404" in combined || "unsupported model" in combined ->
+                    AiModelHealthTracker.FailureKind.UNAVAILABLE
+                else -> null
+            }
+        }
+
         fun isTransientAiFailure(error: Throwable): Boolean {
-            if (error is RequestTimeoutException || error is QuotaExceededException) {
+            if (error is RequestTimeoutException || error is QuotaExceededException || error is TimeoutCancellationException) {
                 return true
             }
             val combined = (error.message.orEmpty() + " " + error.cause?.message.orEmpty()).lowercase()
@@ -965,7 +1035,7 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
                 TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in combined }
         }
 
-        private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+        private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:404|429|503|504)\\b")
         private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
         private val MARKDOWN_LINK_REGEX = Regex("""\[([^\]]{1,120})]\((https?://[^\s)]+)\)""")
         private val BARE_URL_REGEX = Regex("""https?://[^\s)\]>"]+""")
@@ -981,7 +1051,12 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             "quota",
             "rate limit",
             "too many requests",
-            "deadline exceeded"
+            "deadline exceeded",
+            "timed out",
+            "timeout",
+            "token limit",
+            "context length",
+            "not found"
         )
     }
 }

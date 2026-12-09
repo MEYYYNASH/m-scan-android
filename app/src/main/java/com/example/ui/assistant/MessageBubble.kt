@@ -69,9 +69,12 @@ fun MessageBubble(
     animateEntrance: Boolean = true,
     showActions: Boolean = false,
     showSettingsAction: Boolean = false,
+    showRetryAction: Boolean = false,
+    modelBadge: String? = null,
     onCopy: () -> Unit = {},
     onSaveNote: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    onRetry: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = LocalAiHubColors.current
@@ -174,26 +177,50 @@ fun MessageBubble(
                 )
             }
 
-            if (!isUser && !isStreaming && (showActions || showSettingsAction)) {
+            if (!isUser && !isStreaming && !modelBadge.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = modelBadge,
+                    style = AiHubType.badge.copy(
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = colors.sub
+                )
+            }
+
+            if (!isUser && !isStreaming && (showActions || showSettingsAction || showRetryAction)) {
                 Spacer(Modifier.height(10.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    var actionIdx = 0
+                    if (showRetryAction) {
+                        StaggeredBubbleActionButton(
+                            index = actionIdx++,
+                            animateEntrance = shouldAnimate,
+                            icon = AiHubIcons.Swap,
+                            label = "Retry AI",
+                            highlighted = true,
+                            onClick = onRetry,
+                            testTag = "ai_msg_retry_btn"
+                        )
+                    }
                     if (showSettingsAction) {
                         StaggeredBubbleActionButton(
-                            index = 0,
+                            index = actionIdx++,
                             animateEntrance = shouldAnimate,
                             icon = AiHubIcons.Sparkle,
-                            label = "Open Settings",
-                            highlighted = true,
+                            label = "Settings",
+                            highlighted = !showRetryAction,
                             onClick = onOpenSettings,
                             testTag = "ai_msg_open_settings_btn"
                         )
                     }
                     if (showActions) {
                         StaggeredBubbleActionButton(
-                            index = if (showSettingsAction) 1 else 0,
+                            index = actionIdx++,
                             animateEntrance = shouldAnimate,
                             icon = if (copied) AiHubIcons.Check else AiHubIcons.Copy,
                             label = if (copied) "Copied" else "Copy",
@@ -205,7 +232,7 @@ fun MessageBubble(
                             testTag = "ai_msg_copy_btn"
                         )
                         StaggeredBubbleActionButton(
-                            index = if (showSettingsAction) 2 else 1,
+                            index = actionIdx,
                             animateEntrance = shouldAnimate,
                             icon = if (saved) AiHubIcons.Check else AiHubIcons.Bookmark,
                             label = if (saved) "Saved" else "Save note",
@@ -294,6 +321,7 @@ private fun StaggeredBubbleActionButton(
 fun ThinkingStatusBubble(
     fileName: String,
     deepThinking: Boolean,
+    liveStatusText: String? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalAiHubColors.current
@@ -340,6 +368,7 @@ fun ThinkingStatusBubble(
         shift
     }
 
+    val displayText = liveStatusText?.takeIf { it.isNotBlank() } ?: steps[stepIndex]
     val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 6.dp)
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -358,7 +387,7 @@ fun ThinkingStatusBubble(
                 end = Offset(shimmerShift * 260f + 180f, 0f)
             )
             Text(
-                text = steps[stepIndex],
+                text = displayText,
                 style = AiHubType.message.copy(
                     fontWeight = FontWeight.Medium,
                     brush = if (reducedMotion) null else brush

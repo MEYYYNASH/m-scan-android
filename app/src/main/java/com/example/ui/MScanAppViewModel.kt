@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.ai.AiChatMessage
+import com.example.core.ai.AiModelHealthTracker
 import com.example.core.ai.AiModelOption
 import com.example.core.ai.AiProgressMath
 import com.example.core.ai.AudioRecorderHelper
@@ -1595,6 +1596,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         _fileChatState.update { cur ->
             cur.copy(
                 streamingByFile = cur.streamingByFile - fileId,
+                statusByFile = cur.statusByFile - fileId,
                 answeringFileIds = cur.answeringFileIds - fileId,
                 unreadFileIds = cur.unreadFileIds - fileId
             )
@@ -1719,6 +1721,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 cur.copy(
                     chatsByFile = cur.chatsByFile + (fileId to updatedHistory),
                     streamingByFile = cur.streamingByFile + (fileId to ""),
+                    statusByFile = cur.statusByFile - fileId,
                     answeringFileIds = cur.answeringFileIds + fileId,
                     loadedFileIds = cur.loadedFileIds + fileId
                 )
@@ -1732,85 +1735,220 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                         else cur.copy(streamingByFile = cur.streamingByFile + (fileId to partial))
                     }
                 }
-                val reply = if (uploadedPayload != null) {
-                    if (apiKeyStore.hasApiKey()) {
-                        userKeyAiRepo.askAboutUploadedFileStreaming(
-                            payload = uploadedPayload,
-                            history = contextHistory,
-                            question = question,
-                            modelOption = selectedModel,
-                            deepThinking = deepMode,
-                            onChunk = onChunk
-                        )
-                    } else {
+                val onStatusUpdate: (String) -> Unit = { status ->
+                    _fileChatState.update { cur ->
+                        if (fileId !in cur.answeringFileIds) cur
+                        else cur.copy(statusByFile = cur.statusByFile + (fileId to status))
+                    }
+                }
+                var resolvedModelId = selectedModel.id
+                val onModelResolved: (String) -> Unit = { modelId ->
+                    resolvedModelId = modelId
+                }
+
+                suspend fun runWithFirebase(
+                    modelOpt: AiModelOption = selectedModel,
+                    deep: Boolean = deepMode,
+                    hist: List<AiChatMessage> = contextHistory,
+                    overrideText: String? = null
+                ): String {
+                    return if (uploadedPayload != null && overrideText == null) {
                         firebaseAiRepo.askAboutUploadedFileStreaming(
                             payload = uploadedPayload,
-                            history = contextHistory,
+                            history = hist,
                             question = question,
-                            modelOption = selectedModel,
-                            deepThinking = deepMode,
-                            onChunk = onChunk
-                        )
-                    }
-                } else {
-                    if (apiKeyStore.hasApiKey()) {
-                        userKeyAiRepo.askQuestionStreaming(
-                            documentName = documentName,
-                            extractedText = documentText,
-                            history = contextHistory,
-                            question = question,
-                            modelOption = selectedModel,
-                            deepThinking = deepMode,
+                            modelOption = modelOpt,
+                            deepThinking = deep,
+                            onStatusUpdate = onStatusUpdate,
+                            onModelResolved = onModelResolved,
                             onChunk = onChunk
                         )
                     } else {
                         firebaseAiRepo.askQuestionStreaming(
                             documentName = documentName,
-                            extractedText = documentText,
-                            history = contextHistory,
+                            extractedText = overrideText ?: documentText,
+                            history = hist,
                             question = question,
-                            modelOption = selectedModel,
-                            deepThinking = deepMode,
+                            modelOption = modelOpt,
+                            deepThinking = deep,
+                            onStatusUpdate = onStatusUpdate,
+                            onModelResolved = onModelResolved,
                             onChunk = onChunk
                         )
                     }
                 }
 
-                val assistantTimestamp = System.currentTimeMillis()
-                val savedAssistantId = withContext(Dispatchers.IO) {
-                    repository.insertChatMessage(
-                        ChatMessageEntity(
-                            fileId = fileId,
-                            role = "assistant",
-                            text = reply,
-                            createdAt = assistantTimestamp,
-                            modelName = selectedModel.displayName
+                suspend fun runWithUserKey(
+                    modelOpt: AiModelOption = selectedModel,
+                    deep: Boolean = deepMode,
+                    hist: List<AiChatMessage> = contextHistory,
+                    overrideText: String? = null
+                ): String {
+                    return if (uploadedPayload != null && overrideText == null) {
+                        userKeyAiRepo.askAboutUploadedFileStreaming(
+                            payload = uploadedPayload,
+                            history = hist,
+                            question = question,
+                            modelOption = modelOpt,
+                            deepThinking = deep,
+                            onStatusUpdate = onStatusUpdate,
+                            onModelResolved = onModelResolved,
+                            onChunk = onChunk
                         )
-                    )
+                    } else {
+                        userKeyAiRepo.askQuestionStreaming(
+                            documentName = documentName,
+                            extractedText = overrideText ?: documentText,
+                            history = hist,
+                            question = question,
+                            modelOption = modelOpt,
+                            deepThinking = deep,
+                            onStatusUpdate = onStatusUpdate,
+                            onModelResolved = onModelResolved,
+                            onChunk = onChunk
+                        )
+                    }
                 }
-                val assistantMsg = AiChatMessage(
-                    id = if (savedAssistantId > 0L) savedAssistantId else System.nanoTime(),
-                    isUser = false,
-                    text = reply,
-                    timestampMs = assistantTimestamp,
-                    modelName = selectedModel.displayName,
-                    isFromHistory = false
-                )
 
-                _fileChatState.update { cur ->
-                    val currentList = cur.chatsByFile[fileId] ?: updatedHistory
-                    val markUnread = cur.selectedFileId != fileId
-                    cur.copy(
-                        chatsByFile = cur.chatsByFile + (fileId to (currentList + assistantMsg)),
-                        streamingByFile = cur.streamingByFile - fileId,
-                        answeringFileIds = cur.answeringFileIds - fileId,
-                        unreadFileIds = if (markUnread) cur.unreadFileIds + fileId else cur.unreadFileIds - fileId
+                val hasUserKey = apiKeyStore.hasApiKey()
+                val sourceTextForRescue = documentText.ifBlank {
+                    uploadedPayload?.extractedOfficeText.orEmpty()
+                }
+                var primaryError: Exception? = null
+                var reply: String? = null
+
+                // Tier 1: Primary backend with per-model timeout & quota auto-switching
+                try {
+                    reply = if (hasUserKey) runWithUserKey() else runWithFirebase()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    primaryError = e
+                }
+
+                // Tier 2: Cross-backend failover (if user's free API key exhausted all models, try built-in AI)
+                if (reply == null && hasUserKey) {
+                    onStatusUpdate("API key busy — switching to built-in AI…")
+                    try {
+                        reply = runWithFirebase()
+                        primaryError = null
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Keep primaryError so user gets accurate guidance if built-in AI also fails
+                    }
+                }
+
+                // Tier 3: Compact-context fast rescue retry when huge documents cause timeouts or token limits
+                if (reply == null && sourceTextForRescue.length > 1_200) {
+                    onStatusUpdate("All models slow — retrying fast compact mode…")
+                    val compactExcerpt = AiModelHealthTracker.buildSmartTrimmedExcerpt(
+                        fullText = sourceTextForRescue,
+                        question = question,
+                        maxChars = 4_200
                     )
+                    try {
+                        reply = if (hasUserKey) {
+                            runWithUserKey(
+                                modelOpt = AiModelOption.GEMINI_3_5_FLASH_LITE,
+                                deep = false,
+                                hist = emptyList(),
+                                overrideText = compactExcerpt
+                            )
+                        } else {
+                            runWithFirebase(
+                                modelOpt = AiModelOption.GEMINI_3_5_FLASH_LITE,
+                                deep = false,
+                                hist = emptyList(),
+                                overrideText = compactExcerpt
+                            )
+                        }
+                        primaryError = null
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (primaryError == null) primaryError = e
+                    }
+                }
+
+                if (reply != null) {
+                    val prettyResolved = AiModelHealthTracker.formatModelDisplayName(resolvedModelId)
+                    val autoSwitched = !resolvedModelId.equals(selectedModel.id, ignoreCase = true)
+                    val finalModelLabel = if (autoSwitched) "$prettyResolved (auto)" else prettyResolved
+
+                    val assistantTimestamp = System.currentTimeMillis()
+                    val savedAssistantId = withContext(Dispatchers.IO) {
+                        repository.insertChatMessage(
+                            ChatMessageEntity(
+                                fileId = fileId,
+                                role = "assistant",
+                                text = reply,
+                                createdAt = assistantTimestamp,
+                                modelName = finalModelLabel
+                            )
+                        )
+                    }
+                    val assistantMsg = AiChatMessage(
+                        id = if (savedAssistantId > 0L) savedAssistantId else System.nanoTime(),
+                        isUser = false,
+                        text = reply,
+                        timestampMs = assistantTimestamp,
+                        modelName = finalModelLabel,
+                        isFromHistory = false
+                    )
+
+                    _fileChatState.update { cur ->
+                        val currentList = cur.chatsByFile[fileId] ?: updatedHistory
+                        val markUnread = cur.selectedFileId != fileId
+                        cur.copy(
+                            chatsByFile = cur.chatsByFile + (fileId to (currentList + assistantMsg)),
+                            streamingByFile = cur.streamingByFile - fileId,
+                            statusByFile = cur.statusByFile - fileId,
+                            answeringFileIds = cur.answeringFileIds - fileId,
+                            unreadFileIds = if (markUnread) cur.unreadFileIds + fileId else cur.unreadFileIds - fileId
+                        )
+                    }
+                } else {
+                    // Tier 4: All cloud models timed out or exhausted quota -> instant on-device match + 1-tap Retry
+                    val err = primaryError ?: IllegalStateException("All AI models timed out. Please try again.")
+                    val recoverable = FirebaseAiLogicRepository.isSettingsRecoverableError(err)
+                    if (sourceTextForRescue.isNotBlank()) {
+                        val localMatch = com.example.core.ai.LocalPlaceholderAiRepository().askQuestion(
+                            documentName = documentName,
+                            extractedText = sourceTextForRescue,
+                            history = emptyList(),
+                            question = question
+                        )
+                        val rescueText = "All cloud AI models timed out or reached their limit. Instant on-device match from $documentName:\n\n$localMatch"
+                        val rescueMsg = AiChatMessage(
+                            isUser = false,
+                            text = rescueText,
+                            isError = false,
+                            showSettingsAction = recoverable,
+                            modelName = "Offline quick match",
+                            isFromHistory = false,
+                            retryPrompt = question
+                        )
+                        _fileChatState.update { cur ->
+                            val currentList = cur.chatsByFile[fileId] ?: updatedHistory
+                            val markUnread = cur.selectedFileId != fileId
+                            cur.copy(
+                                chatsByFile = cur.chatsByFile + (fileId to (currentList + rescueMsg)),
+                                streamingByFile = cur.streamingByFile - fileId,
+                                statusByFile = cur.statusByFile - fileId,
+                                answeringFileIds = cur.answeringFileIds - fileId,
+                                unreadFileIds = if (markUnread) cur.unreadFileIds + fileId else cur.unreadFileIds - fileId
+                            )
+                        }
+                    } else {
+                        throw err
+                    }
                 }
             } catch (e: CancellationException) {
                 _fileChatState.update { cur ->
                     cur.copy(
                         streamingByFile = cur.streamingByFile - fileId,
+                        statusByFile = cur.statusByFile - fileId,
                         answeringFileIds = cur.answeringFileIds - fileId
                     )
                 }
@@ -1823,7 +1961,8 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     text = msg,
                     isError = true,
                     showSettingsAction = recoverable,
-                    isFromHistory = false
+                    isFromHistory = false,
+                    retryPrompt = question
                 )
                 _fileChatState.update { cur ->
                     val currentList = cur.chatsByFile[fileId] ?: updatedHistory
@@ -1831,6 +1970,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     cur.copy(
                         chatsByFile = cur.chatsByFile + (fileId to (currentList + errMsg)),
                         streamingByFile = cur.streamingByFile - fileId,
+                        statusByFile = cur.statusByFile - fileId,
                         answeringFileIds = cur.answeringFileIds - fileId,
                         unreadFileIds = if (markUnread) cur.unreadFileIds + fileId else cur.unreadFileIds - fileId
                     )

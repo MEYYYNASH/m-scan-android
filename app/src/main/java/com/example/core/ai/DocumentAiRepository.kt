@@ -12,6 +12,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 
 data class DocumentAiSummary(
@@ -34,7 +36,8 @@ data class AiChatMessage(
     val isError: Boolean = false,
     val showSettingsAction: Boolean = false,
     val modelName: String = "",
-    val isFromHistory: Boolean = false
+    val isFromHistory: Boolean = false,
+    val retryPrompt: String? = null
 )
 
 /**
@@ -67,7 +70,7 @@ class GeminiUserKeyAiRepository(
 
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
+        .readTimeout(24, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
@@ -145,6 +148,8 @@ class GeminiUserKeyAiRepository(
         question: String,
         modelOption: AiModelOption = AiModelOption.GEMINI_3_8_FLASH,
         deepThinking: Boolean = false,
+        onStatusUpdate: (String) -> Unit = {},
+        onModelResolved: (String) -> Unit = {},
         onChunk: (String) -> Unit
     ): String {
         val apiKey = keyStore.getApiKey()
@@ -179,6 +184,8 @@ class GeminiUserKeyAiRepository(
             apiKey = apiKey,
             payloadStr = buildTextPayload(contextBlock, maxOutputTokens = 2048),
             preferredCandidates = modelOption.restCandidates,
+            onStatusUpdate = onStatusUpdate,
+            onModelResolved = onModelResolved,
             onChunk = onChunk
         )
     }
@@ -236,6 +243,8 @@ class GeminiUserKeyAiRepository(
         question: String,
         modelOption: AiModelOption = AiModelOption.GEMINI_3_8_FLASH,
         deepThinking: Boolean = false,
+        onStatusUpdate: (String) -> Unit = {},
+        onModelResolved: (String) -> Unit = {},
         onChunk: (String) -> Unit
     ): String {
         val apiKey = keyStore.getApiKey()
@@ -261,6 +270,8 @@ class GeminiUserKeyAiRepository(
             apiKey = apiKey,
             payloadStr = buildFilePayload(payload, instruction, maxOutputTokens = 2048),
             preferredCandidates = modelOption.restCandidates,
+            onStatusUpdate = onStatusUpdate,
+            onModelResolved = onModelResolved,
             onChunk = onChunk
         )
     }
@@ -537,6 +548,8 @@ class GeminiUserKeyAiRepository(
         apiKey: String,
         payloadStr: String,
         preferredCandidates: List<String> = emptyList(),
+        onStatusUpdate: (String) -> Unit = {},
+        onModelResolved: (String) -> Unit = {},
         onChunk: (String) -> Unit
     ): String = withContext(Dispatchers.IO) {
         val keyHash = apiKey.hashCode()
@@ -546,45 +559,98 @@ class GeminiUserKeyAiRepository(
         }
 
         val attempted = LinkedHashSet<String>()
-        val initialModel = preferredCandidates.firstOrNull() ?: cachedModelName ?: FALLBACK_CANDIDATES.first()
+        val initialPool = AiModelHealthTracker.prioritizeHealthy(
+            buildList {
+                addAll(preferredCandidates)
+                cachedModelName?.let { add(it) }
+                addAll(FALLBACK_CANDIDATES)
+            }
+        )
+        val initialModel = initialPool.firstOrNull() ?: FALLBACK_CANDIDATES.first()
+        val requestedFirst = preferredCandidates.firstOrNull()
+        if (requestedFirst != null && !requestedFirst.equals(initialModel, ignoreCase = true)) {
+            onStatusUpdate("Auto-switched to ${AiModelHealthTracker.formatModelDisplayName(initialModel)}…")
+        }
 
         val firstAttempt = executeStreamGenerateContent(apiKey, initialModel, payloadStr, onChunk)
         attempted += initialModel
         var lastError: String = when (firstAttempt) {
             is AttemptResult.Success -> {
+                AiModelHealthTracker.recordSuccess(initialModel)
                 if (preferredCandidates.isEmpty()) cachedModelName = initialModel
+                onModelResolved(initialModel)
                 return@withContext firstAttempt.text
             }
             is AttemptResult.FatalError -> throw IOException(firstAttempt.message)
             is AttemptResult.ModelUnavailable -> {
+                AiModelHealthTracker.recordFailure(initialModel, AiModelHealthTracker.FailureKind.UNAVAILABLE)
                 if (initialModel == cachedModelName) cachedModelName = null
                 firstAttempt.message
             }
+            is AttemptResult.QuotaExhausted -> {
+                AiModelHealthTracker.recordFailure(initialModel, AiModelHealthTracker.FailureKind.QUOTA_EXHAUSTED)
+                if (initialModel == cachedModelName) cachedModelName = null
+                delay(200L)
+                firstAttempt.message
+            }
+            is AttemptResult.TimedOut -> {
+                AiModelHealthTracker.recordFailure(initialModel, AiModelHealthTracker.FailureKind.TIMED_OUT)
+                if (initialModel == cachedModelName) cachedModelName = null
+                delay(200L)
+                firstAttempt.message
+            }
             is AttemptResult.TransientOverload -> {
-                kotlinx.coroutines.delay(250L)
+                AiModelHealthTracker.recordFailure(initialModel, AiModelHealthTracker.FailureKind.TIMED_OUT)
+                delay(250L)
                 firstAttempt.message
             }
         }
 
-        val candidates = LinkedHashSet<String>().apply {
-            addAll(preferredCandidates)
-            cachedModelName?.let { add(it) }
-            addAll(discoverAvailableModels(apiKey))
-            addAll(FALLBACK_CANDIDATES)
-            removeAll(attempted)
+        val switchReasonPrefix = when (firstAttempt) {
+            is AttemptResult.QuotaExhausted -> "Quota limit"
+            is AttemptResult.TimedOut -> "Timed out"
+            is AttemptResult.ModelUnavailable -> "Unavailable"
+            else -> "Model busy"
         }
 
+        val candidates = AiModelHealthTracker.prioritizeHealthy(
+            buildList {
+                addAll(preferredCandidates)
+                cachedModelName?.let { add(it) }
+                addAll(discoverAvailableModels(apiKey))
+                addAll(FALLBACK_CANDIDATES)
+            }
+        ).filterNot { it in attempted }
+
         for (model in candidates) {
+            val friendlyNext = AiModelHealthTracker.formatModelDisplayName(model)
+            onStatusUpdate("$switchReasonPrefix — switching to $friendlyNext…")
             when (val attempt = executeStreamGenerateContent(apiKey, model, payloadStr, onChunk)) {
                 is AttemptResult.Success -> {
+                    AiModelHealthTracker.recordSuccess(model)
                     if (preferredCandidates.isEmpty()) cachedModelName = model
+                    onModelResolved(model)
                     return@withContext attempt.text
                 }
                 is AttemptResult.FatalError -> throw IOException(attempt.message)
-                is AttemptResult.ModelUnavailable -> lastError = attempt.message
-                is AttemptResult.TransientOverload -> {
+                is AttemptResult.ModelUnavailable -> {
+                    AiModelHealthTracker.recordFailure(model, AiModelHealthTracker.FailureKind.UNAVAILABLE)
                     lastError = attempt.message
-                    kotlinx.coroutines.delay(250L)
+                }
+                is AttemptResult.QuotaExhausted -> {
+                    AiModelHealthTracker.recordFailure(model, AiModelHealthTracker.FailureKind.QUOTA_EXHAUSTED)
+                    lastError = attempt.message
+                    delay(200L)
+                }
+                is AttemptResult.TimedOut -> {
+                    AiModelHealthTracker.recordFailure(model, AiModelHealthTracker.FailureKind.TIMED_OUT)
+                    lastError = attempt.message
+                    delay(200L)
+                }
+                is AttemptResult.TransientOverload -> {
+                    AiModelHealthTracker.recordFailure(model, AiModelHealthTracker.FailureKind.TIMED_OUT)
+                    lastError = attempt.message
+                    delay(250L)
                 }
             }
         }
@@ -595,6 +661,8 @@ class GeminiUserKeyAiRepository(
     private sealed interface AttemptResult {
         data class Success(val text: String) : AttemptResult
         data class ModelUnavailable(val message: String) : AttemptResult
+        data class QuotaExhausted(val message: String) : AttemptResult
+        data class TimedOut(val message: String) : AttemptResult
         data class TransientOverload(val message: String) : AttemptResult
         data class FatalError(val message: String) : AttemptResult
     }
@@ -614,78 +682,100 @@ class GeminiUserKeyAiRepository(
             .post(payloadJson.toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
-        return client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                val body = response.body?.string().orEmpty()
-                val serverMsg = runCatching {
-                    JSONObject(body).optJSONObject("error")?.optString("message")
-                }.getOrNull().orEmpty()
-                val lower = serverMsg.lowercase()
-                val isModelOrThinkingIssue = response.code == 404 ||
-                    "no longer available" in lower ||
-                    "not found" in lower ||
-                    "deprecated" in lower ||
-                    "not supported" in lower ||
-                    "unsupported model" in lower ||
-                    "thinking" in lower
-                if (isModelOrThinkingIssue) {
-                    return@use AttemptResult.ModelUnavailable(
-                        serverMsg.ifBlank { "Model $cleanModel is unavailable for this API key." }
-                    )
-                }
-                val isTransientOverload = response.code == 429 ||
-                    response.code == 503 ||
-                    response.code == 504 ||
-                    "high demand" in lower ||
-                    "spikes in demand" in lower ||
-                    "overloaded" in lower ||
-                    "unavailable" in lower ||
-                    "resource exhausted" in lower ||
-                    "resource_exhausted" in lower ||
-                    "temporarily" in lower ||
-                    "try again later" in lower
-                if (isTransientOverload) {
-                    return@use AttemptResult.TransientOverload(
-                        serverMsg.ifBlank { "AI model $cleanModel is busy right now. Please try again in a moment." }
-                    )
-                }
-                val friendly = when (response.code) {
-                    401, 403 -> "Invalid or unauthorized API key token. Check your key in Settings."
-                    400 -> if ("api key" in lower) {
-                        "Invalid API key token. Check your key in Settings."
-                    } else {
-                        serverMsg.ifBlank { "AI request was rejected (HTTP 400)." }
+        return try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val body = response.body?.string().orEmpty()
+                    val serverMsg = runCatching {
+                        JSONObject(body).optJSONObject("error")?.optString("message")
+                    }.getOrNull().orEmpty()
+                    val lower = serverMsg.lowercase()
+                    val isModelOrThinkingIssue = response.code == 404 ||
+                        "no longer available" in lower ||
+                        "not found" in lower ||
+                        "deprecated" in lower ||
+                        "not supported" in lower ||
+                        "unsupported model" in lower ||
+                        "thinking" in lower
+                    if (isModelOrThinkingIssue) {
+                        return@use AttemptResult.ModelUnavailable(
+                            serverMsg.ifBlank { "Model $cleanModel is unavailable for this API key." }
+                        )
                     }
-                    else -> serverMsg.ifBlank { "AI service returned HTTP ${response.code}." }
+                    val isQuotaOrTokenExhausted = response.code == 429 ||
+                        "quota" in lower ||
+                        "rate limit" in lower ||
+                        "resource exhausted" in lower ||
+                        "resource_exhausted" in lower ||
+                        "too many requests" in lower ||
+                        "token limit" in lower ||
+                        "exceeds the maximum number of tokens" in lower ||
+                        "context length" in lower
+                    if (isQuotaOrTokenExhausted) {
+                        return@use AttemptResult.QuotaExhausted(
+                            serverMsg.ifBlank { "Model $cleanModel reached its token/quota limit." }
+                        )
+                    }
+                    val isTimeoutOrOverload = response.code == 503 ||
+                        response.code == 504 ||
+                        "deadline exceeded" in lower ||
+                        "timed out" in lower ||
+                        "timeout" in lower ||
+                        "high demand" in lower ||
+                        "spikes in demand" in lower ||
+                        "overloaded" in lower ||
+                        "unavailable" in lower ||
+                        "temporarily" in lower ||
+                        "try again later" in lower
+                    if (isTimeoutOrOverload) {
+                        return@use AttemptResult.TransientOverload(
+                            serverMsg.ifBlank { "AI model $cleanModel is busy right now. Please try again in a moment." }
+                        )
+                    }
+                    val friendly = when (response.code) {
+                        401, 403 -> "Invalid or unauthorized API key token. Check your key in Settings."
+                        400 -> if ("api key" in lower) {
+                            "Invalid API key token. Check your key in Settings."
+                        } else {
+                            serverMsg.ifBlank { "AI request was rejected (HTTP 400)." }
+                        }
+                        else -> serverMsg.ifBlank { "AI service returned HTTP ${response.code}." }
+                    }
+                    return@use AttemptResult.FatalError(friendly)
                 }
-                return@use AttemptResult.FatalError(friendly)
-            }
 
-            val source = response.body?.source()
-                ?: return@use AttemptResult.FatalError("Empty response stream from AI.")
-            val accumulated = StringBuilder()
-            val eventBuffer = StringBuilder()
+                val source = response.body?.source()
+                    ?: return@use AttemptResult.FatalError("Empty response stream from AI.")
+                val accumulated = StringBuilder()
+                val eventBuffer = StringBuilder()
 
-            while (!source.exhausted()) {
-                val line = source.readUtf8Line() ?: break
-                if (line.startsWith("data:")) {
-                    eventBuffer.append(line.removePrefix("data:").trim())
-                } else if (line.isBlank() && eventBuffer.isNotEmpty()) {
-                    val dataStr = eventBuffer.toString()
-                    eventBuffer.clear()
-                    appendSseDelta(dataStr, accumulated, onChunk)
+                while (!source.exhausted()) {
+                    val line = source.readUtf8Line() ?: break
+                    if (line.startsWith("data:")) {
+                        eventBuffer.append(line.removePrefix("data:").trim())
+                    } else if (line.isBlank() && eventBuffer.isNotEmpty()) {
+                        val dataStr = eventBuffer.toString()
+                        eventBuffer.clear()
+                        appendSseDelta(dataStr, accumulated, onChunk)
+                    }
+                }
+                if (eventBuffer.isNotEmpty()) {
+                    appendSseDelta(eventBuffer.toString(), accumulated, onChunk)
+                }
+
+                val resultText = accumulated.toString().trim()
+                if (resultText.isEmpty()) {
+                    AttemptResult.TransientOverload("Model $cleanModel returned an empty response.")
+                } else {
+                    AttemptResult.Success(resultText)
                 }
             }
-            if (eventBuffer.isNotEmpty()) {
-                appendSseDelta(eventBuffer.toString(), accumulated, onChunk)
-            }
-
-            val resultText = accumulated.toString().trim()
-            if (resultText.isEmpty()) {
-                AttemptResult.FatalError("AI returned an empty response. Try again.")
-            } else {
-                AttemptResult.Success(resultText)
-            }
+        } catch (e: SocketTimeoutException) {
+            AttemptResult.TimedOut("Model $cleanModel timed out while responding.")
+        } catch (e: InterruptedIOException) {
+            AttemptResult.TimedOut("Model $cleanModel timed out while streaming.")
+        } catch (e: IOException) {
+            AttemptResult.TimedOut(e.message?.ifBlank { null } ?: "Network error while reaching $cleanModel.")
         }
     }
 

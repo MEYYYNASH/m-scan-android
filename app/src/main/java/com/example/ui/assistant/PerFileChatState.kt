@@ -38,6 +38,7 @@ data class FileChatHubState(
     val chatsByFile: Map<String, List<AiChatMessage>> = emptyMap(),
     val draftsByFile: Map<String, String> = emptyMap(),
     val streamingByFile: Map<String, String> = emptyMap(),
+    val statusByFile: Map<String, String> = emptyMap(),
     val answeringFileIds: Set<String> = emptySet(),
     val unreadFileIds: Set<String> = emptySet(),
     val loadedFileIds: Set<String> = emptySet(),
@@ -53,6 +54,9 @@ data class FileChatHubState(
 
     fun streamingFor(fileId: String?): String =
         if (fileId == null) "" else streamingByFile[fileId].orEmpty()
+
+    fun statusFor(fileId: String?): String? =
+        if (fileId == null) null else statusByFile[fileId]
 
     fun isAnswering(fileId: String?): Boolean =
         fileId != null && fileId in answeringFileIds

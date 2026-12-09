@@ -76,6 +76,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.ai.AiModelHealthTracker
 import com.example.core.ai.AiModelOption
 import com.example.ui.MScanAppViewModel
 import com.example.ui.components.GlassOfflineBanner
@@ -206,7 +207,11 @@ fun AiAssistantScreen(
             busyPhaseIndex = (busyPhaseIndex + 1) % busyPhases.size
         }
     }
-    val currentBusyStatus = busyPhases[busyPhaseIndex.coerceIn(0, busyPhases.lastIndex)]
+    val liveSwitchStatus = chatState.statusFor(activeFileId)
+    val currentBusyStatus = liveSwitchStatus?.takeIf { it.isNotBlank() }
+        ?: busyPhases[busyPhaseIndex.coerceIn(0, busyPhases.lastIndex)]
+    val cooldownMap by AiModelHealthTracker.cooldownSnapshot.collectAsStateWithLifecycle()
+    val coolingDownIds = remember(cooldownMap) { cooldownMap.keys }
 
     var modelMenuOpen by remember { mutableStateOf(false) }
     var isVoiceListening by remember { mutableStateOf(false) }
@@ -535,6 +540,7 @@ fun AiAssistantScreen(
                                 messages = activeMessages,
                                 streamingAnswer = chatState.streamingFor(openId),
                                 isAnswering = isActiveFileBusy,
+                                liveStatusText = liveSwitchStatus,
                                 isAnalyzingUpload = chatState.analyzingUploadedFileId == openId,
                                 uploadError = chatState.uploadedErrors[openId],
                                 deepThinking = deepThinking,
@@ -544,6 +550,15 @@ fun AiAssistantScreen(
                                 },
                                 onOpenOcr = onOpenOcr,
                                 onOpenSettings = onOpenSettings,
+                                onRetryPrompt = { retryText ->
+                                    if (!isActiveFileBusy) {
+                                        if (ChatFileKey.isUploadedKey(openId)) {
+                                            viewModel.askAboutUploadedFile(retryText, uploadedFileId = openId)
+                                        } else {
+                                            viewModel.askAiAboutDocument(selectedDoc, retryText)
+                                        }
+                                    }
+                                },
                                 listState = chatListState,
                                 contentPadding = PaddingValues(
                                     start = 18.dp,
@@ -651,6 +666,7 @@ fun AiAssistantScreen(
                         ModelMenu(
                             expanded = modelMenuOpen,
                             selectedModel = selectedModel,
+                            coolingDownIds = coolingDownIds,
                             onSelectModel = { picked ->
                                 viewModel.setAiModel(picked)
                                 scope.launch {
