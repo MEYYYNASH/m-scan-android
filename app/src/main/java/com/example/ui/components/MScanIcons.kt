@@ -427,6 +427,30 @@ object MScanIcons {
         }
     }
 
+    val ArrowUp: ImageVector by lazy {
+        strokeIcon("ArrowUp") {
+            strokePath {
+                moveTo(12f, 19f)
+                verticalLineTo(5.5f)
+                moveTo(6.5f, 11f)
+                lineTo(12f, 5.5f)
+                lineTo(17.5f, 11f)
+            }
+        }
+    }
+
+    val ArrowDown: ImageVector by lazy {
+        strokeIcon("ArrowDown") {
+            strokePath {
+                moveTo(12f, 5f)
+                verticalLineTo(18.5f)
+                moveTo(6.5f, 13f)
+                lineTo(12f, 18.5f)
+                lineTo(17.5f, 13f)
+            }
+        }
+    }
+
     val ArrowUpRight: ImageVector by lazy {
         strokeIcon("ArrowUpRight") {
             strokePath {

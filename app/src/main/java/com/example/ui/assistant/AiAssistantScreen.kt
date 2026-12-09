@@ -145,7 +145,7 @@ fun AiAssistantScreen(
                     )
                     Text(
                         text = when (activeTab) {
-                            AiHubTab.DOCS -> "Firebase AI Logic · PDF & Office analyzer"
+                            AiHubTab.DOCS -> "Gemini AI · PDF & Office analyzer"
                             AiHubTab.TRANSLATE -> "Live captions, translation & AI voice reply"
                             AiHubTab.TRANSCRIBE -> "Real-time Khmer & English captions + AI reply"
                             AiHubTab.RESEARCH -> "Deep Research & Search-Grounded Gemini"
@@ -216,6 +216,7 @@ fun AiAssistantScreen(
                 selectedDocId = selectedDocId,
                 onSelectDocId = { selectedDocId = it },
                 onOpenOcr = onOpenOcr,
+                onOpenSettings = onOpenSettings,
                 modifier = Modifier.weight(1f)
             )
             AiHubTab.TRANSLATE -> LiveTranslateTab(
@@ -230,6 +231,7 @@ fun AiAssistantScreen(
                     viewModel.clearUploadedFileAnalysis()
                     activeTabName = AiHubTab.DOCS.name
                 },
+                onOpenSettings = onOpenSettings,
                 modifier = Modifier.weight(1f)
             )
             AiHubTab.RESEARCH -> DeepResearchTab(

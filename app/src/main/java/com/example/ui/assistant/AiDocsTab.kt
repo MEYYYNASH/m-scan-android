@@ -87,6 +87,7 @@ fun AiDocsTab(
     selectedDocId: Long?,
     onSelectDocId: (Long) -> Unit,
     onOpenOcr: (Long) -> Unit,
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val activeDocs by viewModel.activeDocuments.collectAsStateWithLifecycle()
@@ -263,6 +264,8 @@ fun AiDocsTab(
             val errMsg = if (isUsingUploadedFile) uploadedState.error else aiState.error
             if (errMsg != null) {
                 item(key = "docs_error") {
+                    val needsSettings = errMsg.contains("App Check", ignoreCase = true) ||
+                        errMsg.contains("API key", ignoreCase = true)
                     GlassErrorCard(
                         title = "AI analysis failed",
                         message = errMsg,
@@ -271,9 +274,12 @@ fun AiDocsTab(
                             if (isUsingUploadedFile) {
                                 viewModel.clearUploadedFileAnalysis()
                             } else {
+                                viewModel.clearAiDocsError()
                                 selectedDoc?.let { viewModel.analyzeDocumentWithAi(it) }
                             }
-                        }
+                        },
+                        secondaryLabel = if (needsSettings) "Open Settings" else null,
+                        onSecondary = if (needsSettings) onOpenSettings else null
                     )
                 }
             }

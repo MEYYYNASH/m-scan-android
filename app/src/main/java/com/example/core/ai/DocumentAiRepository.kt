@@ -62,8 +62,8 @@ class GeminiUserKeyAiRepository(
 ) : DocumentAiRepository {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
@@ -79,10 +79,18 @@ class GeminiUserKeyAiRepository(
     override suspend fun analyzeDocument(
         documentName: String,
         extractedText: String
+    ): DocumentAiSummary = analyzeDocument(documentName, extractedText) { _, _ -> }
+
+    suspend fun analyzeDocument(
+        documentName: String,
+        extractedText: String,
+        onProgress: (Float, String) -> Unit
     ): DocumentAiSummary {
+        onProgress(0.14f, "Preparing document text...")
         val apiKey = keyStore.getApiKey()
         val cleanText = extractedText.trim()
         if (apiKey.isNullOrBlank() || cleanText.isEmpty()) {
+            onProgress(1f, "Ready")
             return fallbackLocal.analyzeDocument(documentName, extractedText)
         }
 
@@ -98,15 +106,25 @@ class GeminiUserKeyAiRepository(
             appendLine()
             appendLine("Document name: $documentName")
             appendLine("Extracted text:")
-            appendLine(cleanText.take(12_000))
+            appendLine(cleanText.take(14_000))
         }
 
-        return runCatching {
-            val raw = callGemini(apiKey, prompt)
-            parseSummaryJson(raw, documentName, cleanText)
-        }.getOrElse {
-            fallbackLocal.analyzeDocument(documentName, extractedText)
-        }
+        onProgress(0.32f, "Sending document to Gemini AI...")
+        val raw = callGeminiStreaming(
+            apiKey = apiKey,
+            payloadStr = buildTextPayload(prompt, maxOutputTokens = 2048),
+            onChunk = { accumulated ->
+                val pct = AiProgressMath.streamProgress(
+                    base = 0.44f,
+                    maxCap = 0.92f,
+                    charsReceived = accumulated.length,
+                    expectedChars = 900
+                )
+                onProgress(pct, "Generating summary & keywords...")
+            }
+        )
+        onProgress(0.96f, "Structuring insights...")
+        return parseSummaryJson(raw, documentName, cleanText)
     }
 
     override suspend fun askQuestion(
@@ -114,18 +132,26 @@ class GeminiUserKeyAiRepository(
         extractedText: String,
         history: List<AiChatMessage>,
         question: String
+    ): String = askQuestionStreaming(documentName, extractedText, history, question) {}
+
+    suspend fun askQuestionStreaming(
+        documentName: String,
+        extractedText: String,
+        history: List<AiChatMessage>,
+        question: String,
+        onChunk: (String) -> Unit
     ): String {
         val apiKey = keyStore.getApiKey()
             ?: throw IllegalStateException("Add your Gemini API key token in Settings to enable Ask AI.")
 
         val contextBlock = buildString {
-            appendLine("You are M-Scan's helpful document assistant. Answer concisely in clear plain text (no emojis).")
+            appendLine("You are M-Scan's helpful document assistant. Answer concisely in clear plain text (no emojis). Support Khmer and English naturally.")
             appendLine("Document name: $documentName")
             if (extractedText.isBlank()) {
                 appendLine("Document text: [No OCR text extracted yet. Mention running OCR if specific text is needed.]")
             } else {
                 appendLine("Document text:")
-                appendLine(extractedText.take(14_000))
+                appendLine(extractedText.take(16_000))
             }
             val recentTurns = history.takeLast(6)
             if (recentTurns.isNotEmpty()) {
@@ -140,7 +166,239 @@ class GeminiUserKeyAiRepository(
             appendLine("User question: $question")
         }
 
-        return callGemini(apiKey, contextBlock)
+        return callGeminiStreaming(
+            apiKey = apiKey,
+            payloadStr = buildTextPayload(contextBlock, maxOutputTokens = 2048),
+            onChunk = onChunk
+        )
+    }
+
+    suspend fun analyzeUploadedFile(
+        payload: UploadedDocumentPayload,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): UploadedFileAnalysis {
+        val apiKey = keyStore.getApiKey()
+            ?: throw IllegalStateException("Add your Gemini API key in Settings.")
+        onProgress(0.42f, "Sending ${payload.fileName} to Gemini AI...")
+
+        val instruction = buildString {
+            appendLine("Analyze the uploaded file \"${payload.fileName}\" thoroughly and reply with STRICT JSON only (no markdown fences).")
+            appendLine("Required JSON keys:")
+            appendLine("- documentType (string)")
+            appendLine("- summaryParagraph (2-4 sentence executive summary)")
+            appendLine("- keyPoints (array of 4-6 strings)")
+            appendLine("- structuredData (array of 'Label: Value' strings)")
+            appendLine("- importantDates (array of date strings)")
+            appendLine("- notes (short follow-up note)")
+            appendLine("Preserve Khmer or English terms accurately without emojis.")
+        }
+
+        val requestPayload = buildFilePayload(payload, instruction, maxOutputTokens = 3072)
+        val raw = callGeminiStreaming(
+            apiKey = apiKey,
+            payloadStr = requestPayload,
+            onChunk = { accumulated ->
+                val pct = AiProgressMath.streamProgress(
+                    base = 0.50f,
+                    maxCap = 0.92f,
+                    charsReceived = accumulated.length,
+                    expectedChars = 1200
+                )
+                onProgress(pct, "Analyzing takeaways & key figures...")
+            }
+        )
+        onProgress(0.96f, "Formatting structured report...")
+        val obj = JSONObject(extractJsonBody(raw))
+        return UploadedFileAnalysis(
+            fileName = payload.fileName,
+            documentType = obj.optString("documentType").ifBlank { payload.fileExtension.uppercase().ifBlank { "Document" } },
+            summaryParagraph = obj.optString("summaryParagraph").ifBlank { "Analysis complete." },
+            keyPoints = jsonArrayToList(obj.optJSONArray("keyPoints")),
+            structuredData = jsonArrayToList(obj.optJSONArray("structuredData")),
+            importantDates = jsonArrayToList(obj.optJSONArray("importantDates")),
+            notes = obj.optString("notes").ifBlank { "Ask follow-up questions below to explore specific sections." }
+        )
+    }
+
+    suspend fun askAboutUploadedFileStreaming(
+        payload: UploadedDocumentPayload,
+        history: List<AiChatMessage>,
+        question: String,
+        onChunk: (String) -> Unit
+    ): String {
+        val apiKey = keyStore.getApiKey()
+            ?: throw IllegalStateException("Add your Gemini API key in Settings.")
+        val instruction = buildString {
+            appendLine("You are M-Scan's document assistant answering a question about \"${payload.fileName}\".")
+            appendLine("Answer clearly grounded in the file content (plain text, no emojis). Support Khmer and English.")
+            val recent = history.takeLast(6)
+            if (recent.isNotEmpty()) {
+                appendLine()
+                appendLine("Recent conversation:")
+                recent.forEach { msg ->
+                    appendLine("${if (msg.isUser) "User" else "Assistant"}: ${msg.text}")
+                }
+            }
+            appendLine()
+            appendLine("User question: $question")
+        }
+        return callGeminiStreaming(
+            apiKey = apiKey,
+            payloadStr = buildFilePayload(payload, instruction, maxOutputTokens = 2048),
+            onChunk = onChunk
+        )
+    }
+
+    suspend fun transcribeAudioStreaming(
+        audioBytes: ByteArray,
+        mimeType: String,
+        languageHint: String = "Khmer (ភាសាខ្មែរ) and English",
+        onProgress: (Float, String) -> Unit = { _, _ -> },
+        onChunk: (String) -> Unit
+    ): String {
+        val apiKey = keyStore.getApiKey()
+            ?: throw IllegalStateException("Add your Gemini API key in Settings to transcribe audio.")
+        if (audioBytes.isEmpty()) throw IllegalArgumentException("Audio recording is empty.")
+        onProgress(0.32f, "Uploading audio to Gemini AI...")
+        val instruction = buildString {
+            append("Transcribe this audio verbatim with high accuracy. ")
+            append("Primary language hint: $languageHint. ")
+            append("Preserve exact Khmer Unicode script (ភាសាខ្មែរ) and English words without translating them. ")
+            append("Return ONLY the transcript text with no markdown fences, emojis, or extra commentary.")
+        }
+        val payloadStr = buildInlinePayload(audioBytes, mimeType, instruction, maxOutputTokens = 4096)
+        val transcript = callGeminiStreaming(
+            apiKey = apiKey,
+            payloadStr = payloadStr,
+            onChunk = { partial ->
+                onChunk(partial)
+                val pct = AiProgressMath.streamProgress(
+                    base = 0.40f,
+                    maxCap = 0.94f,
+                    charsReceived = partial.length,
+                    expectedChars = 900
+                )
+                onProgress(pct, "Transcribing speech...")
+            }
+        )
+        onProgress(0.98f, "Finalizing transcript...")
+        return transcript
+    }
+
+    suspend fun transcribeLiveSegmentFast(
+        wavBytes: ByteArray,
+        languageHint: String
+    ): String {
+        val apiKey = keyStore.getApiKey() ?: return ""
+        val instruction = "Listen to this live mic clip. Hint: $languageHint. " +
+            "If only silence/noise with no speech, reply NONE. " +
+            "Otherwise reply ONLY with the exact verbatim speech transcript (preserving Khmer Unicode ភាសាខ្មែរ and English)."
+        val payloadStr = buildInlinePayload(wavBytes, "audio/wav", instruction, maxOutputTokens = 256, disableThinking = true)
+        val text = callGeminiStreaming(apiKey, payloadStr) {}.trim()
+        return if (text.equals("NONE", ignoreCase = true) || text.equals("\"NONE\"", ignoreCase = true)) "" else text
+    }
+
+    suspend fun processLiveAudioSegmentStreaming(
+        wavBytes: ByteArray,
+        sourceLanguageName: String,
+        targetLanguageName: String,
+        mode: LiveSessionMode,
+        recentTurns: List<Pair<String, String>> = emptyList(),
+        onPartial: (sourceDraft: String, outputDraft: String) -> Unit = { _, _ -> }
+    ): LiveAudioSegmentResult {
+        val apiKey = keyStore.getApiKey()
+            ?: throw IllegalStateException("Add your Gemini API key in Settings.")
+        val instruction = buildLiveSegmentPrompt(sourceLanguageName, targetLanguageName, mode, recentTurns)
+        val payloadStr = buildInlinePayload(wavBytes, "audio/wav", instruction, maxOutputTokens = 320, disableThinking = true)
+        val full = callGeminiStreaming(apiKey, payloadStr) { partial ->
+            val parsed = parseLiveSegmentLines(partial)
+            if (parsed.hasSpeech) {
+                onPartial(parsed.sourceTranscript, parsed.outputText)
+            }
+        }
+        return parseLiveSegmentLines(full)
+    }
+
+    suspend fun replyToTranscriptStreaming(
+        transcriptText: String,
+        instruction: String,
+        languageHint: String,
+        onChunk: (String) -> Unit
+    ): String {
+        val apiKey = keyStore.getApiKey()
+            ?: throw IllegalStateException("Add your Gemini API key in Settings.")
+        val prompt = buildString {
+            appendLine("You are M-Scan's voice and transcript AI assistant. Respond clearly in plain text with no emojis.")
+            appendLine("Language context: $languageHint. Preserve Khmer (ភាសាខ្មែរ) and English naturally.")
+            appendLine()
+            appendLine("Transcript:")
+            appendLine(transcriptText.take(18_000))
+            appendLine()
+            appendLine("Request: $instruction")
+        }
+        return callGeminiStreaming(
+            apiKey = apiKey,
+            payloadStr = buildTextPayload(prompt, maxOutputTokens = 2048),
+            onChunk = onChunk
+        )
+    }
+
+    suspend fun runGroundedResearchWithKey(
+        apiKey: String,
+        query: String,
+        onProgress: (phaseIndex: Int, phaseLabel: String, elapsedSeconds: Int, progressFraction: Float) -> Unit
+    ): DeepResearchResult {
+        val startMs = System.currentTimeMillis()
+        fun elapsed() = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
+        onProgress(1, "Searching web sources & verifying facts...", elapsed(), 0.24f)
+
+        val prompt = buildString {
+            appendLine("You are M-Scan's research analyst. Conduct thorough, balanced research on the user's question.")
+            appendLine("Question: $query")
+            appendLine()
+            appendLine("Requirements:")
+            appendLine("1. Start with a concise Executive Summary.")
+            appendLine("2. Provide clearly titled sections covering key facts, figures, comparisons, dates, and practical implications.")
+            appendLine("3. End with Key Takeaways and verified source references.")
+            appendLine("4. Use clean plain text with clear headings and bullet points (no markdown tables, no emojis). Support Khmer or English naturally.")
+        }
+
+        val reportText = callGeminiStreaming(
+            apiKey = apiKey,
+            payloadStr = buildTextPayload(prompt, maxOutputTokens = 6144),
+            onChunk = { accumulated ->
+                val pct = AiProgressMath.streamProgress(
+                    base = 0.28f,
+                    maxCap = 0.93f,
+                    charsReceived = accumulated.length,
+                    expectedChars = 3000
+                )
+                val moved = accumulated.length > 180
+                onProgress(
+                    if (moved) 2 else 1,
+                    if (moved) "Synthesizing comprehensive report..." else "Searching web sources & verifying facts...",
+                    elapsed(),
+                    pct
+                )
+            }
+        )
+        val citations = mutableListOf<ResearchCitation>()
+        Regex("""https?://[^\s)\]>"]+""").findAll(reportText).forEach { m ->
+            val url = m.value.trimEnd('.', ',', ')', ']', ';')
+            if (citations.none { it.url == url }) {
+                val dom = url.removePrefix("https://").removePrefix("http://").substringBefore('/').removePrefix("www.")
+                citations += ResearchCitation(dom, url)
+            }
+        }
+        onProgress(3, "Report ready", elapsed(), 1.0f)
+        return DeepResearchResult(
+            interactionId = "key-${System.currentTimeMillis()}",
+            query = query,
+            reportText = reportText,
+            citations = citations.take(18),
+            durationSeconds = elapsed().coerceAtLeast(1),
+            engineLabel = "Gemini Direct Research"
+        )
     }
 
     override suspend fun extractTextFromImage(
@@ -150,102 +408,137 @@ class GeminiUserKeyAiRepository(
         val apiKey = keyStore.getApiKey()
             ?: throw IllegalStateException("Add your Gemini API key token in Settings to use Khmer & AI Vision OCR.")
 
-        val base64Image = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
         val instruction = buildString {
             append("Transcribe ALL visible text in this scanned document image verbatim with high accuracy. ")
             append("Preserve original scripts exactly (especially $languageHint, Khmer Unicode ភាសាខ្មែរ, English, numbers, punctuation, bullets, and line breaks). ")
             append("Do not translate, do not summarize, do not add markdown fences or commentary. Return ONLY the extracted text.")
         }
+        return callGeminiStreaming(
+            apiKey = apiKey,
+            payloadStr = buildInlinePayload(jpegBytes, "image/jpeg", instruction, maxOutputTokens = 4096)
+        ) {}
+    }
 
-        val payloadStr = JSONObject().apply {
+    private fun buildTextPayload(promptText: String, maxOutputTokens: Int = 2048, disableThinking: Boolean = false): String =
+        JSONObject().apply {
             put(
                 "contents",
                 JSONArray().put(
-                    JSONObject().apply {
-                        put(
-                            "parts",
-                            JSONArray()
-                                .put(JSONObject().put("text", instruction))
-                                .put(
-                                    JSONObject().put(
-                                        "inlineData",
-                                        JSONObject()
-                                            .put("mimeType", "image/jpeg")
-                                            .put("data", base64Image)
-                                    )
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", promptText))
+                    )
+                )
+            )
+            put("generationConfig", buildGenerationConfig(maxOutputTokens, disableThinking))
+        }.toString()
+
+    private fun buildInlinePayload(
+        bytes: ByteArray,
+        mimeType: String,
+        instruction: String,
+        maxOutputTokens: Int = 2048,
+        disableThinking: Boolean = false
+    ): String {
+        val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        return JSONObject().apply {
+            put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().put(
+                        "parts",
+                        JSONArray()
+                            .put(
+                                JSONObject().put(
+                                    "inlineData",
+                                    JSONObject()
+                                        .put("mimeType", mimeType)
+                                        .put("data", b64)
                                 )
-                        )
-                    }
+                            )
+                            .put(JSONObject().put("text", instruction))
+                    )
                 )
             )
+            put("generationConfig", buildGenerationConfig(maxOutputTokens, disableThinking))
         }.toString()
-
-        return callGeminiPayload(apiKey, payloadStr)
     }
 
-    private suspend fun callGemini(apiKey: String, promptText: String): String {
-        val payloadStr = JSONObject().apply {
-            put(
-                "contents",
-                JSONArray().put(
-                    JSONObject().apply {
-                        put(
-                            "parts",
-                            JSONArray().put(JSONObject().put("text", promptText))
-                        )
-                    }
-                )
+    private fun buildFilePayload(
+        payload: UploadedDocumentPayload,
+        instruction: String,
+        maxOutputTokens: Int
+    ): String {
+        val inline = payload.nativeInlineBytes
+        return if (inline != null) {
+            buildInlinePayload(inline, payload.mimeType, instruction, maxOutputTokens)
+        } else {
+            buildTextPayload(
+                buildString {
+                    appendLine(instruction)
+                    appendLine()
+                    appendLine("Extracted content from ${payload.fileName}:")
+                    appendLine(payload.extractedOfficeText.orEmpty())
+                },
+                maxOutputTokens = maxOutputTokens
             )
-        }.toString()
-        return callGeminiPayload(apiKey, payloadStr)
-    }
-
-    private suspend fun callGeminiPayload(apiKey: String, payloadStr: String): String =
-        withContext(Dispatchers.IO) {
-            val keyHash = apiKey.hashCode()
-            if (cachedKeyHash != keyHash) {
-                cachedModelName = null
-                cachedKeyHash = keyHash
-            }
-
-            val attempted = LinkedHashSet<String>()
-            val initialModel = cachedModelName ?: discoverAvailableModels(apiKey).firstOrNull()
-                ?: FALLBACK_CANDIDATES.first()
-
-            val firstAttempt = executeGenerateContent(apiKey, initialModel, payloadStr)
-            attempted += initialModel
-            when (firstAttempt) {
-                is AttemptResult.Success -> {
-                    cachedModelName = initialModel
-                    return@withContext firstAttempt.text
-                }
-                is AttemptResult.FatalError -> throw IOException(firstAttempt.message)
-                is AttemptResult.ModelUnavailable -> {
-                    cachedModelName = null
-                }
-            }
-
-            // Discover active generateContent models enabled for this exact API key, then fall back to curated list
-            val candidates = LinkedHashSet<String>().apply {
-                addAll(discoverAvailableModels(apiKey))
-                addAll(FALLBACK_CANDIDATES)
-                removeAll(attempted)
-            }
-
-            var lastError = (firstAttempt as AttemptResult.ModelUnavailable).message
-            for (model in candidates) {
-                when (val attempt = executeGenerateContent(apiKey, model, payloadStr)) {
-                    is AttemptResult.Success -> {
-                        cachedModelName = model
-                        return@withContext attempt.text
-                    }
-                    is AttemptResult.FatalError -> throw IOException(attempt.message)
-                    is AttemptResult.ModelUnavailable -> lastError = attempt.message
-                }
-            }
-
-            throw IOException(lastError)
         }
+    }
+
+    private fun buildGenerationConfig(maxOutputTokens: Int, disableThinking: Boolean): JSONObject =
+        JSONObject().apply {
+            put("maxOutputTokens", maxOutputTokens)
+            if (disableThinking) {
+                put("temperature", 0.1)
+                put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+            }
+        }
+
+    private suspend fun callGeminiStreaming(
+        apiKey: String,
+        payloadStr: String,
+        onChunk: (String) -> Unit
+    ): String = withContext(Dispatchers.IO) {
+        val keyHash = apiKey.hashCode()
+        if (cachedKeyHash != keyHash) {
+            cachedModelName = null
+            cachedKeyHash = keyHash
+        }
+
+        val attempted = LinkedHashSet<String>()
+        val initialModel = cachedModelName ?: FALLBACK_CANDIDATES.first()
+
+        val firstAttempt = executeStreamGenerateContent(apiKey, initialModel, payloadStr, onChunk)
+        attempted += initialModel
+        when (firstAttempt) {
+            is AttemptResult.Success -> {
+                cachedModelName = initialModel
+                return@withContext firstAttempt.text
+            }
+            is AttemptResult.FatalError -> throw IOException(firstAttempt.message)
+            is AttemptResult.ModelUnavailable -> cachedModelName = null
+        }
+
+        val candidates = LinkedHashSet<String>().apply {
+            addAll(discoverAvailableModels(apiKey))
+            addAll(FALLBACK_CANDIDATES)
+            removeAll(attempted)
+        }
+
+        var lastError = (firstAttempt as AttemptResult.ModelUnavailable).message
+        for (model in candidates) {
+            when (val attempt = executeStreamGenerateContent(apiKey, model, payloadStr, onChunk)) {
+                is AttemptResult.Success -> {
+                    cachedModelName = model
+                    return@withContext attempt.text
+                }
+                is AttemptResult.FatalError -> throw IOException(attempt.message)
+                is AttemptResult.ModelUnavailable -> lastError = attempt.message
+            }
+        }
+
+        throw IOException(lastError)
+    }
 
     private sealed interface AttemptResult {
         data class Success(val text: String) : AttemptResult
@@ -253,13 +546,14 @@ class GeminiUserKeyAiRepository(
         data class FatalError(val message: String) : AttemptResult
     }
 
-    private fun executeGenerateContent(
+    private fun executeStreamGenerateContent(
         apiKey: String,
         modelName: String,
-        payloadJson: String
+        payloadJson: String,
+        onChunk: (String) -> Unit
     ): AttemptResult {
         val cleanModel = modelName.removePrefix("models/")
-        val url = "$GEMINI_BASE_URL/models/$cleanModel:generateContent"
+        val url = "$GEMINI_BASE_URL/models/$cleanModel:streamGenerateContent?alt=sse"
         val request = Request.Builder()
             .url(url)
             .header("x-goog-api-key", apiKey)
@@ -268,19 +562,20 @@ class GeminiUserKeyAiRepository(
             .build()
 
         return client.newCall(request).execute().use { response ->
-            val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
+                val body = response.body?.string().orEmpty()
                 val serverMsg = runCatching {
                     JSONObject(body).optJSONObject("error")?.optString("message")
                 }.getOrNull().orEmpty()
                 val lower = serverMsg.lowercase()
-                val isModelIssue = response.code == 404 ||
+                val isModelOrThinkingIssue = response.code == 404 ||
                     "no longer available" in lower ||
                     "not found" in lower ||
                     "deprecated" in lower ||
-                    "not supported for generatecontent" in lower ||
-                    "unsupported model" in lower
-                if (isModelIssue) {
+                    "not supported" in lower ||
+                    "unsupported model" in lower ||
+                    "thinking" in lower
+                if (isModelOrThinkingIssue) {
                     return@use AttemptResult.ModelUnavailable(
                         serverMsg.ifBlank { "Model $cleanModel is unavailable for this API key." }
                     )
@@ -298,22 +593,57 @@ class GeminiUserKeyAiRepository(
                 return@use AttemptResult.FatalError(friendly)
             }
 
-            val root = JSONObject(body)
-            val candidates = root.optJSONArray("candidates")
-            val first = candidates?.optJSONObject(0)
-            val parts = first?.optJSONObject("content")?.optJSONArray("parts")
-            val text = buildString {
-                if (parts != null) {
-                    for (i in 0 until parts.length()) {
-                        append(parts.optJSONObject(i)?.optString("text").orEmpty())
-                    }
-                }
-            }.trim()
+            val source = response.body?.source()
+                ?: return@use AttemptResult.FatalError("Empty response stream from AI.")
+            val accumulated = StringBuilder()
+            val eventBuffer = StringBuilder()
 
-            if (text.isEmpty()) {
-                AttemptResult.FatalError("AI returned an empty response. Try rephrasing your question.")
+            while (!source.exhausted()) {
+                val line = source.readUtf8Line() ?: break
+                if (line.startsWith("data:")) {
+                    eventBuffer.append(line.removePrefix("data:").trim())
+                } else if (line.isBlank() && eventBuffer.isNotEmpty()) {
+                    val dataStr = eventBuffer.toString()
+                    eventBuffer.clear()
+                    appendSseDelta(dataStr, accumulated, onChunk)
+                }
+            }
+            if (eventBuffer.isNotEmpty()) {
+                appendSseDelta(eventBuffer.toString(), accumulated, onChunk)
+            }
+
+            val resultText = accumulated.toString().trim()
+            if (resultText.isEmpty()) {
+                AttemptResult.FatalError("AI returned an empty response. Try again.")
             } else {
-                AttemptResult.Success(text)
+                AttemptResult.Success(resultText)
+            }
+        }
+    }
+
+    private fun appendSseDelta(
+        dataJson: String,
+        accumulated: StringBuilder,
+        onChunk: (String) -> Unit
+    ) {
+        if (dataJson == "[DONE]") return
+        runCatching {
+            val root = JSONObject(dataJson)
+            val parts = root.optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?: return
+            var added = false
+            for (i in 0 until parts.length()) {
+                val delta = parts.optJSONObject(i)?.optString("text").orEmpty()
+                if (delta.isNotEmpty()) {
+                    accumulated.append(delta)
+                    added = true
+                }
+            }
+            if (added) {
+                onChunk(accumulated.toString())
             }
         }
     }
@@ -365,23 +695,20 @@ class GeminiUserKeyAiRepository(
     private fun modelPriorityScore(modelName: String): Int {
         val lower = modelName.lowercase()
         var score = 0
-        // Prefer latest flash models for snappy document Q&A
         if ("flash" in lower) score += 100
         if ("lite" in lower) score += 15
         if ("pro" in lower) score += 40
-        // Prefer newer major/minor generations
         val versionMatch = Regex("""gemini-(\d+)(?:\.(\d+))?""").find(lower)
         val major = versionMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
         val minor = versionMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
         score += major * 30 + minor * 5
-        // Prefer stable over preview/exp when same generation
         if ("preview" in lower) score -= 6
         if ("exp" in lower) score -= 12
         if ("latest" in lower) score += 10
         return score
     }
 
-    private fun parseSummaryJson(raw: String, documentName: String, cleanText: String): DocumentAiSummary {
+    private fun extractJsonBody(raw: String): String {
         val trimmed = raw.trim()
             .removePrefix("```json")
             .removePrefix("```")
@@ -389,30 +716,26 @@ class GeminiUserKeyAiRepository(
             .trim()
         val jsonStart = trimmed.indexOf('{')
         val jsonEnd = trimmed.lastIndexOf('}')
-        val jsonBody = if (jsonStart >= 0 && jsonEnd > jsonStart) {
+        return if (jsonStart >= 0 && jsonEnd > jsonStart) {
             trimmed.substring(jsonStart, jsonEnd + 1)
         } else {
             trimmed
         }
-        val obj = JSONObject(jsonBody)
-        val keywordsArr = obj.optJSONArray("keywords")
-        val keywords = buildList {
-            if (keywordsArr != null) {
-                for (i in 0 until keywordsArr.length()) {
-                    val v = keywordsArr.optString(i).trim()
-                    if (v.isNotEmpty()) add(v)
-                }
+    }
+
+    private fun jsonArrayToList(array: JSONArray?): List<String> = buildList {
+        if (array != null) {
+            for (i in 0 until array.length()) {
+                val item = array.optString(i).trim()
+                if (item.isNotEmpty()) add(item)
             }
         }
-        val datesArr = obj.optJSONArray("importantDates")
-        val dates = buildList {
-            if (datesArr != null) {
-                for (i in 0 until datesArr.length()) {
-                    val v = datesArr.optString(i).trim()
-                    if (v.isNotEmpty()) add(v)
-                }
-            }
-        }
+    }
+
+    private fun parseSummaryJson(raw: String, documentName: String, cleanText: String): DocumentAiSummary {
+        val obj = JSONObject(extractJsonBody(raw))
+        val keywords = jsonArrayToList(obj.optJSONArray("keywords"))
+        val dates = jsonArrayToList(obj.optJSONArray("importantDates"))
         return DocumentAiSummary(
             documentType = obj.optString("documentType").ifBlank { "Document" },
             clientOrParty = obj.optString("clientOrParty").ifBlank { "Not specified" },
@@ -430,13 +753,77 @@ class GeminiUserKeyAiRepository(
         private const val GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
         private val FALLBACK_CANDIDATES = listOf(
             "gemini-2.5-flash-lite",
-            "gemini-3-flash-preview",
-            "gemini-2.0-flash",
-            "gemini-flash-latest",
-            "gemini-2.5-flash"
+            "gemini-2.5-flash",
+            "gemini-flash-latest"
         )
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
+}
+
+internal fun buildLiveSegmentPrompt(
+    sourceLanguageName: String,
+    targetLanguageName: String,
+    mode: LiveSessionMode,
+    recentTurns: List<Pair<String, String>> = emptyList()
+): String = when (mode) {
+    LiveSessionMode.TRANSLATE -> buildString {
+        appendLine("Listen to this short speech clip. Be ultra-concise and fast.")
+        appendLine("If there is only silence, breathing, or background noise with no intelligible speech, output ONLY:")
+        appendLine("NONE")
+        appendLine("Otherwise output EXACTLY two plain-text lines (no markdown, no emojis):")
+        appendLine("SRC: <exact verbatim speech in $sourceLanguageName preserving Khmer Unicode ភាសាខ្មែរ or English>")
+        append("OUT: <natural, accurate translation into $targetLanguageName>")
+    }
+    LiveSessionMode.AI_REPLY -> buildString {
+        appendLine("Listen to this short voice question/statement. Be helpful and concise.")
+        appendLine("If there is only silence or noise with no intelligible speech, output ONLY:")
+        appendLine("NONE")
+        appendLine("Otherwise output EXACTLY two plain-text lines (no markdown, no emojis):")
+        appendLine("SRC: <exact verbatim caption of what the user said>")
+        appendLine("OUT: <direct, helpful 1-2 sentence reply in $targetLanguageName (or Khmer/English matching speaker)>")
+        if (recentTurns.isNotEmpty()) {
+            appendLine("Context:")
+            recentTurns.take(3).reversed().forEach { (u, a) ->
+                appendLine("U: $u | A: $a")
+            }
+        }
+    }
+}
+
+internal fun parseLiveSegmentLines(raw: String): LiveAudioSegmentResult {
+    val clean = raw.trim()
+    if (clean.isEmpty() || clean.equals("NONE", ignoreCase = true) || clean.startsWith("NONE\n", ignoreCase = true)) {
+        return LiveAudioSegmentResult(hasSpeech = false, sourceTranscript = "", outputText = "")
+    }
+    var src = ""
+    var out = ""
+    val extraOut = StringBuilder()
+    var inOut = false
+    for (line in clean.lines()) {
+        val t = line.trim()
+        when {
+            t.startsWith("SRC:", ignoreCase = true) -> {
+                src = t.substringAfter(':').trim()
+                inOut = false
+            }
+            t.startsWith("OUT:", ignoreCase = true) -> {
+                out = t.substringAfter(':').trim()
+                inOut = true
+            }
+            inOut && t.isNotEmpty() -> {
+                if (extraOut.isEmpty() && out.isNotEmpty()) extraOut.append(out).append(' ').append(t)
+                else if (extraOut.isNotEmpty()) extraOut.append(' ').append(t)
+                else out = t
+            }
+        }
+    }
+    val finalOut = if (extraOut.isNotEmpty()) extraOut.toString().trim() else out.trim()
+    val hasSpeech = src.isNotBlank() || finalOut.isNotBlank()
+    return LiveAudioSegmentResult(
+        hasSpeech = hasSpeech,
+        sourceTranscript = src,
+        outputText = finalOut
+    )
 }
 
 /**

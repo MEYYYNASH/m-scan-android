@@ -112,6 +112,21 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             }
         )
 
+    private fun createFastGeneralModel(
+        modelName: String,
+        level: ThinkingLevel,
+        maxTokens: Int = 320
+    ): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                maxOutputTokens = maxTokens
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            }
+        )
+
     private fun createStructuredModel(
         modelName: String,
         level: ThinkingLevel,
@@ -516,25 +531,6 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
         return extracted
     }
 
-    private val liveSegmentSchema by lazy {
-        Schema.obj(
-            properties = mapOf(
-                "hasSpeech" to Schema.boolean(description = "True only if intelligible human speech is present; false for silence or background noise"),
-                "sourceTranscript" to Schema.string(description = "Exact caption of what the speaker said, or empty string if no speech"),
-                "outputText" to Schema.string(description = "Translated caption or AI reply depending on requested mode, or empty string if no speech")
-            )
-        )
-    }
-
-    private val fastCaptionSchema by lazy {
-        Schema.obj(
-            properties = mapOf(
-                "hasSpeech" to Schema.boolean(description = "True only if intelligible speech is present"),
-                "transcript" to Schema.string(description = "Exact verbatim speech transcript, or empty string if only noise/silence")
-            )
-        )
-    }
-
     private fun createSearchResearchModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
@@ -555,20 +551,20 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
         createSearchResearchModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
     }
 
-    private val fastLiveSegmentModel by lazy {
-        createStructuredModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, liveSegmentSchema)
+    private val fastLiveSegmentGeneralModel by lazy {
+        createFastGeneralModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, maxTokens = 320)
     }
 
-    private val fallbackLiveSegmentModel by lazy {
-        createStructuredModel("gemini-4-hydrogen", ThinkingLevel.LOW, liveSegmentSchema)
+    private val fallbackLiveSegmentGeneralModel by lazy {
+        createFastGeneralModel("gemini-4-hydrogen", ThinkingLevel.LOW, maxTokens = 320)
     }
 
-    private val fastCaptionModel by lazy {
-        createStructuredModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, fastCaptionSchema)
+    private val fastCaptionGeneralModel by lazy {
+        createFastGeneralModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, maxTokens = 256)
     }
 
-    private val fallbackCaptionModel by lazy {
-        createStructuredModel("gemini-4-hydrogen", ThinkingLevel.LOW, fastCaptionSchema)
+    private val fallbackCaptionGeneralModel by lazy {
+        createFastGeneralModel("gemini-4-hydrogen", ThinkingLevel.LOW, maxTokens = 256)
     }
 
     /**
@@ -686,71 +682,47 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
      * Real-time VAD speech segment processor for Live Captions:
      * supports both `LiveSessionMode.TRANSLATE` (source caption + translation)
      * and `LiveSessionMode.AI_REPLY` (source caption + helpful conversational AI reply).
+     * Streams partial caption and output text progressively as tokens arrive.
      */
     suspend fun processLiveAudioSegment(
         wavBytes: ByteArray,
         sourceLanguageName: String,
         targetLanguageName: String,
         mode: LiveSessionMode,
-        recentTurns: List<Pair<String, String>> = emptyList()
+        recentTurns: List<Pair<String, String>> = emptyList(),
+        onPartial: (sourceDraft: String, outputDraft: String) -> Unit = { _, _ -> }
     ): LiveAudioSegmentResult {
-        val contextSnippet = if (recentTurns.isNotEmpty() && mode == LiveSessionMode.AI_REPLY) {
-            buildString {
-                appendLine("Recent conversation for context:")
-                recentTurns.take(4).reversed().forEach { (u, a) ->
-                    appendLine("User: $u")
-                    appendLine("Assistant: $a")
-                }
-            }
-        } else ""
-
-        val instruction = when (mode) {
-            LiveSessionMode.TRANSLATE -> buildString {
-                append("Listen carefully to the audio clip. ")
-                append("If there is only silence, breathing, or background noise with no intelligible speech, set hasSpeech=false and empty strings. ")
-                append("Otherwise set hasSpeech=true, set sourceTranscript to the exact verbatim caption in $sourceLanguageName (or spoken Khmer/English), ")
-                append("and set outputText to the natural, accurate translation into $targetLanguageName. ")
-                append("Preserve Khmer Unicode script properly when Khmer is spoken or targeted. No emojis.")
-            }
-            LiveSessionMode.AI_REPLY -> buildString {
-                append("Listen carefully to the user's spoken audio clip. ")
-                append("If there is only silence, breathing, or background noise with no intelligible speech, set hasSpeech=false and empty strings. ")
-                append("Otherwise set hasSpeech=true, set sourceTranscript to the exact verbatim caption of what the user said, ")
-                append("and set outputText to a direct, helpful, natural conversational AI reply in $targetLanguageName (or matching Khmer/English if user addressed you in that language). ")
-                append("Keep the AI reply concise (1 to 3 clear sentences) and plain text with no emojis. ")
-                append(contextSnippet)
-            }
-        }
+        val instruction = buildLiveSegmentPrompt(
+            sourceLanguageName = sourceLanguageName,
+            targetLanguageName = targetLanguageName,
+            mode = mode,
+            recentTurns = recentTurns
+        )
 
         val prompt = content {
             inlineData(wavBytes, "audio/wav")
             text(instruction)
         }
 
-        val jsonStr = runWithFallback(primary = fastLiveSegmentModel, fallback = fallbackLiveSegmentModel) { model ->
+        val raw = runWithFallback(
+            primary = fastLiveSegmentGeneralModel,
+            fallback = fallbackLiveSegmentGeneralModel
+        ) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
                 val delta = chunk.text
-                if (!delta.isNullOrEmpty()) buffer.append(delta)
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                    val parsed = parseLiveSegmentLines(buffer.toString())
+                    if (parsed.hasSpeech) {
+                        onPartial(parsed.sourceTranscript, parsed.outputText)
+                    }
+                }
             }
             buffer.toString()
         }
 
-        if (jsonStr.isBlank()) {
-            return LiveAudioSegmentResult(hasSpeech = false, sourceTranscript = "", outputText = "")
-        }
-        val obj = JSONObject(jsonStr)
-        val hasSpeech = obj.optBoolean("hasSpeech", false)
-        val src = obj.optString("sourceTranscript").trim()
-        val out = obj.optString("outputText").trim()
-        if (!hasSpeech || (src.isBlank() && out.isBlank())) {
-            return LiveAudioSegmentResult(hasSpeech = false, sourceTranscript = "", outputText = "")
-        }
-        return LiveAudioSegmentResult(
-            hasSpeech = true,
-            sourceTranscript = src,
-            outputText = out
-        )
+        return parseLiveSegmentLines(raw)
     }
 
     /**
@@ -764,23 +736,26 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             inlineData(wavBytes, "audio/wav")
             text(
                 "Listen to this live microphone segment. Language hint: $languageHint. " +
-                    "If there is only silence or background noise without clear speech, set hasSpeech=false and transcript=\"\". " +
-                    "Otherwise set hasSpeech=true and transcript to the verbatim caption preserving Khmer Unicode script (ភាសាខ្មែរ) and English words. " +
+                    "If there is only silence or background noise without clear speech, reply ONLY: NONE. " +
+                    "Otherwise reply ONLY with the exact verbatim speech transcript preserving Khmer Unicode script (ភាសាខ្មែរ) and English words. " +
                     "No commentary, no emojis."
             )
         }
-        val jsonStr = runWithFallback(primary = fastCaptionModel, fallback = fallbackCaptionModel) { model ->
+        val text = runWithFallback(
+            primary = fastCaptionGeneralModel,
+            fallback = fallbackCaptionGeneralModel
+        ) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) buffer.append(delta)
             }
-            buffer.toString()
+            buffer.toString().trim()
         }
-        if (jsonStr.isBlank()) return ""
-        val obj = JSONObject(jsonStr)
-        if (!obj.optBoolean("hasSpeech", false)) return ""
-        return obj.optString("transcript").trim()
+        if (text.isBlank() || text.equals("NONE", ignoreCase = true) || text.equals("\"NONE\"", ignoreCase = true)) {
+            return ""
+        }
+        return text
     }
 
     /**

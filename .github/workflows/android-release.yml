@@ -253,7 +253,7 @@ jobs:
           chmod 600 "${RUNNER_TEMP}/mscan-release.jks"
 
           KEYSTORE_PATH="${RUNNER_TEMP}/mscan-release.jks" \
-            "${GRADLE_CMD}" :app:assembleRelease --stacktrace
+            "${GRADLE_CMD}" :app:assembleRelease -Pmscan.abiFilters=arm64-v8a --stacktrace
 
           TAG="${{ steps.meta.outputs.tag }}"
           BUILD_TOOLS_DIR="$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)"
@@ -295,7 +295,7 @@ jobs:
         if: steps.meta.outputs.has_release_secrets != 'true'
         id: build_preview
         run: |
-          "${GRADLE_CMD}" :app:assembleDebug --stacktrace
+          "${GRADLE_CMD}" :app:assembleDebug -Pmscan.abiFilters=arm64-v8a --stacktrace
 
           TAG="${{ steps.meta.outputs.release_tag }}"
           BUILD_TOOLS_DIR="$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)"

@@ -26,16 +26,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.RotateRight
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Draw
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -72,6 +62,7 @@ import com.example.core.pdf.PdfEditSpec
 import com.example.core.pdf.PdfEngine
 import com.example.core.storage.DocumentStorageManager
 import com.example.ui.MScanAppViewModel
+import com.example.ui.components.MScanIcons
 import com.example.ui.components.SignaturePadDialog
 import java.io.File
 
@@ -247,7 +238,7 @@ fun PdfStudioScreen(
                                     .height(50.dp)
                                     .testTag("studio_images_to_pdf_btn")
                             ) {
-                                Icon(Icons.Filled.Image, null, modifier = Modifier.size(18.dp))
+                                Icon(MScanIcons.Image, null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text("Select Images & Build PDF")
                             }
@@ -287,7 +278,7 @@ fun PdfStudioScreen(
                                     .height(50.dp)
                                     .testTag("studio_text_to_pdf_btn")
                             ) {
-                                Icon(Icons.Filled.PictureAsPdf, null, modifier = Modifier.size(18.dp))
+                                Icon(MScanIcons.Pdf, null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text("Generate Validated PDF")
                             }
@@ -416,22 +407,22 @@ fun PdfStudioScreen(
                                                 val moved = pageOrder.removeAt(idx)
                                                 pageOrder.add(idx - 1, moved)
                                             }
-                                        ) { Icon(Icons.Filled.ArrowUpward, "Move Up") }
+                                        ) { Icon(MScanIcons.ArrowUp, "Move Up", modifier = Modifier.size(20.dp)) }
                                         IconButton(
                                             enabled = idx < pageOrder.lastIndex,
                                             onClick = {
                                                 val moved = pageOrder.removeAt(idx)
                                                 pageOrder.add(idx + 1, moved)
                                             }
-                                        ) { Icon(Icons.Filled.ArrowDownward, "Move Down") }
+                                        ) { Icon(MScanIcons.ArrowDown, "Move Down", modifier = Modifier.size(20.dp)) }
                                         IconButton(onClick = {
                                             pageRotations[srcPageIdx] = (rot + 90) % 360
-                                        }) { Icon(Icons.AutoMirrored.Filled.RotateRight, "Rotate 90°") }
+                                        }) { Icon(MScanIcons.RotateRight, "Rotate 90°", modifier = Modifier.size(20.dp)) }
                                         IconButton(
                                             enabled = pageOrder.size > 1,
                                             onClick = { pageOrder.removeAt(idx) }
                                         ) {
-                                            Icon(Icons.Filled.Delete, "Remove Page", tint = MaterialTheme.colorScheme.error)
+                                            Icon(MScanIcons.Trash, "Remove Page", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
                                         }
                                     }
                                 }
@@ -471,7 +462,7 @@ fun PdfStudioScreen(
                                     modifier = Modifier.fillMaxWidth().height(48.dp)
                                 ) {
                                     Icon(
-                                        if (signatureBitmap != null) Icons.Filled.Check else Icons.Filled.Draw,
+                                        if (signatureBitmap != null) MScanIcons.Check else MScanIcons.Edit,
                                         null,
                                         modifier = Modifier.size(18.dp)
                                     )

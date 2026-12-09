@@ -12,10 +12,25 @@
 #   public *;
 #}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep Kotlin metadata and reflection attributes for Moshi / Retrofit / Coroutines
+-keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,AnnotationDefault
+-keepclassmembers class * {
+    @com.squareup.moshi.Json <fields>;
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep Retrofit & Moshi updater models and generated adapters
+-keep class com.example.core.updater.** { *; }
+-keep interface com.example.core.updater.** { *; }
+
+# Keep OpenCV JNI classes called by native libopencv_java4.so
+-keep class org.opencv.** { *; }
+-dontwarn org.opencv.**
+
+# Keep ML Kit, reCAPTCHA Enterprise & Firebase consumer safety
+-keep class com.google.android.recaptcha.** { *; }
+-dontwarn com.google.android.recaptcha.**
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.firebase.**
+-dontwarn org.slf4j.**
+-dontwarn javax.annotation.**
+

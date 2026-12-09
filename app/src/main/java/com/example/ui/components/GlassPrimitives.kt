@@ -391,7 +391,9 @@ fun GlassErrorCard(
     message: String,
     fixLabel: String,
     onFix: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    secondaryLabel: String? = null,
+    onSecondary: (() -> Unit)? = null
 ) {
     val ext = LocalMScanColors.current
     val errColor = MaterialTheme.colorScheme.error
@@ -441,20 +443,39 @@ fun GlassErrorCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(14.dp))
-            Button(
-                onClick = onFix,
-                shape = MScanRadii.PillShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ext.actionAccent,
-                    contentColor = ext.onActionAccent
-                ),
-                modifier = Modifier.height(48.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = fixLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
+                Button(
+                    onClick = onFix,
+                    shape = MScanRadii.PillShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ext.actionAccent,
+                        contentColor = ext.onActionAccent
+                    ),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text(
+                        text = fixLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+                }
+                if (secondaryLabel != null && onSecondary != null) {
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = onSecondary,
+                        shape = MScanRadii.PillShape,
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text(
+                            text = secondaryLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        )
+                    }
+                }
             }
         }
     }

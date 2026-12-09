@@ -48,8 +48,8 @@ object ApkVerifier {
 
     fun computeFileSha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().buffered().use { input ->
-            val buffer = ByteArray(16 * 1024)
+        file.inputStream().buffered(64 * 1024).use { input ->
+            val buffer = ByteArray(64 * 1024)
             var bytesRead = input.read(buffer)
             while (bytesRead != -1) {
                 digest.update(buffer, 0, bytesRead)

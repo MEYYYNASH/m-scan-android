@@ -122,4 +122,44 @@ class PdfAndAiUnitTest {
         assertTrue(TagMetadata.matchesTag(doc.tags, "Receipt"))
         assertFalse(TagMetadata.matchesTag(doc.tags, "Medical"))
     }
+
+    @Test
+    fun `parseLiveSegmentLines handles silence, partial streaming drafts, and full SRC OUT pairs`() {
+        val silent = com.example.core.ai.parseLiveSegmentLines("NONE")
+        assertFalse(silent.hasSpeech)
+        assertEquals("", silent.sourceTranscript)
+        assertEquals("", silent.outputText)
+
+        val partialSrcOnly = com.example.core.ai.parseLiveSegmentLines("SRC: សួស្តី បង")
+        assertTrue(partialSrcOnly.hasSpeech)
+        assertEquals("សួស្តី បង", partialSrcOnly.sourceTranscript)
+        assertEquals("", partialSrcOnly.outputText)
+
+        val fullPair = com.example.core.ai.parseLiveSegmentLines(
+            "SRC: សួស្តី តើអ្នកសុខសប្បាយជាទេ?\nOUT: Hello, how are you?\nNice to meet you."
+        )
+        assertTrue(fullPair.hasSpeech)
+        assertEquals("សួស្តី តើអ្នកសុខសប្បាយជាទេ?", fullPair.sourceTranscript)
+        assertEquals("Hello, how are you? Nice to meet you.", fullPair.outputText)
+    }
+
+    @Test
+    fun `buildLiveSegmentPrompt includes mode-specific instructions and recent context`() {
+        val translatePrompt = com.example.core.ai.buildLiveSegmentPrompt(
+            sourceLanguageName = "Khmer (ភាសាខ្មែរ)",
+            targetLanguageName = "English (English)",
+            mode = com.example.core.ai.LiveSessionMode.TRANSLATE
+        )
+        assertTrue(translatePrompt.contains("SRC:"))
+        assertTrue(translatePrompt.contains("OUT:"))
+        assertTrue(translatePrompt.contains("NONE"))
+
+        val replyPrompt = com.example.core.ai.buildLiveSegmentPrompt(
+            sourceLanguageName = "English",
+            targetLanguageName = "English",
+            mode = com.example.core.ai.LiveSessionMode.AI_REPLY,
+            recentTurns = listOf("What time?" to "At 3 PM.")
+        )
+        assertTrue(replyPrompt.contains("U: What time? | A: At 3 PM."))
+    }
 }

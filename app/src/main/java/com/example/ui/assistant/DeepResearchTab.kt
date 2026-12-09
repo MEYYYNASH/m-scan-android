@@ -365,11 +365,15 @@ fun DeepResearchTab(
 
         state.error?.let { err ->
             item(key = "research_error") {
+                val needsSettings = err.contains("App Check", ignoreCase = true) ||
+                    err.contains("API key", ignoreCase = true)
                 GlassErrorCard(
                     title = "Deep Research failed",
                     message = err,
                     fixLabel = "Retry",
-                    onFix = { viewModel.startDeepResearch(queryInput) }
+                    onFix = { viewModel.startDeepResearch(queryInput) },
+                    secondaryLabel = if (needsSettings) "Open Settings" else null,
+                    onSecondary = if (needsSettings) onOpenSettings else null
                 )
             }
         }

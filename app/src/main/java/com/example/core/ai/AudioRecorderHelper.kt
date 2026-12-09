@@ -184,7 +184,7 @@ class AudioRecorderHelper {
                 }
 
                 // Flush trailing spoken segment when recording stops
-                if (segmentChannel != null && inSpeech && speechMs >= 300) {
+                if (segmentChannel != null && inSpeech && speechMs >= 220) {
                     val tail = synchronized(segmentBuffer) {
                         segmentBuffer.toByteArray().also { segmentBuffer.reset() }
                     }
@@ -258,12 +258,12 @@ class AudioRecorderHelper {
     companion object {
         const val SAMPLE_RATE = 16_000
         private const val MAX_PCM_BYTES = 18 * 1024 * 1024 // ~9.5 minutes at 16kHz mono 16-bit
-        private const val VAD_RMS_THRESHOLD = 0.048f
-        private const val PRE_ROLL_CHUNKS = 5 // ~320 ms pre-speech context
-        private const val MIN_SPEECH_MS = 450
-        private const val SILENCE_END_MS = 900
-        private const val MAX_VAD_SEGMENT_PCM_BYTES = SAMPLE_RATE * 2 * 7 // 7 seconds max per live caption chunk
-        private const val MIN_EMIT_PCM_BYTES = SAMPLE_RATE * 2 / 2 // 0.5 seconds minimum
+        private const val VAD_RMS_THRESHOLD = 0.032f
+        private const val PRE_ROLL_CHUNKS = 4 // ~256 ms pre-speech context
+        private const val MIN_SPEECH_MS = 260
+        private const val SILENCE_END_MS = 450
+        private const val MAX_VAD_SEGMENT_PCM_BYTES = SAMPLE_RATE * 2 * 4 // 4 seconds max per live caption chunk
+        private const val MIN_EMIT_PCM_BYTES = SAMPLE_RATE * 2 / 3 // ~0.33 seconds minimum
 
         fun computeNormalizedRms(pcm16Le: ByteArray, length: Int): Float {
             if (length < 2) return 0f

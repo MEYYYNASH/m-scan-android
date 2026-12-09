@@ -181,27 +181,40 @@ class UpdateManager(
 
             val totalBytes = body.contentLength().takeIf { it > 0L } ?: release.apkAsset.size
             var downloaded = 0L
-            body.byteStream().use { input ->
-                FileOutputStream(targetApk).use { output ->
-                    val buffer = ByteArray(16 * 1024)
+            var lastEmitMs = 0L
+            _state.value = UpdateUiState.Downloading(
+                installedVersion = installed,
+                release = release,
+                progress = 0f,
+                downloadedBytes = 0L,
+                totalBytes = totalBytes
+            )
+            body.byteStream().buffered(64 * 1024).use { input ->
+                FileOutputStream(targetApk).buffered(64 * 1024).use { output ->
+                    val buffer = ByteArray(64 * 1024)
                     var read = input.read(buffer)
                     while (read != -1) {
                         output.write(buffer, 0, read)
                         downloaded += read
-                        val progress = if (totalBytes > 0L) {
-                            (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                        } else {
-                            0f
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (now - lastEmitMs >= 120L || (totalBytes > 0L && downloaded >= totalBytes)) {
+                            lastEmitMs = now
+                            val progress = if (totalBytes > 0L) {
+                                (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                            } else {
+                                0f
+                            }
+                            _state.value = UpdateUiState.Downloading(
+                                installedVersion = installed,
+                                release = release,
+                                progress = progress,
+                                downloadedBytes = downloaded,
+                                totalBytes = totalBytes
+                            )
                         }
-                        _state.value = UpdateUiState.Downloading(
-                            installedVersion = installed,
-                            release = release,
-                            progress = progress,
-                            downloadedBytes = downloaded,
-                            totalBytes = totalBytes
-                        )
                         read = input.read(buffer)
                     }
+                    output.flush()
                 }
             }
 

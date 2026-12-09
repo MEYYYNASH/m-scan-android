@@ -20,6 +20,9 @@ private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 private const val APPCHECK_STATE_PREFS = "com.meyastra.mscan.appcheck_state"
 private const val HARNESS_TOKEN_VERIFIED_KEY = "harness_token_verified"
 
+private const val APPCHECK_TOKEN_STORE_PREFIX = "com.google.firebase.appcheck.store."
+private const val LAST_PROVIDER_CHOICE_KEY = "last_provider_choice"
+
 internal enum class AppCheckProviderChoice {
     DEBUG,
     RECAPTCHA,
@@ -52,16 +55,19 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             siteKey = siteKey
         )
 
+        val appCheck = FirebaseAppCheck.getInstance()
+        appCheck.setTokenAutoRefreshEnabled(true)
+
         when (choice) {
             AppCheckProviderChoice.DEBUG -> {
-                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                appCheck.installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance()
                 )
                 Log.d(TAG, "DebugAppCheckProviderFactory installed.")
             }
             AppCheckProviderChoice.RECAPTCHA -> {
                 if (!siteKey.isNullOrBlank()) {
-                    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    appCheck.installAppCheckProviderFactory(
                         RecaptchaAppCheckProviderFactory.getInstance(siteKey)
                     )
                     Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
@@ -84,20 +90,36 @@ internal fun resolveAndPrepareAppCheckProvider(
     isEmulator: Boolean,
     siteKey: String?
 ): AppCheckProviderChoice {
+    val statePrefs = context.getSharedPreferences(
+        APPCHECK_STATE_PREFS,
+        Context.MODE_PRIVATE
+    )
+    val tokenStorePrefs = context.getSharedPreferences(
+        "$APPCHECK_TOKEN_STORE_PREFIX$persistenceKey",
+        Context.MODE_PRIVATE
+    )
+
+    fun finalizeChoice(choice: AppCheckProviderChoice): AppCheckProviderChoice {
+        val previous = statePrefs.getString(LAST_PROVIDER_CHOICE_KEY, null)
+        if (previous != choice.name) {
+            // Clear any poisoned/cached App Check token from an earlier provider or failed run.
+            tokenStorePrefs.edit().clear().commit()
+            statePrefs.edit().putString(LAST_PROVIDER_CHOICE_KEY, choice.name).commit()
+        }
+        return choice
+    }
+
     if (!isDebugBuild) {
-        return if (!siteKey.isNullOrBlank()) {
+        val choice = if (!siteKey.isNullOrBlank()) {
             AppCheckProviderChoice.RECAPTCHA
         } else {
             AppCheckProviderChoice.UNAVAILABLE
         }
+        return finalizeChoice(choice)
     }
 
     val debugPrefs = context.getSharedPreferences(
         "$DEBUG_STORE_PREFIX$persistenceKey",
-        Context.MODE_PRIVATE
-    )
-    val statePrefs = context.getSharedPreferences(
-        APPCHECK_STATE_PREFS,
         Context.MODE_PRIVATE
     )
     val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)?.trim()
@@ -111,7 +133,7 @@ internal fun resolveAndPrepareAppCheckProvider(
             .putBoolean(HARNESS_TOKEN_VERIFIED_KEY, true)
             .commit()
         Log.d(TAG, "App Check debug secret configured from launch Intent extra.")
-        return AppCheckProviderChoice.DEBUG
+        return finalizeChoice(AppCheckProviderChoice.DEBUG)
     }
 
     val hasVerifiedHarnessToken = statePrefs.getBoolean(HARNESS_TOKEN_VERIFIED_KEY, false) &&
@@ -127,11 +149,11 @@ internal fun resolveAndPrepareAppCheckProvider(
                 .commit()
         }
         Log.d(TAG, "Physical device debug preview without harness token: selecting reCAPTCHA Enterprise.")
-        return AppCheckProviderChoice.RECAPTCHA
+        return finalizeChoice(AppCheckProviderChoice.RECAPTCHA)
     }
 
     Log.w(TAG, "Using DebugAppCheckProviderFactory (emulator=$isEmulator, harnessToken=$hasVerifiedHarnessToken).")
-    return AppCheckProviderChoice.DEBUG
+    return finalizeChoice(AppCheckProviderChoice.DEBUG)
 }
 
 private fun resolveRecaptchaSiteKey(context: Context): String? {

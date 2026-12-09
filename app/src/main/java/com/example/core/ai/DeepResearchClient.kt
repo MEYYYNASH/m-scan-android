@@ -55,7 +55,8 @@ private class ResearchAgentFallbackException(
  *    (`Tool.googleSearch()` on `gemini-4-hydrogen` / `gemini-3.5-flash-lite`) with zero failure.
  */
 class DeepResearchClient(
-    private val firebaseAiRepo: FirebaseAiLogicRepository? = null
+    private val firebaseAiRepo: FirebaseAiLogicRepository? = null,
+    private val userKeyAiRepo: GeminiUserKeyAiRepository? = null
 ) {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -141,7 +142,17 @@ class DeepResearchClient(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: ResearchAgentFallbackException) {
-                Log.w(TAG, "Autonomous agent unavailable (HTTP ${e.httpCode}: ${e.message}); falling back to Search-Grounded Gemini")
+                Log.w(TAG, "Autonomous agent unavailable (HTTP ${e.httpCode}: ${e.message}); falling back to fast Gemini synthesis")
+                if (userKeyAiRepo != null) {
+                    onProgress(0, "Launching Gemini Direct Research...", elapsedSec(), 0.16f)
+                    return@withContext userKeyAiRepo.runGroundedResearchWithKey(
+                        apiKey = cleanKey,
+                        query = cleanQuery,
+                        onProgress = { phaseIdx, label, repoElapsed, pct ->
+                            onProgress(phaseIdx, label, elapsedSec().coerceAtLeast(repoElapsed), pct)
+                        }
+                    )
+                }
                 if (firebaseAiRepo == null) throw e
             }
         }

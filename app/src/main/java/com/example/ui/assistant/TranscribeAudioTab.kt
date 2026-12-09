@@ -93,6 +93,7 @@ private val TRANSCRIPT_AI_ACTIONS = listOf(
 fun TranscribeAudioTab(
     viewModel: MScanAppViewModel,
     onAskAiWithSavedDocument: (Long) -> Unit,
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.audioTranscriptionState.collectAsStateWithLifecycle()
@@ -203,7 +204,7 @@ fun TranscribeAudioTab(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     LiveWaveformBars(
-                        amplitude = state.amplitude,
+                        amplitudeFlow = viewModel.transcriptionMicAmplitude,
                         active = state.isRecording
                     )
 
@@ -314,11 +315,18 @@ fun TranscribeAudioTab(
         val err = permissionDeniedMsg ?: state.error
         if (err != null) {
             item(key = "transcribe_error") {
+                val needsSettings = err.contains("App Check", ignoreCase = true) ||
+                    err.contains("API key", ignoreCase = true)
                 GlassErrorCard(
                     title = "Transcription notice",
                     message = err,
                     fixLabel = "Dismiss",
-                    onFix = { permissionDeniedMsg = null }
+                    onFix = {
+                        permissionDeniedMsg = null
+                        viewModel.clearAudioTranscriptionError()
+                    },
+                    secondaryLabel = if (needsSettings) "Open Settings" else null,
+                    onSecondary = if (needsSettings) onOpenSettings else null
                 )
             }
         }

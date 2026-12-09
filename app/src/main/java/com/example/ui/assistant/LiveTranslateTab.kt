@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -50,9 +52,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
 import com.example.core.ai.LiveConnectionStatus
 import com.example.core.ai.LiveSessionMode
-import com.example.core.ai.LiveTranslationMode
 import com.example.core.ai.TranslationLanguage
 import com.example.core.ai.TranslationLanguageCatalog
 import com.example.ui.MScanAppViewModel
@@ -184,10 +186,10 @@ fun LiveTranslateTab(
                             text = when {
                                 state.sessionMode == LiveSessionMode.AI_REPLY ->
                                     "Continuous live captions + instant AI voice & text reply"
-                                hasApiKey && state.mode == LiveTranslationMode.LIVE_WEBSOCKET ->
-                                    "Live captions & simultaneous audio translation"
+                                hasApiKey ->
+                                    "Fast streaming live captions & translation"
                                 else ->
-                                    "Hands-free live captions — pause briefly after each phrase"
+                                    "Hands-free live captions — speak naturally"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -275,7 +277,7 @@ fun LiveTranslateTab(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     LiveWaveformBars(
-                        amplitude = state.micAmplitude,
+                        amplitudeFlow = viewModel.liveMicAmplitude,
                         active = state.status == LiveConnectionStatus.LIVE_LISTENING
                     )
 
@@ -465,11 +467,18 @@ fun LiveTranslateTab(
         val err = permissionDeniedMsg ?: state.error
         if (err != null) {
             item(key = "live_error") {
+                val needsSettings = err.contains("App Check", ignoreCase = true) ||
+                    err.contains("API key", ignoreCase = true)
                 GlassErrorCard(
                     title = "Live Voice notice",
                     message = err,
                     fixLabel = "Retry",
-                    onFix = { requestMicAndToggle() }
+                    onFix = {
+                        viewModel.clearLiveTranslationError()
+                        requestMicAndToggle()
+                    },
+                    secondaryLabel = if (needsSettings) "Open Settings" else null,
+                    onSecondary = if (needsSettings) onOpenSettings else null
                 )
             }
         }
@@ -689,27 +698,33 @@ private fun LanguagePillButton(
 
 @Composable
 internal fun LiveWaveformBars(
-    amplitude: Float,
+    amplitudeFlow: StateFlow<Float>,
     active: Boolean,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalMScanColors.current
+    val amplitude by amplitudeFlow.collectAsStateWithLifecycle()
     val weights = remember { listOf(0.45f, 0.78f, 1.0f, 0.82f, 0.52f) }
     Row(
         modifier = modifier.height(34.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        weights.forEach { w ->
+        weights.forEachIndexed { idx, w ->
             val targetH = if (active) {
                 (8f + (amplitude.coerceIn(0.08f, 1f) * 26f * w)).dp
             } else {
                 8.dp
             }
+            val animatedH by animateDpAsState(
+                targetValue = targetH,
+                animationSpec = tween(durationMillis = 75),
+                label = "wave_bar_$idx"
+            )
             Box(
                 modifier = Modifier
                     .width(6.dp)
-                    .height(targetH)
+                    .height(animatedH)
                     .clip(MScanRadii.PillShape)
                     .background(
                         if (active) ext.actionAccent
