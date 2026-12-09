@@ -16,8 +16,8 @@ android {
     applicationId = "com.meyastra.mscan"
     minSdk = 26
     targetSdk = 36
-    versionCode = 19
-    versionName = "1.5.6"
+    versionCode = 20
+    versionName = "1.5.7"
 
     buildConfigField("String", "GITHUB_OWNER", "\"MEYYYNASH\"")
     buildConfigField("String", "GITHUB_REPO", "\"m-scan-android\"")
@@ -137,6 +137,7 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.coil.compose)
+  implementation(libs.haze)
   implementation(libs.converter.moshi)
   implementation(libs.mlkit.text.recognition)
   implementation(libs.opencv)

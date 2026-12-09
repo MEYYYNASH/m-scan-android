@@ -1,11 +1,13 @@
 package com.example.ui.assistant
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -19,27 +21,29 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.foundation.Canvas
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.pressScale
 import com.example.ui.theme.AiHubType
 import com.example.ui.theme.LocalAiHubColors
 import com.example.ui.theme.LocalReducedMotion
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
 
 val DefaultAiSuggestionPrompts = listOf(
     "Summarize key points",
@@ -48,20 +52,21 @@ val DefaultAiSuggestionPrompts = listOf(
 )
 
 /**
- * Adaptive suggestion pills matching the active Light/Dark theme and accent color,
- * with a crisp chat-bubble badge and right-edge alpha fade mask (88% -> 0%),
- * collapsing cleanly in height & opacity while Gemini is thinking/streaming.
+ * Floating frosted-glass suggestion pills that let chat messages scroll smoothly behind them,
+ * with a warm orange chat-bubble icon, 1dp white glass border, and soft right-edge fade mask.
  */
 @Composable
 fun SuggestionChips(
     visible: Boolean,
     suggestions: List<String> = DefaultAiSuggestionPrompts,
     onSelectSuggestion: (String) -> Unit,
+    hazeState: HazeState? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalAiHubColors.current
     val reducedMotion = LocalReducedMotion.current
-    val duration = if (reducedMotion) 0 else 400
+    val supportsBackdropBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hazeState != null
+    val duration = if (reducedMotion) 0 else 360
 
     AnimatedVisibility(
         visible = visible,
@@ -69,17 +74,17 @@ fun SuggestionChips(
         enter = expandVertically(
             animationSpec = tween(duration),
             expandFrom = Alignment.Bottom
-        ) + fadeIn(tween(if (reducedMotion) 0 else 280)),
+        ) + fadeIn(tween(if (reducedMotion) 0 else 260)),
         exit = shrinkVertically(
             animationSpec = tween(duration),
             shrinkTowards = Alignment.Bottom
-        ) + fadeOut(tween(if (reducedMotion) 0 else 240))
+        ) + fadeOut(tween(if (reducedMotion) 0 else 220))
     ) {
         val chipGradient = Brush.horizontalGradient(
             colors = listOf(colors.chipStart, colors.chipEnd)
         )
         LazyRow(
-            contentPadding = PaddingValues(start = 4.dp, end = 24.dp, top = 4.dp, bottom = 12.dp),
+            contentPadding = PaddingValues(start = 4.dp, end = 24.dp, top = 4.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -97,25 +102,45 @@ fun SuggestionChips(
                 }
         ) {
             itemsIndexed(suggestions, key = { _, text -> text }) { index, prompt ->
+                val chipShape = RoundedCornerShape(24.dp)
+                val chipGlass = if (supportsBackdropBlur && hazeState != null) {
+                    Modifier
+                        .clip(chipShape)
+                        .hazeEffect(state = hazeState) {
+                            blurRadius = 18.dp
+                            tints = listOf(HazeTint(colors.glassSurfaceScrolled))
+                            fallbackTint = HazeTint(colors.glassSurfaceFallback)
+                        }
+                } else {
+                    Modifier
+                        .clip(chipShape)
+                        .background(chipGradient)
+                }
+
                 Box(
                     modifier = Modifier
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(chipGradient)
-                        .border(1.5.dp, colors.chipBorder, RoundedCornerShape(24.dp))
+                        .height(46.dp)
+                        .shadow(
+                            elevation = 6.dp,
+                            shape = chipShape,
+                            ambientColor = colors.glassShadow,
+                            spotColor = colors.glassShadow
+                        )
+                        .then(chipGlass)
+                        .border(1.dp, colors.chipBorder, chipShape)
                         .pressScale(onClick = { onSelectSuggestion(prompt) })
-                        .padding(start = 12.dp, end = 20.dp)
+                        .padding(start = 12.dp, end = 18.dp)
                         .testTag("ai_suggestion_chip_$index"),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
                         ThemedChatBubbleBadge(
                             bubbleColor = colors.chipIconTint,
-                            dotColor = if (colors.isDark) Color(0xFF334155) else Color.White,
-                            modifier = Modifier.size(22.dp)
+                            dotColor = Color.White,
+                            modifier = Modifier.size(20.dp)
                         )
                         Text(
                             text = prompt,

@@ -256,9 +256,20 @@ data class AiHubColorRoles(
     val onUser: Color,
     val blobPrimary: Color,
     val blobSecondary: Color,
+    val blobTertiary: Color,
     val blobAlpha: Float,
+    // Floating glass pill & card tokens (blur + solid fallback)
+    val glassSurfaceScrolled: Color,
+    val glassSurfaceTop: Color,
+    val glassSurfaceFallback: Color,
+    val glassBorder: Color,
+    val glassButtonBg: Color,
+    val glassShadow: Color,
+    val badgeBg: Color,
+    val badgeRing: Color,
     // Adaptive Light/Dark + theme-tinted composer, menu, and suggestion chip roles
     val composerSurface: Color,
+    val composerSurfaceFallback: Color,
     val composerBorder: Color,
     val composerFocusBorder: Color,
     val composerFocusGlow: Color,
@@ -280,6 +291,9 @@ data class AiHubColorRoles(
     val ringColor1: Color,
     val ringColor2: Color,
     val ringColor3: Color,
+    val deepRing1: Color,
+    val deepRing2: Color,
+    val deepRing3: Color,
     val chipStart: Color,
     val chipEnd: Color,
     val chipText: Color,
@@ -294,107 +308,141 @@ private fun buildAiHubColorRoles(
     lightBg: Color,
     darkBg: Color
 ): AiHubColorRoles {
-    val onAccent = accessibleContentColor(accent)
-    val accessibleLightAccent = if (contrastRatio(accent, Color.White) >= 4.5) {
-        accent
+    val warmOrange = Color(0xFFCC4A0A)
+    val resolvedAccent = if (accent == MScanAccentOrange) warmOrange else accent
+    val onAccent = accessibleContentColor(resolvedAccent)
+    val accessibleLightAccent = if (contrastRatio(resolvedAccent, Color.White) >= 4.5) {
+        resolvedAccent
     } else {
-        blendColors(accent, Color(0xFF0F172A), 0.28f)
+        blendColors(resolvedAccent, Color(0xFF2A2420), 0.25f)
     }
-    val accessibleDarkAccent = blendColors(accent, Color.White, 0.36f)
-    val ring2 = blendColors(accent, Color(0xFF14B8A6), 0.50f)
-    val ring3 = blendColors(accent, Color(0xFFF472B6), 0.45f)
+    val accessibleDarkAccent = blendColors(resolvedAccent, Color.White, 0.32f)
+
+    // Warm busy ring (orange, peach, rose) + golden Deep busy ring
+    val busyOrange = resolvedAccent
+    val busyPeach = Color(0xFFF6A67E)
+    val busyRose = Color(0xFFE86B7A)
+    val deepGold1 = Color(0xFFF59E0B)
+    val deepGold2 = Color(0xFFFF7A1A)
+    val deepGold3 = Color(0xFFFDE68A)
 
     return if (!darkTheme) {
         AiHubColorRoles(
             isDark = false,
-            bg1 = blendColors(lightBg, accent, 0.11f),
-            bg2 = lightBg,
-            card = Color(0xDBFFFFFF),
-            ink = AiHubLightInk,
-            sub = AiHubLightSub,
-            line = Color(0x1C14202B),
-            teal = accent,
+            bg1 = Color(0xFFF9E2D3),
+            bg2 = Color(0xFFFBF1E9),
+            card = Color(0xCCFFFFFF),
+            ink = Color(0xFF2A2420),
+            sub = Color(0xFF6B5F55),
+            line = Color(0xBFFFFFFF),
+            teal = resolvedAccent,
             onAccent = onAccent,
-            tealT = selected,
+            tealT = blendColors(Color(0xFFFDF3EC), resolvedAccent, 0.14f),
             tealD = accessibleLightAccent,
-            user = accent,
-            onUser = onAccent,
-            blobPrimary = blendColors(accent, Color.White, 0.34f),
-            blobSecondary = blendColors(selected, accent, 0.45f),
-            blobAlpha = 0.44f,
-            composerSurface = Color(0xF7FFFFFF),
-            composerBorder = blendColors(Color(0xFFCBD5E1), accent, 0.20f),
-            composerFocusBorder = accent,
-            composerFocusGlow = accent.copy(alpha = 0.22f),
-            composerText = Color(0xFF14202B),
-            composerHint = Color(0xFF64748B),
-            composerPill = blendColors(Color(0xFFF1F5F9), accent, 0.08f),
-            composerIconMuted = Color(0xFF475569),
-            composerSendIdle = blendColors(Color(0xFFE2E8F0), accent, 0.18f),
-            composerSendIdleIcon = Color(0xFF334155),
-            composerSendActive = accent,
-            composerOnSendActive = onAccent,
-            composerDeepActive = selected,
-            composerDeepOnActive = accessibleLightAccent,
-            composerMenuBg = Color(0xFFFFFFFF),
-            composerMenuBorder = Color(0x2214202B),
-            composerMenuHover = selected,
-            composerMenuSub = Color(0xFF64748B),
+            user = resolvedAccent,
+            onUser = Color.White,
+            blobPrimary = Color(0xFFFF8F4D),
+            blobSecondary = Color(0xFFCC4A0A),
+            blobTertiary = Color(0xFFF7B08A),
+            blobAlpha = 0.32f,
+            glassSurfaceScrolled = Color(0x8CFFFFFF), // 55% white
+            glassSurfaceTop = Color(0x59FFFFFF),      // 35% white at very top
+            glassSurfaceFallback = Color(0xE0FFFFFF), // 88% solid white fallback on API <= 30
+            glassBorder = Color(0xBFFFFFFF),          // 75% white 1dp border
+            glassButtonBg = Color(0xB3FFFFFF),        // 70% white round buttons
+            glassShadow = Color(0x267A3410),          // soft warm peach-brown shadow
+            badgeBg = resolvedAccent,
+            badgeRing = Color(0xFFFBF1E9),
+            composerSurface = Color(0x8CFFFFFF),      // 55% white glass
+            composerSurfaceFallback = Color(0xDEFFFFFF), // 87% white fallback
+            composerBorder = Color(0xBFFFFFFF),
+            composerFocusBorder = resolvedAccent.copy(alpha = 0.72f),
+            composerFocusGlow = resolvedAccent.copy(alpha = 0.24f),
+            composerText = Color(0xFF2A2420),
+            composerHint = Color(0xFF6B5F55),         // high-contrast >= 4.5:1 muted warm ink
+            composerPill = Color(0xB3FFFFFF),
+            composerIconMuted = Color(0xFF6B5F55),
+            composerSendIdle = resolvedAccent,
+            composerSendIdleIcon = Color.White,
+            composerSendActive = resolvedAccent,
+            composerOnSendActive = Color.White,
+            composerDeepActive = resolvedAccent,
+            composerDeepOnActive = Color.White,
+            composerMenuBg = Color(0xF5FFFBF8),
+            composerMenuBorder = Color(0xCCFFFFFF),
+            composerMenuHover = blendColors(Color(0xFFFDF3EC), resolvedAccent, 0.14f),
+            composerMenuSub = Color(0xFF6B5F55),
             composerMenuCheck = accessibleLightAccent,
-            ringColor1 = accent,
-            ringColor2 = ring2,
-            ringColor3 = ring3,
-            chipStart = Color(0xF5FFFFFF),
-            chipEnd = blendColors(Color(0xFFF1F5F9), selected, 0.72f),
-            chipText = Color(0xFF14202B),
-            chipBorder = accent.copy(alpha = 0.24f),
-            chipIconTint = accessibleLightAccent
+            ringColor1 = busyOrange,
+            ringColor2 = busyPeach,
+            ringColor3 = busyRose,
+            deepRing1 = deepGold1,
+            deepRing2 = deepGold2,
+            deepRing3 = deepGold3,
+            chipStart = Color(0x99FFFFFF),
+            chipEnd = Color(0x8CFFF5EE),
+            chipText = Color(0xFF2A2420),
+            chipBorder = Color(0xC7FFFFFF),
+            chipIconTint = resolvedAccent
         )
     } else {
         AiHubColorRoles(
             isDark = true,
-            bg1 = blendColors(darkBg, accent, 0.11f),
-            bg2 = darkBg,
-            card = Color(0x16FFFFFF),
-            ink = AiHubDarkInk,
-            sub = AiHubDarkSub,
-            line = Color(0x22FFFFFF),
-            teal = accent,
-            onAccent = onAccent,
-            tealT = blendColors(Color(0xFF161D2A), accent, 0.30f),
+            bg1 = Color(0xFF1B1512),
+            bg2 = Color(0xFF120F0D),
+            card = Color(0x24FFFFFF),
+            ink = Color(0xFFF6EFEA),
+            sub = Color(0xFFB9ACA2),
+            line = Color(0x29FFFFFF),
+            teal = accessibleDarkAccent,
+            onAccent = Color(0xFF1A120E),
+            tealT = blendColors(Color(0xFF261C17), resolvedAccent, 0.34f),
             tealD = accessibleDarkAccent,
-            user = accent,
-            onUser = onAccent,
-            blobPrimary = accent,
-            blobSecondary = blendColors(accent, Color(0xFF6366F1), 0.50f),
-            blobAlpha = 0.24f,
-            composerSurface = AiComposerSurface,
-            composerBorder = AiComposerBorder,
-            composerFocusBorder = accent,
-            composerFocusGlow = accent.copy(alpha = 0.30f),
-            composerText = AiComposerText,
-            composerHint = AiComposerHint,
-            composerPill = AiComposerPill,
-            composerIconMuted = AiComposerIconMuted,
-            composerSendIdle = blendColors(Color(0xFF27272F), accent, 0.28f),
-            composerSendIdleIcon = Color(0xFFC8C8D8),
-            composerSendActive = accent,
-            composerOnSendActive = onAccent,
-            composerDeepActive = blendColors(Color(0xFF23232D), accent, 0.44f),
+            user = resolvedAccent,
+            onUser = Color.White,
+            blobPrimary = Color(0xFFCC4A0A),
+            blobSecondary = Color(0xFFE87A42),
+            blobTertiary = Color(0xFFA83E12),
+            blobAlpha = 0.22f,
+            glassSurfaceScrolled = Color(0x99241D19), // 60% dark warm glass
+            glassSurfaceTop = Color(0x66241D19),      // 40% dark warm glass at top
+            glassSurfaceFallback = Color(0xE6221B17), // 90% solid dark fallback
+            glassBorder = Color(0x33FFFFFF),          // 20% crisp white hairline
+            glassButtonBg = Color(0x29FFFFFF),
+            glassShadow = Color(0x70000000),
+            badgeBg = resolvedAccent,
+            badgeRing = Color(0xFF1B1512),
+            composerSurface = Color(0xA6221B17),
+            composerSurfaceFallback = Color(0xEB221B17),
+            composerBorder = Color(0x33FFFFFF),
+            composerFocusBorder = accessibleDarkAccent.copy(alpha = 0.75f),
+            composerFocusGlow = resolvedAccent.copy(alpha = 0.32f),
+            composerText = Color(0xFFF6EFEA),
+            composerHint = Color(0xFFB9ACA2),
+            composerPill = Color(0x24FFFFFF),
+            composerIconMuted = Color(0xFFCBBDB3),
+            composerSendIdle = resolvedAccent,
+            composerSendIdleIcon = Color.White,
+            composerSendActive = resolvedAccent,
+            composerOnSendActive = Color.White,
+            composerDeepActive = resolvedAccent,
             composerDeepOnActive = Color.White,
-            composerMenuBg = AiComposerMenuBg,
-            composerMenuBorder = AiComposerMenuBorder,
-            composerMenuHover = blendColors(Color(0xFF2B2B33), accent, 0.30f),
-            composerMenuSub = AiComposerMenuSub,
+            composerMenuBg = Color(0xF5221B17),
+            composerMenuBorder = Color(0x38FFFFFF),
+            composerMenuHover = blendColors(Color(0xFF2C221D), resolvedAccent, 0.34f),
+            composerMenuSub = Color(0xFFB9ACA2),
             composerMenuCheck = accessibleDarkAccent,
-            ringColor1 = accent,
-            ringColor2 = ring2,
-            ringColor3 = ring3,
-            chipStart = blendColors(Color(0xFF262B36), accent, 0.18f),
-            chipEnd = blendColors(Color(0xFF353E4E), accent, 0.26f),
-            chipText = Color.White,
-            chipBorder = Color(0x3DFFFFFF),
-            chipIconTint = Color.White
+            ringColor1 = busyOrange,
+            ringColor2 = busyPeach,
+            ringColor3 = busyRose,
+            deepRing1 = deepGold1,
+            deepRing2 = deepGold2,
+            deepRing3 = deepGold3,
+            chipStart = Color(0x8A28201B),
+            chipEnd = Color(0x7A2F241D),
+            chipText = Color(0xFFF6EFEA),
+            chipBorder = Color(0x33FFFFFF),
+            chipIconTint = accessibleDarkAccent
         )
     }
 }

@@ -117,88 +117,135 @@ object LibraryType {
     )
 }
 
+/**
+ * Inter bundled variable typeface (weights 400, 500, 600, 700) for clean glass AI Hub UI.
+ */
+@OptIn(ExperimentalTextApi::class)
+val InterFontFamily = FontFamily(
+    Font(
+        resId = R.font.inter,
+        weight = FontWeight.Normal,
+        variationSettings = FontVariation.Settings(FontVariation.weight(400))
+    ),
+    Font(
+        resId = R.font.inter,
+        weight = FontWeight.Medium,
+        variationSettings = FontVariation.Settings(FontVariation.weight(500))
+    ),
+    Font(
+        resId = R.font.inter,
+        weight = FontWeight.SemiBold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(600))
+    ),
+    Font(
+        resId = R.font.inter,
+        weight = FontWeight.Bold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(700))
+    )
+)
+
 object AiHubType {
     val title = TextStyle(
-        fontFamily = FigtreeFontFamily,
+        fontFamily = InterFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 21.sp,
-        lineHeight = 26.sp,
+        fontSize = 20.sp,
+        lineHeight = 25.sp,
+        letterSpacing = (-0.015).em
+    )
+    val topBarTitle = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 18.sp,
         letterSpacing = (-0.01).em
     )
-    val subtitle = TextStyle(
-        fontFamily = FigtreeFontFamily,
+    val topBarSub = TextStyle(
+        fontFamily = InterFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 18.sp
+        fontSize = 12.sp,
+        lineHeight = 16.sp
+    )
+    val badge = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 11.sp,
+        lineHeight = 13.sp,
+        fontFeatureSettings = "tnum"
+    )
+    val subtitle = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.5.sp,
+        lineHeight = 17.sp
     )
     val tab = TextStyle(
-        fontFamily = FigtreeFontFamily,
+        fontFamily = InterFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 18.sp
     )
     val fileChip = TextStyle(
-        fontFamily = FigtreeFontFamily,
+        fontFamily = InterFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 13.sp,
         lineHeight = 17.sp
     )
     val message = TextStyle(
-        fontFamily = FigtreeFontFamily,
+        fontFamily = InterFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 22.sp
     )
     val composer = TextStyle(
-        fontFamily = FigtreeFontFamily,
+        fontFamily = InterFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 17.sp,
-        lineHeight = 24.sp
+        fontSize = 16.sp,
+        lineHeight = 23.sp
     )
     val modelPill = TextStyle(
-        fontFamily = FigtreeFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 16.sp,
-        lineHeight = 20.sp
-    )
-    val deepPill = TextStyle(
-        fontFamily = FigtreeFontFamily,
+        fontFamily = InterFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
+        fontSize = 14.5.sp,
         lineHeight = 19.sp
     )
-    val suggestionChip = TextStyle(
-        fontFamily = FigtreeFontFamily,
-        fontWeight = FontWeight.Medium,
+    val deepPill = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 18.sp
     )
+    val suggestionChip = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 13.5.sp,
+        lineHeight = 18.sp
+    )
     val menuTitle = TextStyle(
-        fontFamily = FigtreeFontFamily,
+        fontFamily = InterFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
+        fontSize = 14.5.sp,
         lineHeight = 19.sp
     )
     val menuSub = TextStyle(
-        fontFamily = FigtreeFontFamily,
+        fontFamily = InterFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
         lineHeight = 16.sp
     )
     val translateInput = TextStyle(
-        fontFamily = FigtreeFontFamily,
+        fontFamily = InterFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 19.sp,
         lineHeight = 27.sp
     )
     val translateOutput = TextStyle(
-        fontFamily = FigtreeFontFamily,
+        fontFamily = InterFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 24.sp,
         lineHeight = 32.sp
     )
     val timer = TextStyle(
-        fontFamily = FigtreeFontFamily,
+        fontFamily = InterFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 34.sp,
         lineHeight = 40.sp,

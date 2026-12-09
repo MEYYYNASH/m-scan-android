@@ -1585,6 +1585,23 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /**
+     * Cancels an in-flight AI reply for [fileId] immediately when the user taps the Stop button.
+     */
+    fun cancelActiveFileQuestion(fileId: String?) {
+        if (fileId == null) return
+        val activeJob = activeFileAskJobs.remove(fileId) ?: return
+        activeJob.cancel()
+        _fileChatState.update { cur ->
+            cur.copy(
+                streamingByFile = cur.streamingByFile - fileId,
+                answeringFileIds = cur.answeringFileIds - fileId,
+                unreadFileIds = cur.unreadFileIds - fileId
+            )
+        }
+        emitIsland(TopIslandKind.SAVED, "Generation stopped")
+    }
+
     fun clearAiDocsError() {
         _aiState.value = _aiState.value.copy(error = null)
         _uploadedFileAiState.value = _uploadedFileAiState.value.copy(error = null)

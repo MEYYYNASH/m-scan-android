@@ -629,11 +629,12 @@ fun FocusedFileChatThread(
     onSaveNote: (String, String) -> Unit,
     onOpenOcr: (Long) -> Unit,
     onOpenSettings: () -> Unit,
+    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
     modifier: Modifier = Modifier
 ) {
     val colors = LocalAiHubColors.current
     val clipboard = LocalClipboardManager.current
-    val listState = rememberLazyListState()
     val targetName = uploadedPayload?.fileName ?: doc?.name ?: "this document"
 
     // Scroll to the last message when opening this file's chat or receiving new chunks
@@ -651,7 +652,7 @@ fun FocusedFileChatThread(
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+        contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Greeting ONLY when this file has no saved chat history yet

@@ -31,27 +31,36 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,14 +83,18 @@ import com.example.ui.components.pressScale
 import com.example.ui.theme.AiHubType
 import com.example.ui.theme.LocalAiHubColors
 import com.example.ui.theme.LocalReducedMotion
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * AI Hub screen with a clean 2-level Docs architecture:
- * 1. Hub View (Docs list / Translate / Transcribe): pick any document cleanly from a list.
- * 2. Focused File Chat: tapping a file opens a dedicated full-screen chat for ONLY that file —
- *    zero other file chips or distractions, with isolated Room history, drafts, and background replies.
+ * AI Hub screen with warm peach glass blur aesthetics:
+ * - Warm peach backdrop (#F9E2D3 -> #FBF1E9) with 3 softly blurred orange blobs (and matching dark mode)
+ * - Level 1: AI Hub (clean Docs list / Translate / Transcribe)
+ * - Level 2: Dedicated Focused Single-File Chat where messages scroll underneath a floating frosted-glass
+ *   pill top bar (Haze 22dp blur, scroll shrink/grow, popping badge, busy shimmer) and floating frosted-glass
+ *   bottom suggestion chips + composer (Deep 16-spark burst, floating glass model popover, Stop cancel).
  */
 @Composable
 fun AiAssistantScreen(
@@ -95,6 +108,7 @@ fun AiAssistantScreen(
     val colors = LocalAiHubColors.current
     val reducedMotion = LocalReducedMotion.current
     val context = LocalContext.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
     val activeDocs by viewModel.activeDocuments.collectAsStateWithLifecycle()
@@ -134,7 +148,7 @@ fun AiAssistantScreen(
         if (isValidUploaded || isValidLibraryDoc) current else null
     }
 
-    // Hydrate Room history whenever an opened file becomes active (e.g., after rotation or deep-link)
+    // Hydrate Room history whenever an opened file becomes active
     LaunchedEffect(activeFileId) {
         if (activeFileId != null) {
             viewModel.selectChatFile(activeFileId)
@@ -162,6 +176,10 @@ fun AiAssistantScreen(
     }
     val promptText = chatState.draftFor(activeFileId)
     val isActiveFileBusy = chatState.isAnswering(activeFileId)
+    val activeMessages = chatState.messagesFor(activeFileId)
+    val replyCountBadge = remember(activeMessages) {
+        activeMessages.count { !it.isUser && !it.isError }
+    }
     val hasBackgroundActivityElsewhere = remember(chatState.answeringFileIds, chatState.unreadFileIds, activeFileId) {
         val othersAnswering = chatState.answeringFileIds.any { it != activeFileId }
         val othersUnread = chatState.unreadFileIds.any { it != activeFileId }
@@ -170,6 +188,25 @@ fun AiAssistantScreen(
 
     val selectedModel = remember(prefs.aiModelId) { AiModelOption.fromStored(prefs.aiModelId) }
     val deepThinking = prefs.aiDeepThinking
+
+    // Shared cycling busy status text for BOTH FloatingGlassTopBar and ChatComposer
+    val busyPhases = remember(deepThinking) {
+        if (deepThinking) {
+            listOf("Thinking deeply…", "Searching document…", "Checking details…", "Preparing answer…")
+        } else {
+            listOf("Thinking…", "Searching document…", "Preparing answer…")
+        }
+    }
+    var busyPhaseIndex by remember { mutableIntStateOf(0) }
+    LaunchedEffect(isActiveFileBusy, deepThinking) {
+        busyPhaseIndex = 0
+        if (!isActiveFileBusy) return@LaunchedEffect
+        while (true) {
+            delay(1750L)
+            busyPhaseIndex = (busyPhaseIndex + 1) % busyPhases.size
+        }
+    }
+    val currentBusyStatus = busyPhases[busyPhaseIndex.coerceIn(0, busyPhases.lastIndex)]
 
     var modelMenuOpen by remember { mutableStateOf(false) }
     var isVoiceListening by remember { mutableStateOf(false) }
@@ -290,63 +327,71 @@ fun AiAssistantScreen(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    0.0f to colors.bg1,
-                    0.70f to colors.bg2,
-                    1.0f to colors.bg2
-                )
-            )
-    ) {
-        AiHubAmbientBackdrop(
-            primaryOrb = colors.blobPrimary,
-            secondaryOrb = colors.blobSecondary,
-            blobAlpha = colors.blobAlpha
-        )
+    val hazeState = rememberHazeState()
+    val slideDistancePx = with(density) { 36.dp.roundToPx() }
+    val scrollShrinkThresholdPx = with(density) { 40.dp.roundToPx() }
 
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Shared warm peach gradient + 3 blurred orange ambient blobs as base Haze source
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding(),
-            contentAlignment = Alignment.TopCenter
+                .hazeSource(state = hazeState, zIndex = 0f)
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to colors.bg1,
+                        0.65f to colors.bg2,
+                        1.0f to colors.bg2
+                    )
+                )
         ) {
-            val slideDistancePx = with(LocalDensity.current) { 36.dp.roundToPx() }
-            AnimatedContent(
-                targetState = isInsideFileChat,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 600.dp),
-                transitionSpec = {
-                    if (reducedMotion) {
-                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-                    } else if (targetState) {
-                        // Entering focused single-file chat (slide in from right)
-                        (fadeIn(tween(260, easing = FastOutSlowInEasing)) +
-                            slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { slideDistancePx })
-                            .togetherWith(
-                                fadeOut(tween(160, easing = FastOutSlowInEasing)) +
-                                    slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -slideDistancePx / 2 }
-                            )
-                    } else {
-                        // Returning to Docs file list (slide in from left)
-                        (fadeIn(tween(240, easing = FastOutSlowInEasing)) +
-                            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -slideDistancePx / 2 })
-                            .togetherWith(
-                                fadeOut(tween(160, easing = FastOutSlowInEasing)) +
-                                    slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { slideDistancePx }
-                            )
-                    }
-                },
-                label = "ai_hub_level_transition"
-            ) { inFocusedChat ->
-                if (!inFocusedChat) {
-                    // LEVEL 1: AI Hub (Docs File List | Translate | Transcribe)
-                    Column(modifier = Modifier.fillMaxSize()) {
+            AiHubAmbientBackdrop(
+                primaryOrb = colors.blobPrimary,
+                secondaryOrb = colors.blobSecondary,
+                tertiaryOrb = colors.blobTertiary,
+                blobAlpha = colors.blobAlpha
+            )
+        }
+
+        AnimatedContent(
+            targetState = isInsideFileChat,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                if (reducedMotion) {
+                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                } else if (targetState) {
+                    (fadeIn(tween(260, easing = FastOutSlowInEasing)) +
+                        slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { slideDistancePx })
+                        .togetherWith(
+                            fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+                                slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -slideDistancePx / 2 }
+                        )
+                } else {
+                    (fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                        slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -slideDistancePx / 2 })
+                        .togetherWith(
+                            fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+                                slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { slideDistancePx }
+                        )
+                }
+            },
+            label = "ai_hub_level_transition"
+        ) { inFocusedChat ->
+            if (!inFocusedChat) {
+                // LEVEL 1: AI Hub (Docs File List | Translate | Transcribe)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .imePadding(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 600.dp)
+                    ) {
                         StaggeredIntroSlot(index = 0, active = shouldAnimateIntro) {
                             Row(
                                 modifier = Modifier
@@ -359,8 +404,8 @@ fun AiAssistantScreen(
                                     modifier = Modifier
                                         .size(48.dp)
                                         .clip(CircleShape)
-                                        .background(colors.card)
-                                        .border(1.dp, colors.line, CircleShape)
+                                        .background(colors.glassButtonBg)
+                                        .border(1.dp, colors.glassBorder, CircleShape)
                                         .pressScale(onClick = onBack)
                                         .semantics { contentDescription = "Back" }
                                         .testTag("ai_hub_back_btn"),
@@ -435,37 +480,59 @@ fun AiAssistantScreen(
                             }
                         }
                     }
-                } else {
-                    // LEVEL 2: Dedicated Focused Single-File Chat (ONLY this file on screen)
-                    val openId = activeFileId
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        FocusedFileChatHeader(
-                            fileName = activeFileName ?: "Document",
-                            subtitle = activeFileSubtitle,
-                            hasMessages = chatState.messagesFor(openId).isNotEmpty(),
-                            showRunOcrAction = selectedDoc != null && selectedDoc.ocrText.isBlank(),
-                            hasBackgroundActivityElsewhere = hasBackgroundActivityElsewhere,
-                            onBackToList = ::exitFocusedFileChat,
-                            onRunOcr = { selectedDoc?.let { onOpenOcr(it.id) } },
-                            onClearChatConfirmed = {
-                                if (openId != null) viewModel.clearChatForFile(openId)
-                            }
-                        )
+                }
+            } else {
+                // LEVEL 2: Dedicated Focused Single-File Chat with scrolling-under-glass architecture
+                val openId = activeFileId
+                val chatListState = rememberLazyListState()
+                val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-                        if (!isOnline) {
-                            Box(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
-                                GlassOfflineBanner(
-                                    message = "Offline. Connect to the internet to run Gemini AI."
-                                )
-                            }
+                // Track scroll direction & offset (>40dp down shrinks pill; scroll up / top grows back)
+                val hasContentBeneath by remember(chatListState) {
+                    derivedStateOf {
+                        chatListState.firstVisibleItemIndex > 0 || chatListState.firstVisibleItemScrollOffset > 8
+                    }
+                }
+                var isScrolledDown by remember(openId) { mutableStateOf(false) }
+                LaunchedEffect(chatListState, openId) {
+                    var prevIndex = chatListState.firstVisibleItemIndex
+                    var prevOffset = chatListState.firstVisibleItemScrollOffset
+                    snapshotFlow {
+                        chatListState.firstVisibleItemIndex to chatListState.firstVisibleItemScrollOffset
+                    }.collect { (idx, off) ->
+                        val pastThreshold = idx > 0 || off > scrollShrinkThresholdPx
+                        val movingDown = idx > prevIndex || (idx == prevIndex && off > prevOffset + 4)
+                        val movingUp = idx < prevIndex || (idx == prevIndex && off < prevOffset - 4)
+                        when {
+                            !pastThreshold -> isScrolledDown = false
+                            movingDown -> isScrolledDown = true
+                            movingUp -> isScrolledDown = false
                         }
+                        prevIndex = idx
+                        prevOffset = off
+                    }
+                }
 
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .imePadding(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    // Full-bleed scrolling chat thread marked as Haze source so bubbles blur behind glass bars
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 600.dp)
+                            .hazeSource(state = hazeState, zIndex = 1f)
+                    ) {
                         if (openId != null) {
                             FocusedFileChatThread(
                                 fileId = openId,
                                 doc = selectedDoc,
                                 uploadedPayload = selectedUploaded,
-                                messages = chatState.messagesFor(openId),
+                                messages = activeMessages,
                                 streamingAnswer = chatState.streamingFor(openId),
                                 isAnswering = isActiveFileBusy,
                                 isAnalyzingUpload = chatState.analyzingUploadedFileId == openId,
@@ -477,74 +544,126 @@ fun AiAssistantScreen(
                                 },
                                 onOpenOcr = onOpenOcr,
                                 onOpenSettings = onOpenSettings,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 12.dp)
-                        ) {
-                            SuggestionChips(
-                                visible = !isActiveFileBusy && openId != null,
-                                suggestions = fileSuggestions,
-                                onSelectSuggestion = { suggestion ->
-                                    viewModel.updateChatDraft(openId, suggestion)
-                                }
-                            )
-                            ChatComposer(
-                                value = promptText,
-                                onValueChange = { updated ->
-                                    viewModel.updateChatDraft(openId, updated)
-                                },
-                                selectedModel = selectedModel,
-                                modelMenuExpanded = modelMenuOpen,
-                                onToggleModelMenu = { modelMenuOpen = !modelMenuOpen },
-                                deepThinking = deepThinking,
-                                onToggleDeep = { viewModel.setAiDeepThinking(!deepThinking) },
-                                isBusy = isActiveFileBusy,
-                                isListening = isVoiceListening,
-                                onSend = ::sendCurrentPrompt,
-                                onVoiceClick = ::toggleVoiceInput,
-                                placeholders = filePlaceholders
+                                listState = chatListState,
+                                contentPadding = PaddingValues(
+                                    start = 18.dp,
+                                    end = 18.dp,
+                                    top = statusBarTop + 88.dp,
+                                    bottom = navBarBottom + 216.dp
+                                ),
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
                     }
-                }
-            }
 
-            // Dismiss scrim + upward-anchored model picker popover
-            if (modelMenuOpen && isInsideFileChat) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = { modelMenuOpen = false }
+                    // Floating Frosted-Glass Pill Top Bar (overlays scrolling messages!)
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .widthIn(max = 600.dp)
+                    ) {
+                        FloatingGlassTopBar(
+                            title = activeFileName ?: "Document",
+                            subtitle = activeFileSubtitle,
+                            busyStatusText = currentBusyStatus,
+                            isBusy = isActiveFileBusy,
+                            isScrolledDown = isScrolledDown,
+                            hasContentBeneath = hasContentBeneath,
+                            badgeCount = replyCountBadge,
+                            hasMessages = activeMessages.isNotEmpty(),
+                            showRunOcrAction = selectedDoc != null && selectedDoc.ocrText.isBlank(),
+                            hasBackgroundActivityElsewhere = hasBackgroundActivityElsewhere,
+                            hazeState = hazeState,
+                            onBack = ::exitFocusedFileChat,
+                            onRunOcr = { selectedDoc?.let { onOpenOcr(it.id) } },
+                            onClearChatConfirmed = {
+                                if (openId != null) viewModel.clearChatForFile(openId)
+                            }
                         )
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 600.dp),
-                contentAlignment = Alignment.BottomStart
-            ) {
-                ModelMenu(
-                    expanded = modelMenuOpen && isInsideFileChat,
-                    selectedModel = selectedModel,
-                    onSelectModel = { picked ->
-                        viewModel.setAiModel(picked)
-                        scope.launch {
-                            delay(if (reducedMotion) 0L else 180L)
-                            modelMenuOpen = false
+
+                        if (!isOnline) {
+                            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                                GlassOfflineBanner(
+                                    message = "Offline. Connect to the internet to run Gemini AI."
+                                )
+                            }
                         }
-                    },
-                    modifier = Modifier
-                        .padding(start = 24.dp, bottom = 96.dp)
-                )
+                    }
+
+                    // Floating Frosted-Glass Bottom Suggestion Chips + Input Composer (overlays scrolling messages!)
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .widthIn(max = 600.dp)
+                            .navigationBarsPadding()
+                            .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)
+                    ) {
+                        SuggestionChips(
+                            visible = !isActiveFileBusy && openId != null,
+                            suggestions = fileSuggestions,
+                            onSelectSuggestion = { suggestion ->
+                                viewModel.updateChatDraft(openId, suggestion)
+                            },
+                            hazeState = hazeState
+                        )
+                        ChatComposer(
+                            value = promptText,
+                            onValueChange = { updated ->
+                                viewModel.updateChatDraft(openId, updated)
+                            },
+                            selectedModel = selectedModel,
+                            modelMenuExpanded = modelMenuOpen,
+                            onToggleModelMenu = { modelMenuOpen = !modelMenuOpen },
+                            deepThinking = deepThinking,
+                            onToggleDeep = { viewModel.setAiDeepThinking(!deepThinking) },
+                            isBusy = isActiveFileBusy,
+                            busyStatusText = currentBusyStatus,
+                            isListening = isVoiceListening,
+                            onSend = ::sendCurrentPrompt,
+                            onStop = { viewModel.cancelActiveFileQuestion(openId) },
+                            onVoiceClick = ::toggleVoiceInput,
+                            placeholders = filePlaceholders,
+                            hazeState = hazeState
+                        )
+                    }
+
+                    // Scrim + Floating Glass Model Popover anchored above Model pill (never a shop-order sheet)
+                    if (modelMenuOpen) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = { modelMenuOpen = false }
+                                )
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 600.dp)
+                            .navigationBarsPadding(),
+                        contentAlignment = Alignment.BottomStart
+                    ) {
+                        ModelMenu(
+                            expanded = modelMenuOpen,
+                            selectedModel = selectedModel,
+                            onSelectModel = { picked ->
+                                viewModel.setAiModel(picked)
+                                scope.launch {
+                                    delay(if (reducedMotion) 0L else 180L)
+                                    modelMenuOpen = false
+                                }
+                            },
+                            hazeState = hazeState,
+                            modifier = Modifier
+                                .padding(start = 20.dp, bottom = 92.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -577,10 +696,14 @@ private fun StaggeredIntroSlot(
     }
 }
 
+/**
+ * 3 soft blurred orange ambient blobs behind the frosted glass surfaces.
+ */
 @Composable
 private fun AiHubAmbientBackdrop(
     primaryOrb: Color,
     secondaryOrb: Color,
+    tertiaryOrb: Color,
     blobAlpha: Float
 ) {
     val reducedMotion = LocalReducedMotion.current
@@ -601,39 +724,59 @@ private fun AiHubAmbientBackdrop(
     }
 
     Canvas(modifier = Modifier.fillMaxSize()) {
-        val orbRadius = 210.dp.toPx()
-        val dx = 54.dp.toPx() * drift
-        val dy = 44.dp.toPx() * drift
+        val orbRadius = 220.dp.toPx()
+        val dx = 48.dp.toPx() * drift
+        val dy = 40.dp.toPx() * drift
 
-        val firstCenter = Offset(x = -30.dp.toPx() + dx, y = 20.dp.toPx() + dy)
+        // Blob 1 — Top-left warm apricot glow
+        val firstCenter = Offset(x = -16.dp.toPx() + dx, y = 44.dp.toPx() + dy)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    primaryOrb.copy(alpha = blobAlpha * 0.65f),
+                    primaryOrb.copy(alpha = blobAlpha * 0.72f),
                     Color.Transparent
                 ),
                 center = firstCenter,
-                radius = orbRadius * (1f + 0.14f * drift)
+                radius = orbRadius * (1f + 0.12f * drift)
             ),
-            radius = orbRadius * (1f + 0.14f * drift),
+            radius = orbRadius * (1f + 0.12f * drift),
             center = firstCenter
         )
 
+        // Blob 2 — Mid-right terracotta orange glow
         val secondCenter = Offset(
-            x = size.width + 20.dp.toPx() - dx,
-            y = size.height - 130.dp.toPx() - dy
+            x = size.width + 18.dp.toPx() - dx,
+            y = size.height * 0.44f - dy * 0.8f
         )
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    secondaryOrb.copy(alpha = blobAlpha * 0.65f),
+                    secondaryOrb.copy(alpha = blobAlpha * 0.50f),
                     Color.Transparent
                 ),
                 center = secondCenter,
-                radius = orbRadius * (1.14f - 0.14f * drift)
+                radius = orbRadius * (1.08f - 0.10f * drift)
             ),
-            radius = orbRadius * (1.14f - 0.14f * drift),
+            radius = orbRadius * (1.08f - 0.10f * drift),
             center = secondCenter
+        )
+
+        // Blob 3 — Bottom-left peach-rose glow behind floating composer
+        val thirdCenter = Offset(
+            x = size.width * 0.24f + dx * 0.6f,
+            y = size.height - 96.dp.toPx() - dy * 0.5f
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    tertiaryOrb.copy(alpha = blobAlpha * 0.78f),
+                    Color.Transparent
+                ),
+                center = thirdCenter,
+                radius = orbRadius * (0.95f + 0.10f * drift)
+            ),
+            radius = orbRadius * (0.95f + 0.10f * drift),
+            center = thirdCenter
         )
     }
 }
