@@ -41,6 +41,9 @@ import com.example.core.datastore.QualityPreset
 import com.example.core.datastore.UserPreferences
 import com.example.core.datastore.UserPreferencesRepository
 import com.example.core.network.NetworkMonitor
+import com.example.core.notifications.AppNotificationHelper
+import com.example.core.notifications.AppNotificationItem
+import com.example.core.notifications.NotificationCategory
 import com.example.core.pdf.PdfEditSpec
 import com.example.core.pdf.PdfEngine
 import com.example.core.pdf.PdfPageSize
@@ -354,6 +357,30 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     val installedVersionName: String
         get() = updateManager.getInstalledVersionName()
 
+    private val _appNotifications = MutableStateFlow(
+        listOf(
+            AppNotificationItem(
+                id = 1001L,
+                titleEn = "Continuous Batch Scanner Ready",
+                titleKm = "មុខងារស្កេនច្រើនទំព័រជាប់គ្នា (Batch) រួចរាល់",
+                bodyEn = "Scan multiple pages in sequence with live thumbnail previews, 60fps edge tracking, and 1-tap PDF combine.",
+                bodyKm = "ស្កេនឯកសារច្រើនទំព័រជាប់គ្នា ជាមួយរូបតូចបង្ហាញផ្ទាល់ និងការបញ្ចូលជា PDF តែម្តង។",
+                category = NotificationCategory.SCANS,
+                isRead = false
+            ),
+            AppNotificationItem(
+                id = 1002L,
+                titleEn = "Multi-Provider AI Failover Active",
+                titleKm = "មុខងារប្ដូរម៉ូដែល AI ស្វ័យប្រវត្តិបានបើក",
+                bodyEn = "Backup API keys and alternative models rotate automatically when rate limits or timeouts occur.",
+                bodyKm = "ប្ដូរ API Key បម្រុង និងម៉ូដែលជំនួសដោយស្វ័យប្រវត្តិ នៅពេលអស់ Quota ឬ Timeout។",
+                category = NotificationCategory.AI_OCR,
+                isRead = false
+            )
+        )
+    )
+    val appNotifications: StateFlow<List<AppNotificationItem>> = _appNotifications.asStateFlow()
+
     val homeNotifications: StateFlow<List<String>> = combine(
         totalDocumentCount,
         deletedDocuments,
@@ -375,6 +402,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
+        AppNotificationHelper.ensureChannel(application)
         viewModelScope.launch {
             try {
                 repository.ensureDefaultFolders()
@@ -388,7 +416,17 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 when (st) {
                     is UpdateUiState.Checking -> emitIsland(TopIslandKind.CHECKING_UPDATES, "Checking for updates")
                     is UpdateUiState.UpToDate -> emitIsland(TopIslandKind.UP_TO_DATE, "Up to date (v${st.installedVersion})")
-                    is UpdateUiState.Available -> emitIsland(TopIslandKind.SAVED, "Update ${st.release.tagName} available")
+                    is UpdateUiState.Available -> {
+                        emitIsland(TopIslandKind.SAVED, "Update ${st.release.tagName} available")
+                        pushActivityNotification(
+                            titleEn = "Update ${st.release.tagName} Available",
+                            titleKm = "មានកំណែថ្មី ${st.release.tagName}",
+                            bodyEn = "A verified new M-Scan release is ready to download and install.",
+                            bodyKm = "កំណែអាប់ដេតថ្មីរបស់ M-Scan រួចរាល់សម្រាប់ទាញយក និងដំឡើង។",
+                            category = NotificationCategory.UPDATES,
+                            isUpdateAlert = true
+                        )
+                    }
                     is UpdateUiState.Error -> emitIsland(TopIslandKind.ERROR, st.message)
                     else -> Unit
                 }
@@ -609,6 +647,80 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { preferencesRepository.setNotificationsEnabled(enabled) }
     }
 
+    fun pushActivityNotification(
+        titleEn: String,
+        titleKm: String,
+        bodyEn: String,
+        bodyKm: String,
+        category: NotificationCategory,
+        documentId: Long? = null,
+        isUpdateAlert: Boolean = false,
+        postSystemAlert: Boolean = true
+    ) {
+        val item = AppNotificationItem(
+            id = System.nanoTime(),
+            titleEn = titleEn,
+            titleKm = titleKm,
+            bodyEn = bodyEn,
+            bodyKm = bodyKm,
+            category = category,
+            timestampMs = System.currentTimeMillis(),
+            documentId = documentId,
+            isUpdateAlert = isUpdateAlert,
+            isRead = false
+        )
+        _appNotifications.update { current ->
+            (listOf(item) + current).take(35)
+        }
+        if (postSystemAlert && preferences.value.notificationsEnabled) {
+            val isKm = AppLanguage.fromCode(preferences.value.appLanguage) == AppLanguage.KHMER
+            AppNotificationHelper.postSystemNotification(
+                context = getApplication(),
+                notificationId = (item.id and 0x7FFFFFFFL).toInt(),
+                title = if (isKm) titleKm else titleEn,
+                body = if (isKm) bodyKm else bodyEn
+            )
+        }
+    }
+
+    fun markNotificationRead(id: Long) {
+        _appNotifications.update { list ->
+            list.map { if (it.id == id) it.copy(isRead = true) else it }
+        }
+    }
+
+    fun markAllNotificationsRead() {
+        _appNotifications.update { list ->
+            list.map { it.copy(isRead = true) }
+        }
+    }
+
+    fun dismissNotification(id: Long) {
+        _appNotifications.update { list ->
+            list.filterNot { it.id == id }
+        }
+    }
+
+    fun clearAllNotifications() {
+        _appNotifications.value = emptyList()
+    }
+
+    fun sendTestNotification() {
+        val isKm = AppLanguage.fromCode(preferences.value.appLanguage) == AppLanguage.KHMER
+        pushActivityNotification(
+            titleEn = "M-Scan Notifications Active",
+            titleKm = "ការជូនដំណឹង M-Scan ដំណើរការល្អ",
+            bodyEn = "You will receive instant alerts when batch scans, PDF exports, OCR, and updates complete.",
+            bodyKm = "អ្នកនឹងទទួលបានដំណឹងភ្លាមៗនៅពេលការស្កេន PDF, OCR និងកំណែអាប់ដេតរួចរាល់។",
+            category = NotificationCategory.SCANS,
+            postSystemAlert = true
+        )
+        emitIsland(
+            TopIslandKind.SAVED,
+            if (isKm) "បានផ្ញើការជូនដំណឹងសាកល្បង" else "Test notification sent"
+        )
+    }
+
     fun updateGitHubRepo(owner: String, repo: String) {
         viewModelScope.launch {
             preferencesRepository.setGitHubRepository(owner, repo)
@@ -686,6 +798,14 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 emitIsland(
                     TopIslandKind.SAVED,
                     if (count == 1) "Document imported" else "$count documents imported"
+                )
+                pushActivityNotification(
+                    titleEn = if (count == 1) "Document Imported" else "$count Documents Imported",
+                    titleKm = if (count == 1) "បានបញ្ចូលឯកសារ ១" else "បានបញ្ចូលឯកសារចំនួន $count",
+                    bodyEn = if (count == 1) "Imported 1 file into your local M-Scan library." else "Imported $count files into your local M-Scan library.",
+                    bodyKm = "ឯកសារត្រូវបានរក្សាទុកក្នុងបណ្ណាល័យ M-Scan របស់អ្នក។",
+                    category = NotificationCategory.SCANS,
+                    documentId = firstId
                 )
                 _successEvent.value = SuccessEvent(
                     title = "Successful",
@@ -1018,6 +1138,14 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
 
                 _scanExportProgress.value = ScanExportProgress(1f, "Done")
                 emitIsland(TopIslandKind.SAVED, "Scan saved as ${format.label}")
+                pushActivityNotification(
+                    titleEn = "Batch Scan Saved (${pages.size} ${if (pages.size == 1) "page" else "pages"})",
+                    titleKm = "បានរក្សាទុកឯកសារស្កេន (${pages.size} ទំព័រ)",
+                    bodyEn = "\"$documentTitle\" was exported as ${format.label}${if (runAutoOcr) " with searchable OCR text" else ""}.",
+                    bodyKm = "ឯកសារ \"$documentTitle\" ត្រូវបានរក្សាទុកជា ${format.label} រួចរាល់។",
+                    category = NotificationCategory.SCANS,
+                    documentId = savedId
+                )
                 _successEvent.value = SuccessEvent(
                     title = "Successful",
                     message = "Your ${pages.size}-page scan was saved as ${format.label}.",

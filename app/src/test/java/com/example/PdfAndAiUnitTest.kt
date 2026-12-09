@@ -554,5 +554,14 @@ class PdfAndAiUnitTest {
         assertEquals(com.example.ui.theme.AppLanguage.ENGLISH, com.example.ui.theme.AppLanguage.fromCode("en"))
         assertEquals(com.example.ui.theme.AppLanguage.ENGLISH, com.example.ui.theme.AppLanguage.fromCode(null))
     }
+
+    @Test
+    fun `AppNotificationHelper formats relative timestamps in English and Khmer`() {
+        val now = 1_000_000L
+        assertEquals("Just now", com.example.core.notifications.AppNotificationHelper.formatRelativeTime(now - 5_000L, isKhmer = false, nowMs = now))
+        assertEquals("អម្បាញ់មិញ", com.example.core.notifications.AppNotificationHelper.formatRelativeTime(now - 5_000L, isKhmer = true, nowMs = now))
+        assertEquals("5m ago", com.example.core.notifications.AppNotificationHelper.formatRelativeTime(now - 300_000L, isKhmer = false, nowMs = now))
+        assertEquals("5 នាទីមុន", com.example.core.notifications.AppNotificationHelper.formatRelativeTime(now - 300_000L, isKhmer = true, nowMs = now))
+    }
 }
 

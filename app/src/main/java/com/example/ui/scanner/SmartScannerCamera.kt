@@ -1,5 +1,6 @@
 package com.example.ui.scanner
 
+import android.graphics.PointF
 import android.view.HapticFeedbackConstants
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -13,10 +14,14 @@ import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,13 +44,21 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -54,12 +67,15 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -72,6 +88,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -80,7 +97,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.example.core.scanner.FrameDetectionState
 import com.example.core.scanner.NormalizedQuad
-import com.example.core.scanner.processor.QualityIssueKind
+import com.example.core.scanner.ScanFilter
 import com.example.core.scanner.processor.ScanQualityReport
 import com.example.core.scanner.smart.AutoCaptureController
 import com.example.core.scanner.smart.AutoCaptureDecision
@@ -89,23 +106,28 @@ import com.example.core.scanner.smart.StabilityDetector
 import com.example.core.storage.DocumentStorageManager
 import com.example.ui.ScannedPageDraft
 import com.example.ui.components.GlassErrorCard
+import com.example.ui.components.GlassSurface
 import com.example.ui.components.MScanIcons
 import com.example.ui.components.pressScale
+import com.example.ui.theme.AppLanguage
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMScanColors
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MScanAccentOrange
 import com.example.ui.theme.MScanMotion
 import com.example.ui.theme.MScanRadii
+import com.example.ui.theme.tr
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
-enum class ScannerFlashMode(val label: String) {
-    OFF("Off"),
-    AUTO("Auto"),
-    ON("On"),
-    TORCH("Torch");
+enum class ScannerFlashMode(val label: String, val labelKm: String) {
+    OFF("Off", "បិទ"),
+    AUTO("Auto", "ស្វ័យប្រវត្តិ"),
+    ON("On", "បើក"),
+    TORCH("Torch", "ពិល");
 
     fun next(): ScannerFlashMode = when (this) {
         OFF -> AUTO
@@ -115,18 +137,18 @@ enum class ScannerFlashMode(val label: String) {
     }
 }
 
-enum class ScannerCaptureMode(val label: String) {
-    SINGLE("Single"),
-    BATCH("Batch")
+enum class ScannerCaptureMode(val label: String, val labelKm: String) {
+    SINGLE("Single", "១ ទំព័រ"),
+    BATCH("Batch", "ច្រើនទំព័រ")
 }
 
 /**
- * Module 1-3 SmartScanner Live Camera View:
- * - CameraController: Flash (Off/Auto/On/Torch), Tap-to-Focus with ring, Exposure slider, Pinch & Pill Zoom, Flip
- * - CameraPreview: CameraX PreviewView + real-time OpenCV ImageAnalysis
- * - FrameOverlay: Green (stable), Yellow (unstable), Hidden (no reliable document) with exact coordinate mapping
- * - StabilityDetector + Frame Lock + AutoCapture countdown & anti-duplicate cooldown
- * - Single vs Batch Scanning Mode: capture multiple pages sequentially before launching OCR & PDF generation
+ * Module 1-3 SmartScanner Live Camera View with Continuous Multi-Page Batch Scanning & Live Thumbnail Previews:
+ * - Hardware-accelerated CameraX PreviewView + 60fps interpolated OpenCV quad overlay
+ * - Alignment grid overlay toggle, tap-to-focus ring, exposure slider, pinch & preset zoom, flash & torch
+ * - Continuous Multi-Page Batch Mode: auto-scrolling live thumbnail filmstrip with page badges, quality dots,
+ *   batch filter preset selector (Magic Color / Original / B&W), and in-camera thumbnail preview lightbox
+ *   (allowing instant inspection, reordering ← / →, retake, or jumping into Crop/Filter editor).
  */
 @Composable
 fun SmartScannerCamera(
@@ -134,9 +156,14 @@ fun SmartScannerCamera(
     storageManager: DocumentStorageManager,
     initialAutoCapture: Boolean,
     captureMode: ScannerCaptureMode,
+    batchFilter: ScanFilter = ScanFilter.MAGIC_COLOR,
+    onBatchFilterChange: (ScanFilter) -> Unit = {},
     onCaptureModeChange: (ScannerCaptureMode) -> Unit,
     onCapturedFile: (file: File, detectedQuad: NormalizedQuad?, qualityReport: ScanQualityReport) -> Unit,
+    onMovePage: (fromIdx: Int, toIdx: Int) -> Unit = { _, _ -> },
+    onRetakePage: (Int) -> Unit = {},
     onRemovePage: (Int) -> Unit,
+    onClearAllPages: () -> Unit = {},
     onOpenGalleryImport: () -> Unit,
     onOpenReview: (Int) -> Unit,
     onBatchProcessNow: () -> Unit,
@@ -148,14 +175,18 @@ fun SmartScannerCamera(
     val view = LocalView.current
     val ext = LocalMScanColors.current
     val reducedMotion = LocalReducedMotion.current
+    val isKhmer = LocalAppLanguage.current == AppLanguage.KHMER
+    val scope = rememberCoroutineScope()
 
     var flashMode by remember { mutableStateOf(ScannerFlashMode.OFF) }
     var useFrontCamera by remember { mutableStateOf(false) }
     var autoCaptureEnabled by remember(initialAutoCapture) { mutableStateOf(initialAutoCapture) }
     var isFrameLocked by remember { mutableStateOf(false) }
+    var showAlignmentGrid by remember { mutableStateOf(false) }
     var isCapturing by remember { mutableStateOf(false) }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var showExposureSlider by remember { mutableStateOf(false) }
+    var previewModalIndex by remember { mutableStateOf<Int?>(null) }
 
     var zoomRatio by remember { mutableFloatStateOf(1f) }
     var maxZoomRatio by remember { mutableFloatStateOf(4f) }
@@ -168,6 +199,19 @@ fun SmartScannerCamera(
     var imageCaptureRef by remember { mutableStateOf<ImageCapture?>(null) }
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
 
+    // Crisp shutter flash animation when a page is captured
+    val shutterFlashAlpha = remember { Animatable(0f) }
+    val filmstripListState = rememberLazyListState()
+
+    // Auto-scroll thumbnail strip to newest page whenever a new page is captured in batch mode
+    LaunchedEffect(pages.size) {
+        if (pages.isNotEmpty()) {
+            runCatching {
+                filmstripListState.animateScrollToItem(pages.lastIndex)
+            }
+        }
+    }
+
     // Real-time OpenCV detection & stability state
     val stabilityDetector = remember { StabilityDetector() }
     val autoCaptureController = remember { AutoCaptureController() }
@@ -179,7 +223,7 @@ fun SmartScannerCamera(
 
     val animatedRingProgress by animateFloatAsState(
         targetValue = captureDecision.progress,
-        animationSpec = tween(if (reducedMotion) 0 else 160),
+        animationSpec = tween(if (reducedMotion) 0 else 140),
         label = "auto_capture_ring"
     )
 
@@ -208,6 +252,13 @@ fun SmartScannerCamera(
         isCapturing = true
         autoCaptureController.notifyCaptureTriggered()
         view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+
+        if (!reducedMotion) {
+            scope.launch {
+                shutterFlashAlpha.snapTo(0.45f)
+                shutterFlashAlpha.animateTo(0f, tween(170))
+            }
+        }
 
         val outFile = storageManager.createTargetFile("scan_cam", "jpg", storageManager.scansDir)
         val outputOptions = ImageCapture.OutputFileOptions.Builder(outFile).build()
@@ -303,8 +354,9 @@ fun SmartScannerCamera(
                     val preview = Preview.Builder().build().also {
                         it.surfaceProvider = pv.surfaceProvider
                     }
+                    // Minimize latency so continuous multi-page batch scanning snaps rapidly
                     val imageCapture = ImageCapture.Builder()
-                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                         .build()
                     imageCaptureRef = imageCapture
 
@@ -315,7 +367,7 @@ fun SmartScannerCamera(
 
                     analysis.setAnalyzer(analysisExecutor) { proxy ->
                         val now = System.currentTimeMillis()
-                        if (now - lastAnalyzeMs >= 130L) {
+                        if (now - lastAnalyzeMs >= 100L) {
                             lastAnalyzeMs = now
                             val detection = DocumentDetector.analyzeCameraFrame(proxy)
                             val stability = stabilityDetector.update(
@@ -333,7 +385,7 @@ fun SmartScannerCamera(
                                 )
                             }
                             val decision = autoCaptureController.evaluate(
-                                autoCaptureEnabled = autoCaptureEnabled,
+                                autoCaptureEnabled = autoCaptureEnabled && previewModalIndex == null,
                                 isCapturing = isCapturing,
                                 stability = stability,
                                 quality = detection.qualityReport,
@@ -345,7 +397,7 @@ fun SmartScannerCamera(
                                 frameState = stability.state
                                 latestQuality = detection.qualityReport
                                 captureDecision = decision
-                                if (decision.shouldCaptureNow && !isCapturing) {
+                                if (decision.shouldCaptureNow && !isCapturing && previewModalIndex == null) {
                                     triggerCapture(manual = false)
                                 }
                             }
@@ -381,42 +433,57 @@ fun SmartScannerCamera(
             }, ContextCompat.getMainExecutor(context))
         }
 
-        // FrameOverlay: Real detected OpenCV quadrilateral (Green = stable, Yellow = unstable, Hidden = no reliable doc)
+        // FrameOverlay: 60fps interpolated OpenCV quadrilateral + alignment grid
         FrameOverlayCanvas(
             quad = previewQuad,
             state = frameState,
             isLocked = isFrameLocked,
+            showGrid = showAlignmentGrid,
             focusPoint = focusTapPoint,
             modifier = Modifier.fillMaxSize()
         )
 
+        // Subtle shutter flash overlay on page capture
+        if (shutterFlashAlpha.value > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.White.copy(alpha = shutterFlashAlpha.value))
+            )
+        }
+
         // Center capture countdown badge (3 -> 2 -> 1) when auto-capture is locking on
         AnimatedVisibility(
             visible = captureDecision.countdownNumber != null && frameState == FrameDetectionState.STABLE_GREEN,
-            enter = fadeIn(tween(120)),
-            exit = fadeOut(tween(120)),
+            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.85f),
+            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.85f),
             modifier = Modifier.align(Alignment.Center)
         ) {
             Box(
                 modifier = Modifier
-                    .size(72.dp)
+                    .size(76.dp)
                     .clip(CircleShape)
-                    .background(Color(0xB8111314))
-                    .border(2.dp, Color(0xFF34D399), CircleShape),
+                    .background(Color(0xCC111314))
+                    .border(2.5.dp, Color(0xFF34D399), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "${captureDecision.countdownNumber ?: ""}",
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                     color = Color.White
                 )
             }
         }
 
-        // Top controls bar: Back, Auto/Manual pill, Lock Frame pill, Flash mode, Exposure, Flip
+        // Top controls bar: Back, Auto/Manual pill, Lock Frame pill, Grid toggle, Flash mode, Flip
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent)
+                    )
+                )
                 .statusBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -441,7 +508,7 @@ fun SmartScannerCamera(
                         modifier = Modifier
                             .height(40.dp)
                             .clip(MScanRadii.PillShape)
-                            .background(if (autoCaptureEnabled) ext.selectedTint else Color(0xA6111314))
+                            .background(if (autoCaptureEnabled) ext.selectedTint else Color(0xB3111314))
                             .border(1.dp, Color.White.copy(alpha = 0.25f), MScanRadii.PillShape)
                             .clickable {
                                 autoCaptureEnabled = !autoCaptureEnabled
@@ -452,8 +519,12 @@ fun SmartScannerCamera(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (autoCaptureEnabled) "Auto" else "Manual",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = if (autoCaptureEnabled) {
+                                tr("Auto", "ស្វ័យប្រវត្តិ")
+                            } else {
+                                tr("Manual", "ចុចថត")
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = if (autoCaptureEnabled) ext.onSelectedTint else Color.White
                         )
                     }
@@ -463,13 +534,16 @@ fun SmartScannerCamera(
                         modifier = Modifier
                             .height(40.dp)
                             .clip(MScanRadii.PillShape)
-                            .background(if (isFrameLocked) Color(0xFF34D399) else Color(0xA6111314))
+                            .background(if (isFrameLocked) Color(0xFF34D399) else Color(0xB3111314))
                             .border(1.dp, Color.White.copy(alpha = 0.25f), MScanRadii.PillShape)
                             .clickable {
                                 val locked = stabilityDetector.toggleFrameLock()
                                 isFrameLocked = locked
                                 if (!locked && previewQuad == null) {
-                                    onStatusMessage("Detect a document before locking frame")
+                                    onStatusMessage(
+                                        if (isKhmer) "សូមដាក់ឯកសារឱ្យកាមេរ៉ាចាប់គែមមុននឹងចាក់សោ"
+                                        else "Detect a document before locking frame"
+                                    )
                                 }
                             }
                             .padding(horizontal = 10.dp)
@@ -487,11 +561,31 @@ fun SmartScannerCamera(
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = if (isFrameLocked) "Locked" else "Lock",
+                                text = if (isFrameLocked) tr("Locked", "បានចាក់សោ") else tr("Lock", "ចាក់សោ"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isFrameLocked) Color(0xFF111314) else Color.White
                             )
                         }
+                    }
+
+                    // Alignment Grid toggle pill
+                    Box(
+                        modifier = Modifier
+                            .height(40.dp)
+                            .clip(MScanRadii.PillShape)
+                            .background(if (showAlignmentGrid) ext.selectedTint else Color(0xB3111314))
+                            .border(1.dp, Color.White.copy(alpha = 0.25f), MScanRadii.PillShape)
+                            .clickable { showAlignmentGrid = !showAlignmentGrid }
+                            .padding(horizontal = 10.dp)
+                            .testTag("scanner_grid_toggle"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = MScanIcons.Grid,
+                            contentDescription = "Toggle alignment grid",
+                            tint = if (showAlignmentGrid) ext.onSelectedTint else Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
 
@@ -503,7 +597,7 @@ fun SmartScannerCamera(
                             .clip(MScanRadii.PillShape)
                             .background(
                                 if (flashMode != ScannerFlashMode.OFF) ext.selectedTint
-                                else Color(0xA6111314)
+                                else Color(0xB3111314)
                             )
                             .border(1.dp, Color.White.copy(alpha = 0.24f), MScanRadii.PillShape)
                             .pressScale {
@@ -525,7 +619,7 @@ fun SmartScannerCamera(
                                 modifier = Modifier.size(17.dp)
                             )
                             Text(
-                                text = flashMode.label,
+                                text = if (isKhmer) flashMode.labelKm else flashMode.label,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (flashMode != ScannerFlashMode.OFF) ext.onSelectedTint else Color.White
                             )
@@ -554,8 +648,8 @@ fun SmartScannerCamera(
                 Row(
                     modifier = Modifier
                         .clip(MScanRadii.PillShape)
-                        .background(Color(0xA6111314))
-                        .border(1.dp, statusColor.copy(alpha = 0.45f), MScanRadii.PillShape)
+                        .background(Color(0xBF111314))
+                        .border(1.dp, statusColor.copy(alpha = 0.55f), MScanRadii.PillShape)
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -582,7 +676,7 @@ fun SmartScannerCamera(
                     Row(
                         modifier = Modifier
                             .clip(MScanRadii.PillShape)
-                            .background(ext.selectedTint.copy(alpha = 0.92f))
+                            .background(ext.selectedTint.copy(alpha = 0.94f))
                             .padding(horizontal = 12.dp, vertical = 5.dp)
                             .testTag("scanner_batch_hud_badge"),
                         verticalAlignment = Alignment.CenterVertically,
@@ -596,9 +690,15 @@ fun SmartScannerCamera(
                         )
                         Text(
                             text = if (pages.isEmpty()) {
-                                "Batch mode • Capture pages in sequence"
+                                tr(
+                                    "Batch mode • Capture pages in sequence",
+                                    "ស្កេនច្រើនទំព័រ • ថតទំព័របន្តបន្ទាប់គ្នា"
+                                )
                             } else {
-                                "Batch mode • ${pages.size} ${if (pages.size == 1) "page" else "pages"} queued"
+                                tr(
+                                    "Batch mode • ${pages.size} ${if (pages.size == 1) "page" else "pages"} queued",
+                                    "ស្កេនច្រើនទំព័រ • បានថត ${pages.size} ទំព័រ"
+                                )
                             },
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = ext.onSelectedTint
@@ -613,7 +713,7 @@ fun SmartScannerCamera(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(MScanRadii.PillShape)
-                        .background(Color(0xB8111314))
+                        .background(Color(0xC8111314))
                         .padding(horizontal = 16.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -649,30 +749,183 @@ fun SmartScannerCamera(
                     .padding(24.dp)
             ) {
                 GlassErrorCard(
-                    title = "Camera unavailable",
+                    title = tr("Camera unavailable", "មិនអាចបើកកាមេរ៉ាបានទេ"),
                     message = err,
-                    fixLabel = "Photo to document",
+                    fixLabel = tr("Photo to document", "ជ្រើសរើសរូបភាព"),
                     onFix = onOpenGalleryImport
                 )
             }
         }
 
-        // Bottom dock: Single/Batch toggle, Zoom + Exposure pills, live captured filmstrip, Photo-to-Document, Shutter + Auto Ring, Review/Batch OCR & PDF
+        // Bottom Frosted Dock: Continuous Batch Thumbnail Filmstrip, Single/Batch + Filter strip, Zoom/EV, Shutter & Combine PDF
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(Color(0xCC111314))
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xD8111314), Color(0xF20D0F10))
+                    )
+                )
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.22f), Color.Transparent)
+                    ),
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+                )
                 .navigationBarsPadding()
-                .padding(top = 10.dp, bottom = 16.dp),
+                .padding(top = 12.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Single vs Batch mode selector strip
+            // Continuous Multi-Page Thumbnail Strip with instant tap-to-preview & page badges
+            AnimatedVisibility(visible = pages.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = MScanRadii.PillShape,
+                                color = ext.actionAccent
+                            ) {
+                                Text(
+                                    text = tr(
+                                        "${pages.size} ${if (pages.size == 1) "page" else "pages"}",
+                                        "${pages.size} ទំព័រ"
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = ext.onActionAccent,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            Text(
+                                text = tr(
+                                    "Tap thumbnail to preview or reorder",
+                                    "ចុចលើរូបតូចដើម្បីមើល ឬប្ដូរលំដាប់"
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.78f)
+                            )
+                        }
+                        if (pages.size > 1) {
+                            Text(
+                                text = tr("Clear all", "លុបទាំងអស់"),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color(0xFFF87171),
+                                modifier = Modifier
+                                    .clip(MScanRadii.PillShape)
+                                    .clickable { onClearAllPages() }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .testTag("scanner_clear_batch_button")
+                            )
+                        }
+                    }
+
+                    LazyRow(
+                        state = filmstripListState,
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.testTag("scanner_batch_thumbnail_strip")
+                    ) {
+                        itemsIndexed(pages, key = { _, d -> d.id }) { idx, draft ->
+                            val isLatest = idx == pages.lastIndex
+                            val hasQualityWarning = draft.qualityReport.primaryWarning != null
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 62.dp, height = 78.dp)
+                                    .shadow(
+                                        elevation = if (isLatest) 8.dp else 3.dp,
+                                        shape = MScanRadii.SmallShape
+                                    )
+                                    .clip(MScanRadii.SmallShape)
+                                    .border(
+                                        width = if (isLatest) 2.dp else 1.dp,
+                                        color = if (isLatest) ext.selectedTint else Color.White.copy(alpha = 0.35f),
+                                        shape = MScanRadii.SmallShape
+                                    )
+                                    .clickable { previewModalIndex = idx }
+                                    .testTag("scanner_thumb_$idx")
+                            ) {
+                                AsyncImage(
+                                    model = draft.rawFile,
+                                    contentDescription = "Captured page ${idx + 1}",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+
+                                // Top-start quality indicator dot
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(4.dp)
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (hasQualityWarning) Color(0xFFFACC15) else Color(0xFF34D399)
+                                        )
+                                )
+
+                                // Top-end quick remove button
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(2.dp)
+                                        .size(21.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.76f))
+                                        .clickable { onRemovePage(idx) }
+                                        .testTag("scanner_remove_thumb_$idx"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = MScanIcons.Close,
+                                        contentDescription = "Remove page ${idx + 1}",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                }
+
+                                // Bottom page index badge
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f))
+                                            )
+                                        )
+                                        .padding(vertical = 3.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "#${idx + 1}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isLatest) ext.selectedTint else Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Single vs Batch mode selector strip + Default Batch Filter pill
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.Center,
+                    .padding(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
@@ -708,7 +961,7 @@ fun SmartScannerCamera(
                                     )
                                 }
                                 Text(
-                                    text = mode.label,
+                                    text = if (isKhmer) mode.labelKm else mode.label,
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
                                     ),
@@ -716,6 +969,41 @@ fun SmartScannerCamera(
                                 )
                             }
                         }
+                    }
+                }
+
+                // Quick cycle filter preset for incoming batch pages (Magic Color / Original / B&W)
+                val quickFilters = listOf(ScanFilter.MAGIC_COLOR, ScanFilter.ORIGINAL, ScanFilter.BLACK_AND_WHITE)
+                Box(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(MScanRadii.PillShape)
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .border(1.dp, Color.White.copy(alpha = 0.2f), MScanRadii.PillShape)
+                        .clickable {
+                            val currentIdx = quickFilters.indexOf(batchFilter).coerceAtLeast(0)
+                            val nextFilter = quickFilters[(currentIdx + 1) % quickFilters.size]
+                            onBatchFilterChange(nextFilter)
+                        }
+                        .padding(horizontal = 12.dp)
+                        .testTag("scanner_batch_filter_preset_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = MScanIcons.Sparkle,
+                            contentDescription = null,
+                            tint = ext.selectedTint,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = batchFilter.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = Color.White
+                        )
                     }
                 }
             }
@@ -770,67 +1058,11 @@ fun SmartScannerCamera(
                 }
             }
 
-            if (pages.isNotEmpty()) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    itemsIndexed(pages, key = { _, d -> d.id }) { idx, draft ->
-                        Box(
-                            modifier = Modifier
-                                .size(width = 54.dp, height = 68.dp)
-                                .clip(MScanRadii.SmallShape)
-                                .border(
-                                    width = if (idx == pages.lastIndex) 2.dp else 1.dp,
-                                    color = if (idx == pages.lastIndex) ext.selectedTint else Color.White.copy(alpha = 0.35f),
-                                    shape = MScanRadii.SmallShape
-                                )
-                                .clickable { onOpenReview(idx) }
-                        ) {
-                            AsyncImage(
-                                model = draft.rawFile,
-                                contentDescription = "Captured page ${idx + 1}",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(2.dp)
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.72f))
-                                    .clickable { onRemovePage(idx) }
-                                    .testTag("scanner_remove_thumb_$idx"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = MScanIcons.Close,
-                                    contentDescription = "Remove page ${idx + 1}",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(3.dp)
-                                    .clip(MScanRadii.PillShape)
-                                    .background(Color.Black.copy(alpha = 0.72f))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp)
-                            ) {
-                                Text("${idx + 1}", style = MaterialTheme.typography.labelSmall, color = Color.White)
-                            }
-                        }
-                    }
-                }
-            }
-
+            // Main shutter row: Gallery Photos | Shutter with Auto-Capture Ring + Page Badge | Combine PDF & Edit
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
+                    .padding(horizontal = 22.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -857,12 +1089,16 @@ fun SmartScannerCamera(
                         )
                     }
                     Spacer(Modifier.height(3.dp))
-                    Text("Photos", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
+                    Text(
+                        tr("Photos", "រូបភាព"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.85f)
+                    )
                 }
 
                 // Manual Shutter wrapped in Auto-Capture progress ring (always clickable)
                 Box(
-                    modifier = Modifier.size(84.dp),
+                    modifier = Modifier.size(86.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -887,7 +1123,7 @@ fun SmartScannerCamera(
                                 startAngle = -90f,
                                 sweepAngle = 360f * animatedRingProgress,
                                 useCenter = false,
-                                style = Stroke(width = strokePx + 1.dp.toPx(), cap = StrokeCap.Round),
+                                style = Stroke(width = strokePx + 1.5.dp.toPx(), cap = StrokeCap.Round),
                                 topLeft = Offset(strokePx / 2f, strokePx / 2f),
                                 size = Size(size.width - strokePx, size.height - strokePx)
                             )
@@ -895,9 +1131,11 @@ fun SmartScannerCamera(
                     }
                     Box(
                         modifier = Modifier
-                            .size(64.dp)
+                            .size(66.dp)
+                            .shadow(12.dp, CircleShape, spotColor = ext.actionAccent)
                             .clip(CircleShape)
                             .background(ext.actionAccent)
+                            .border(2.dp, Color.White.copy(alpha = 0.35f), CircleShape)
                             .pressScale(enabled = !isCapturing) { triggerCapture(manual = true) }
                             .testTag("scanner_shutter_button"),
                         contentAlignment = Alignment.Center
@@ -905,9 +1143,23 @@ fun SmartScannerCamera(
                         if (isCapturing) {
                             CircularProgressIndicator(
                                 color = ext.onActionAccent,
-                                modifier = Modifier.size(22.dp),
-                                strokeWidth = 2.2.dp
+                                modifier = Modifier.size(24.dp),
+                                strokeWidth = 2.4.dp
                             )
+                        } else if (captureMode == ScannerCaptureMode.BATCH && pages.isNotEmpty()) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(
+                                    imageVector = MScanIcons.Plus,
+                                    contentDescription = null,
+                                    tint = ext.onActionAccent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "${pages.size + 1}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = ext.onActionAccent
+                                )
+                            }
                         }
                     }
                 }
@@ -937,7 +1189,7 @@ fun SmartScannerCamera(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "Combine PDF (${pages.size})",
+                                    text = tr("Combine PDF (${pages.size})", "រក្សាទុក PDF (${pages.size})"),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = ext.onSelectedTint
                                 )
@@ -966,7 +1218,7 @@ fun SmartScannerCamera(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "Edit (${pages.size})",
+                                text = tr("Edit (${pages.size})", "កែសម្រួល (${pages.size})"),
                                 style = if (captureMode == ScannerCaptureMode.BATCH) {
                                     MaterialTheme.typography.labelMedium
                                 } else {
@@ -987,6 +1239,177 @@ fun SmartScannerCamera(
                 }
             }
         }
+
+        // In-Camera Thumbnail Preview Lightbox Modal (inspect, reorder ← / →, retake, remove, or open Crop/Filter editor)
+        val activeModalIdx = previewModalIndex?.takeIf { it in pages.indices }
+        if (activeModalIdx != null) {
+            val modalDraft = pages[activeModalIdx]
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .clickable { previewModalIndex = null }
+                    .padding(horizontal = 22.dp, vertical = 32.dp)
+                    .testTag("scanner_thumbnail_preview_modal"),
+                contentAlignment = Alignment.Center
+            ) {
+                GlassSurface(
+                    shape = MScanRadii.CardShape,
+                    strong = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = false) {}
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = tr(
+                                        "Page ${activeModalIdx + 1} of ${pages.size}",
+                                        "ទំព័រទី ${activeModalIdx + 1} នៃ ${pages.size}"
+                                    ),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                val warning = modalDraft.qualityReport.primaryWarning
+                                Text(
+                                    text = warning?.title ?: tr(
+                                        "Sharp edges & balanced lighting",
+                                        "គែមច្បាស់ និងពន្លឺល្អ"
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (warning != null) ext.warningAmber else ext.verifiedGreen
+                                )
+                            }
+                            IconButton(
+                                onClick = { previewModalIndex = null },
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(
+                                    imageVector = MScanIcons.Close,
+                                    contentDescription = "Close preview",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(320.dp)
+                                .clip(MScanRadii.SmallShape)
+                                .background(Color.Black.copy(alpha = 0.25f))
+                                .border(1.dp, ext.glassBorder, MScanRadii.SmallShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AsyncImage(
+                                model = modalDraft.rawFile,
+                                contentDescription = "Page ${activeModalIdx + 1} full preview",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+
+                        // Page reorder controls (← Prev | Move Left / Right | Next →)
+                        if (pages.size > 1) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (activeModalIdx > 0) {
+                                            onMovePage(activeModalIdx, activeModalIdx - 1)
+                                            previewModalIndex = activeModalIdx - 1
+                                        }
+                                    },
+                                    enabled = activeModalIdx > 0,
+                                    shape = MScanRadii.PillShape,
+                                    modifier = Modifier.height(44.dp)
+                                ) {
+                                    Text(tr("← Move Earlier", "← រំកិលមុន"))
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (activeModalIdx < pages.lastIndex) {
+                                            onMovePage(activeModalIdx, activeModalIdx + 1)
+                                            previewModalIndex = activeModalIdx + 1
+                                        }
+                                    },
+                                    enabled = activeModalIdx < pages.lastIndex,
+                                    shape = MScanRadii.PillShape,
+                                    modifier = Modifier.height(44.dp)
+                                ) {
+                                    Text(tr("Move Later →", "រំកិលក្រោយ →"))
+                                }
+                            }
+                        }
+
+                        // Action buttons: Retake | Remove | Edit Crop & Filter
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val idxToRetake = activeModalIdx
+                                    previewModalIndex = null
+                                    onRetakePage(idxToRetake)
+                                },
+                                shape = MScanRadii.PillShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
+                                Text(tr("Retake", "ថតម្ដងទៀត"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val idxToRemove = activeModalIdx
+                                    onRemovePage(idxToRemove)
+                                    previewModalIndex = if (pages.size <= 1) null else (idxToRemove - 1).coerceAtLeast(0)
+                                },
+                                shape = MScanRadii.PillShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
+                                Text(tr("Delete", "លុបទំព័រ"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Button(
+                                onClick = {
+                                    val idxToEdit = activeModalIdx
+                                    previewModalIndex = null
+                                    onOpenReview(idxToEdit)
+                                },
+                                shape = MScanRadii.PillShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ext.actionAccent,
+                                    contentColor = ext.onActionAccent
+                                ),
+                                modifier = Modifier
+                                    .weight(1.2f)
+                                    .height(48.dp)
+                            ) {
+                                Text(
+                                    tr("Crop & Filter", "កាត់គែម & ពណ៌"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -995,6 +1418,7 @@ private fun FrameOverlayCanvas(
     quad: NormalizedQuad?,
     state: FrameDetectionState,
     isLocked: Boolean,
+    showGrid: Boolean,
     focusPoint: Offset?,
     modifier: Modifier = Modifier
 ) {
@@ -1002,6 +1426,26 @@ private fun FrameOverlayCanvas(
     val isDetected = state != FrameDetectionState.HIDDEN && quad != null
     val cornerSnap = remember { Animatable(1f) }
     var wasDetected by remember { mutableStateOf(false) }
+
+    // 60fps spring-interpolated corner coordinates so polygon edges glide smoothly
+    val targetQuad = quad ?: NormalizedQuad(
+        topLeft = PointF(0.12f, 0.20f),
+        topRight = PointF(0.88f, 0.20f),
+        bottomRight = PointF(0.88f, 0.80f),
+        bottomLeft = PointF(0.12f, 0.80f)
+    )
+    val cornerSpring = spring<Float>(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow
+    )
+    val tlX by animateFloatAsState(targetQuad.topLeft.x, if (reducedMotion) tween(0) else cornerSpring, label = "tl_x")
+    val tlY by animateFloatAsState(targetQuad.topLeft.y, if (reducedMotion) tween(0) else cornerSpring, label = "tl_y")
+    val trX by animateFloatAsState(targetQuad.topRight.x, if (reducedMotion) tween(0) else cornerSpring, label = "tr_x")
+    val trY by animateFloatAsState(targetQuad.topRight.y, if (reducedMotion) tween(0) else cornerSpring, label = "tr_y")
+    val brX by animateFloatAsState(targetQuad.bottomRight.x, if (reducedMotion) tween(0) else cornerSpring, label = "br_x")
+    val brY by animateFloatAsState(targetQuad.bottomRight.y, if (reducedMotion) tween(0) else cornerSpring, label = "br_y")
+    val blX by animateFloatAsState(targetQuad.bottomLeft.x, if (reducedMotion) tween(0) else cornerSpring, label = "bl_x")
+    val blY by animateFloatAsState(targetQuad.bottomLeft.y, if (reducedMotion) tween(0) else cornerSpring, label = "bl_y")
 
     LaunchedEffect(isDetected) {
         if (isDetected && !wasDetected) {
@@ -1024,12 +1468,22 @@ private fun FrameOverlayCanvas(
     }
 
     Canvas(modifier = modifier) {
+        // Optional document alignment grid (rule-of-thirds)
+        if (showGrid) {
+            val gridColor = Color.White.copy(alpha = 0.24f)
+            val gridStroke = 1.dp.toPx()
+            drawLine(gridColor, Offset(size.width / 3f, 0f), Offset(size.width / 3f, size.height), gridStroke)
+            drawLine(gridColor, Offset(size.width * 2f / 3f, 0f), Offset(size.width * 2f / 3f, size.height), gridStroke)
+            drawLine(gridColor, Offset(0f, size.height / 3f), Offset(size.width, size.height / 3f), gridStroke)
+            drawLine(gridColor, Offset(0f, size.height * 2f / 3f), Offset(size.width, size.height * 2f / 3f), gridStroke)
+        }
+
         // Subtle alignment guide brackets (only shown when no document is detected yet)
         if (state == FrameDetectionState.HIDDEN || quad == null) {
             val padX = size.width * 0.10f
             val padY = size.height * 0.20f
             val corner = 34.dp.toPx()
-            val guideColor = Color.White.copy(alpha = 0.45f)
+            val guideColor = Color.White.copy(alpha = 0.48f)
             val strokeW = 2.5.dp.toPx()
             drawLine(guideColor, Offset(padX, padY), Offset(padX + corner, padY), strokeW, StrokeCap.Round)
             drawLine(guideColor, Offset(padX, padY), Offset(padX, padY + corner), strokeW, StrokeCap.Round)
@@ -1040,16 +1494,16 @@ private fun FrameOverlayCanvas(
             drawLine(guideColor, Offset(size.width - padX, size.height - padY), Offset(size.width - padX - corner, size.height - padY), strokeW, StrokeCap.Round)
             drawLine(guideColor, Offset(size.width - padX, size.height - padY), Offset(size.width - padX, size.height - padY - corner), strokeW, StrokeCap.Round)
         } else {
-            // Real OpenCV detected document polygon + 200ms #FF5A36 orange corner-snap brackets
+            // Smooth 60fps interpolated OpenCV document polygon + 200ms #FF5A36 orange corner-snap brackets
             val strokeColor = when (state) {
                 FrameDetectionState.STABLE_GREEN -> Color(0xFF34D399)
                 FrameDetectionState.UNSTABLE_YELLOW -> MScanAccentOrange
                 FrameDetectionState.HIDDEN -> Color.Transparent
             }
-            val p1 = Offset(quad.topLeft.x * size.width, quad.topLeft.y * size.height)
-            val p2 = Offset(quad.topRight.x * size.width, quad.topRight.y * size.height)
-            val p3 = Offset(quad.bottomRight.x * size.width, quad.bottomRight.y * size.height)
-            val p4 = Offset(quad.bottomLeft.x * size.width, quad.bottomLeft.y * size.height)
+            val p1 = Offset(tlX * size.width, tlY * size.height)
+            val p2 = Offset(trX * size.width, trY * size.height)
+            val p3 = Offset(brX * size.width, brY * size.height)
+            val p4 = Offset(blX * size.width, blY * size.height)
 
             val path = Path().apply {
                 moveTo(p1.x, p1.y)
@@ -1058,11 +1512,11 @@ private fun FrameOverlayCanvas(
                 lineTo(p4.x, p4.y)
                 close()
             }
-            drawPath(path, color = strokeColor.copy(alpha = if (isLocked) 0.22f else 0.14f))
+            drawPath(path, color = strokeColor.copy(alpha = if (isLocked) 0.24f else 0.16f))
             drawPath(
                 path = path,
                 color = strokeColor,
-                style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
 
             // Quick #FF5A36 orange corner-snap brackets (18dp expand -> settle over 200 ms)
@@ -1122,7 +1576,7 @@ private fun CameraOverlayButton(
         modifier = Modifier
             .size(44.dp)
             .clip(MScanRadii.PillShape)
-            .background(Color(0xA6111314))
+            .background(Color(0xB3111314))
             .border(1.dp, Color.White.copy(alpha = 0.24f), MScanRadii.PillShape)
             .pressScale(onClick = onClick),
         contentAlignment = Alignment.Center

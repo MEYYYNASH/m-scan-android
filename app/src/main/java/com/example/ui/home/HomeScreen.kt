@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -95,9 +96,14 @@ fun HomeScreen(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isLibraryLoaded by viewModel.isLibraryLoaded.collectAsStateWithLifecycle()
     val lastError by viewModel.lastError.collectAsStateWithLifecycle()
+    val appNotifications by viewModel.appNotifications.collectAsStateWithLifecycle()
+    val unreadNotificationCount = remember(appNotifications) {
+        appNotifications.count { !it.isRead }
+    }
     val ext = LocalMScanColors.current
     val context = LocalContext.current
 
+    var showNotificationCenter by remember { mutableStateOf(false) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     var renameDocTarget by remember { mutableStateOf<DocumentEntity?>(null) }
@@ -250,7 +256,7 @@ fun HomeScreen(
                         GlassSurface(
                             shape = MScanRadii.PillShape,
                             strong = false,
-                            shadowElevation = 6.dp,
+                            shadowElevation = 8.dp,
                             modifier = Modifier
                                 .height(48.dp)
                                 .pressScale {
@@ -260,15 +266,17 @@ fun HomeScreen(
                                 .testTag("home_language_toggle_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp),
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                             ) {
                                 Icon(
                                     imageVector = MScanIcons.Globe,
                                     contentDescription = "Switch language",
                                     tint = ext.actionAccent,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                                 Text(
                                     text = if (isKhmer) "ខ្មែរ" else "EN",
@@ -284,16 +292,7 @@ fun HomeScreen(
                             shadowElevation = 8.dp,
                             modifier = Modifier
                                 .size(48.dp)
-                                .pressScale {
-                                    viewModel.postStatusMessage(
-                                        if (documents.isEmpty()) {
-                                            if (isKhmer) "មិនមានការជូនដំណឹងថ្មីទេ" else "You are all caught up"
-                                        } else {
-                                            if (isKhmer) "បានរក្សាទុក ${documents.size} ឯកសារដោយសុវត្ថិភាព"
-                                            else "${documents.size} ${if (documents.size == 1) "file" else "files"} safely stored on device"
-                                        }
-                                    )
-                                }
+                                .pressScale { showNotificationCenter = true }
                                 .testTag("home_notifications_button")
                         ) {
                             Box(
@@ -302,10 +301,21 @@ fun HomeScreen(
                             ) {
                                 Icon(
                                     imageVector = MScanIcons.Bell,
-                                    contentDescription = "Activity status",
+                                    contentDescription = "Notification Center",
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(21.dp)
                                 )
+                                if (unreadNotificationCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 10.dp, end = 10.dp)
+                                            .size(9.dp)
+                                            .clip(androidx.compose.foundation.shape.CircleShape)
+                                            .background(ext.actionAccent)
+                                            .testTag("home_notifications_unread_badge")
+                                    )
+                                }
                             }
                         }
                     }
@@ -758,6 +768,22 @@ fun HomeScreen(
                 viewModel.updateDocumentTags(target.id, updatedTags)
                 editTagsTarget = null
             }
+        )
+    }
+
+    if (showNotificationCenter) {
+        NotificationCenterDialog(
+            notifications = appNotifications,
+            notificationsEnabledPref = prefs.notificationsEnabled,
+            onSetNotificationsEnabled = { viewModel.setNotificationsEnabled(it) },
+            onMarkRead = { viewModel.markNotificationRead(it) },
+            onMarkAllRead = { viewModel.markAllNotificationsRead() },
+            onDismissItem = { viewModel.dismissNotification(it) },
+            onClearAll = { viewModel.clearAllNotifications() },
+            onSendTestAlert = { viewModel.sendTestNotification() },
+            onOpenDocument = { docId -> onOpenDocument(docId) },
+            onOpenUpdateCheck = { viewModel.openUpdateCheckerAndCheck() },
+            onDismiss = { showNotificationCenter = false }
         )
     }
 }

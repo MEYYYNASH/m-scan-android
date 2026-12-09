@@ -56,14 +56,19 @@ import com.example.ui.MScanAppViewModel
 import com.example.ui.ScannedPageDraft
 import com.example.ui.components.GlassSurface
 import com.example.ui.components.MScanIcons
+import com.example.ui.theme.AppLanguage
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMScanColors
 import com.example.ui.theme.MScanRadii
+import com.example.ui.theme.tr
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Unified Scanner Orchestrator supporting BOTH required entry points:
- * 1. Scan Document (Live CameraX + OpenCV SmartScanner)
+ * 1. Scan Document (Live CameraX + OpenCV SmartScanner with Continuous Multi-Page Batch Mode & Thumbnail Previews)
  * 2. Photo to Document (Zero-permission Android Photo Picker -> Shared OpenCV Document Processing Engine -> ScanEditor)
  */
 @Composable
@@ -79,6 +84,7 @@ fun ScannerScreen(
     val exportProgress by viewModel.scanExportProgress.collectAsStateWithLifecycle()
     val availableTags by viewModel.availableTags.collectAsStateWithLifecycle()
     val ext = LocalMScanColors.current
+    val isKhmer = LocalAppLanguage.current == AppLanguage.KHMER
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -96,10 +102,15 @@ fun ScannerScreen(
     }
 
     val pages = remember { mutableStateListOf<ScannedPageDraft>() }
-    var captureMode by remember { mutableStateOf(ScannerCaptureMode.SINGLE) }
+    // Default to BATCH mode so users can scan multi-page documents continuously with live thumbnails
+    var captureMode by remember { mutableStateOf(ScannerCaptureMode.BATCH) }
+    var defaultBatchFilter by remember(prefs.autoEnhanceEnabled) {
+        mutableStateOf(if (prefs.autoEnhanceEnabled) ScanFilter.MAGIC_COLOR else ScanFilter.ORIGINAL)
+    }
     var inEditorMode by remember { mutableStateOf(false) }
     var openExportOnEntry by remember { mutableStateOf(false) }
     var selectedPageIndex by remember { mutableIntStateOf(0) }
+    var retakeTargetIndex by remember { mutableStateOf<Int?>(null) }
     var batchImportProgress by remember { mutableStateOf<BatchImportProgress?>(null) }
     var batchImportJob by remember { mutableStateOf<Job?>(null) }
     var autoLaunchedPicker by remember { mutableStateOf(false) }
@@ -131,7 +142,10 @@ fun ScannerScreen(
                     inEditorMode = true
                 }
                 if (result.skippedCount > 0) {
-                    viewModel.postStatusMessage("${result.skippedCount} photo(s) could not be imported")
+                    viewModel.postStatusMessage(
+                        if (isKhmer) "${result.skippedCount} រូបភាពមិនអាចបញ្ចូលបានទេ"
+                        else "${result.skippedCount} photo(s) could not be imported"
+                    )
                 }
             } finally {
                 batchImportProgress = null
@@ -180,17 +194,24 @@ fun ScannerScreen(
                             )
                         )
                     }
-                    viewModel.postStatusMessage("Applied ${filter.label} to all ${pages.size} pages")
+                    viewModel.postStatusMessage(
+                        if (isKhmer) "បានអនុវត្ត ${filter.label} លើទំព័រទាំង ${pages.size}"
+                        else "Applied ${filter.label} to all ${pages.size} pages"
+                    )
                 },
                 onAutoDetectCrop = {
                     val draft = pages[safeIndex]
                     scope.launch {
-                        val bmp = ImageProcessor.loadBitmapWithExif(draft.rawFile, 1000)
+                        val bmp = withContext(Dispatchers.IO) {
+                            ImageProcessor.loadBitmapWithExif(draft.rawFile, 1000)
+                        }
                         if (bmp != null) {
-                            val analysis = try {
-                                CropEngine.analyzeDocumentBitmap(bmp)
-                            } finally {
-                                bmp.recycle()
+                            val analysis = withContext(Dispatchers.Default) {
+                                try {
+                                    CropEngine.analyzeDocumentBitmap(bmp)
+                                } finally {
+                                    bmp.recycle()
+                                }
                             }
                             val targetQuad = analysis.detectedQuad ?: CropEngine.defaultInsetQuad
                             pages[safeIndex] = draft.copy(
@@ -201,12 +222,14 @@ fun ScannerScreen(
                     }
                 },
                 onRetakeCurrent = {
+                    retakeTargetIndex = safeIndex
                     pages.removeAt(safeIndex)
                     openExportOnEntry = false
                     inEditorMode = false
                 },
                 onAddAnotherPage = {
                     captureMode = ScannerCaptureMode.BATCH
+                    retakeTargetIndex = null
                     openExportOnEntry = false
                     inEditorMode = false
                 },
@@ -271,43 +294,62 @@ fun ScannerScreen(
                 storageManager = viewModel.storageManager,
                 initialAutoCapture = prefs.autoCaptureEnabled,
                 captureMode = captureMode,
+                batchFilter = defaultBatchFilter,
+                onBatchFilterChange = { nextFilter ->
+                    defaultBatchFilter = nextFilter
+                },
                 onCaptureModeChange = { nextMode ->
                     captureMode = nextMode
                     viewModel.postStatusMessage(
                         if (nextMode == ScannerCaptureMode.BATCH) {
-                            "Batch scanning mode enabled — capture pages sequentially"
+                            if (isKhmer) "បានបើកមុខងារស្កេនច្រើនទំព័រជាប់គ្នា (Batch)"
+                            else "Batch scanning mode enabled — capture pages sequentially"
                         } else {
-                            "Single page mode enabled"
+                            if (isKhmer) "បានបើកមុខងារស្កេនមួយទំព័រ (Single)"
+                            else "Single page mode enabled"
                         }
                     )
                 },
                 onCapturedFile = { outFile, liveQuad, liveQuality ->
-                    val initialFilter = if (prefs.autoEnhanceEnabled) ScanFilter.MAGIC_COLOR else ScanFilter.ORIGINAL
                     val draft = ScannedPageDraft(
                         rawFile = outFile,
                         config = ScanEditConfig(
-                            filter = initialFilter,
+                            filter = defaultBatchFilter,
                             cropQuad = liveQuad ?: CropEngine.defaultInsetQuad
                         ),
                         qualityReport = liveQuality,
                         isFromGallery = false
                     )
-                    pages.add(draft)
-                    selectedPageIndex = pages.lastIndex
+                    val insertIdx = retakeTargetIndex?.coerceIn(0, pages.size)
+                    if (insertIdx != null) {
+                        pages.add(insertIdx, draft)
+                        selectedPageIndex = insertIdx
+                        retakeTargetIndex = null
+                    } else {
+                        pages.add(draft)
+                        selectedPageIndex = pages.lastIndex
+                    }
+
                     if (captureMode == ScannerCaptureMode.SINGLE) {
-                        viewModel.postStatusMessage("Captured page — ready to review")
+                        viewModel.postStatusMessage(
+                            if (isKhmer) "បានថតទំព័រ — រួចរាល់សម្រាប់ពិនិត្យ"
+                            else "Captured page — ready to review"
+                        )
                         openExportOnEntry = false
                         inEditorMode = true
                     } else {
-                        viewModel.postStatusMessage("Batch: captured page ${pages.size}")
+                        viewModel.postStatusMessage(
+                            if (isKhmer) "ស្កេនបន្តបន្ទាប់៖ ទំព័រទី ${pages.size}"
+                            else "Batch: captured page ${pages.size}"
+                        )
                     }
 
-                    // Refine corners & full-resolution quality check asynchronously via shared engine
+                    // Refine corners & full-resolution quality check asynchronously on background dispatcher
                     scope.launch {
-                        val dims = ImageProcessor.readImageDimensions(outFile)
-                        val bmp = ImageProcessor.loadBitmapWithExif(outFile, 1000)
-                        if (bmp != null) {
-                            val refined = try {
+                        val refined = withContext(Dispatchers.IO) {
+                            val dims = ImageProcessor.readImageDimensions(outFile)
+                            val bmp = ImageProcessor.loadBitmapWithExif(outFile, 1000) ?: return@withContext null
+                            try {
                                 CropEngine.analyzeDocumentBitmap(
                                     bitmap = bmp,
                                     originalWidthPx = dims.first,
@@ -316,6 +358,8 @@ fun ScannerScreen(
                             } finally {
                                 bmp.recycle()
                             }
+                        }
+                        if (refined != null) {
                             val idx = pages.indexOfFirst { it.id == draft.id }
                             if (idx >= 0) {
                                 val currentDraft = pages[idx]
@@ -329,11 +373,33 @@ fun ScannerScreen(
                         }
                     }
                 },
+                onMovePage = { from, to ->
+                    if (from in pages.indices && to in pages.indices && from != to) {
+                        val item = pages.removeAt(from)
+                        pages.add(to, item)
+                        selectedPageIndex = to
+                    }
+                },
+                onRetakePage = { idx ->
+                    if (idx in pages.indices) {
+                        retakeTargetIndex = idx
+                        pages.removeAt(idx)
+                        viewModel.postStatusMessage(
+                            if (isKhmer) "កំពុងថតទំព័រទី ${idx + 1} ឡើងវិញ"
+                            else "Retaking page ${idx + 1}…"
+                        )
+                    }
+                },
                 onRemovePage = { removeIdx ->
                     if (removeIdx in pages.indices) {
                         pages.removeAt(removeIdx)
                         selectedPageIndex = selectedPageIndex.coerceAtMost((pages.size - 1).coerceAtLeast(0))
                     }
+                },
+                onClearAllPages = {
+                    pages.clear()
+                    selectedPageIndex = 0
+                    retakeTargetIndex = null
                 },
                 onOpenGalleryImport = {
                     galleryPicker.launch(
@@ -376,7 +442,10 @@ fun ScannerScreen(
                         modifier = Modifier.padding(22.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("Processing photos", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            tr("Processing photos", "កំពុងដំណើរការរូបភាព"),
+                            style = MaterialTheme.typography.titleMedium
+                        )
                         Text(
                             text = progress.currentLabel,
                             style = MaterialTheme.typography.bodySmall,
@@ -396,7 +465,7 @@ fun ScannerScreen(
                             },
                             modifier = Modifier.align(Alignment.End)
                         ) {
-                            Text("Cancel")
+                            Text(tr("Cancel", "បោះបង់"))
                         }
                     }
                 }
@@ -448,13 +517,20 @@ private fun CameraPermissionPrompt(
                 }
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    text = if (permissionDeniedOnce) "Camera access needed" else "Ready to scan documents",
+                    text = if (permissionDeniedOnce) {
+                        tr("Camera access needed", "ត្រូវការសិទ្ធិប្រើកាមេរ៉ា")
+                    } else {
+                        tr("Ready to scan documents", "រួចរាល់សម្រាប់ស្កេនឯកសារ")
+                    },
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "M-Scan uses your camera for real-time OpenCV document detection and scanning. Everything stays privately on your device.",
+                    text = tr(
+                        "M-Scan uses your camera for real-time OpenCV document detection and continuous multi-page batch scanning. Everything stays privately on your device.",
+                        "M-Scan ប្រើកាមេរ៉ារបស់អ្នកសម្រាប់ចាប់គែមឯកសារស្វ័យប្រវត្តិ និងស្កេនច្រើនទំព័រជាប់គ្នា។ ទិន្នន័យទាំងអស់រក្សាទុកក្នុងទូរស័ព្ទដោយសុវត្ថិភាព។"
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -471,7 +547,10 @@ private fun CameraPermissionPrompt(
                         .height(50.dp)
                         .testTag("scanner_grant_camera_button")
                 ) {
-                    Text("Allow camera access", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        tr("Allow camera access", "អនុញ្ញាតឱ្យប្រើកាមេរ៉ា"),
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
                 Spacer(Modifier.height(10.dp))
                 OutlinedButton(
@@ -484,13 +563,13 @@ private fun CameraPermissionPrompt(
                 ) {
                     Icon(MScanIcons.Image, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Photo to document")
+                    Text(tr("Photo to document", "បំប្លែងរូបភាពជាឯកសារ"))
                 }
                 Spacer(Modifier.height(6.dp))
                 TextButton(
                     onClick = onBack,
                     modifier = Modifier.height(48.dp)
-                ) { Text("Back") }
+                ) { Text(tr("Back", "ត្រឡប់ក្រោយ")) }
             }
         }
     }

@@ -1,5 +1,9 @@
 package com.example.ui.profile
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +60,7 @@ import com.example.core.ai.AiModelHealthTracker
 import com.example.core.ai.AiModelOption
 import com.example.core.ai.AiProvider
 import com.example.core.datastore.QualityPreset
+import com.example.core.notifications.AppNotificationHelper
 import com.example.core.storage.DocumentStorageManager
 import com.example.ui.MScanAppViewModel
 import com.example.ui.components.GlassErrorCard
@@ -96,8 +102,18 @@ fun ProfileSettingsScreen(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val lastError by viewModel.lastError.collectAsStateWithLifecycle()
     val ext = LocalMScanColors.current
+    val context = LocalContext.current
     val appLanguage = LocalAppLanguage.current
     val isKhmer = appLanguage == AppLanguage.KHMER
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.setNotificationsEnabled(granted)
+        if (granted) {
+            viewModel.sendTestNotification()
+        }
+    }
 
     var showEditNameDialog by remember { mutableStateOf(false) }
     var nameDraft by remember(prefs.userName) { mutableStateOf(prefs.userName) }
@@ -1484,9 +1500,21 @@ fun ProfileSettingsScreen(
                     )
                     GlassSettingToggleRow(
                         title = tr("Activity notifications", "ការជូនដំណឹងសកម្មភាព"),
-                        subtitle = tr("Library and update notices on Home", "បង្ហាញដំណឹងឯកសារ និងកំណែថ្មីលើទំព័រដើម"),
-                        checked = prefs.notificationsEnabled,
-                        onCheckedChange = { viewModel.setNotificationsEnabled(it) }
+                        subtitle = tr(
+                            "System alerts and Notification Center notices on Home",
+                            "ជូនដំណឹងលើទូរស័ព្ទ និងក្នុងមជ្ឈមណ្ឌលជូនដំណឹងលើទំព័រដើម"
+                        ),
+                        checked = prefs.notificationsEnabled && AppNotificationHelper.hasNotificationPermission(context),
+                        onCheckedChange = { wantEnabled ->
+                            if (wantEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !AppNotificationHelper.hasNotificationPermission(context)
+                            ) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                viewModel.setNotificationsEnabled(wantEnabled)
+                            }
+                        },
+                        testTag = "settings_notifications_toggle"
                     )
                 }
             }
