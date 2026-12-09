@@ -24,9 +24,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -224,7 +226,7 @@ fun TranslatePanel(
                     Icon(
                         imageVector = AiHubIcons.Swap,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = colors.onAccent,
                         modifier = Modifier
                             .size(22.dp)
                             .graphicsLayer { rotationZ = swapRotation }
@@ -397,7 +399,7 @@ fun TranslatePanel(
                                     Text(
                                         text = "Open Settings",
                                         style = AiHubType.fileChip.copy(fontWeight = FontWeight.SemiBold),
-                                        color = Color.White
+                                        color = colors.onAccent
                                     )
                                 }
                             }
@@ -516,14 +518,25 @@ fun TranslatePanel(
     if (picking != null) {
         AlertDialog(
             onDismissRequest = { pickingSource = null },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = colors.composerMenuBg,
+            titleContentColor = colors.ink,
+            textContentColor = colors.ink,
             title = {
                 Text(
                     text = if (picking) "Source language" else "Target language",
-                    style = AiHubType.title
+                    style = AiHubType.title,
+                    color = colors.ink
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     TranslationLanguageCatalog.supported.forEach { lang ->
                         val isCurrent = if (picking) lang.code == sourceLang.code else lang.code == targetLang.code
                         Row(
@@ -567,7 +580,7 @@ fun TranslatePanel(
             },
             confirmButton = {
                 TextButton(onClick = { pickingSource = null }) {
-                    Text("Close")
+                    Text("Close", color = colors.tealD)
                 }
             }
         )

@@ -341,7 +341,7 @@ fun ProfileSettingsScreen(
 
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        text = "Color theme (5 curated + custom)",
+                        text = "Color theme (10 curated + custom)",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

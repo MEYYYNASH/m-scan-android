@@ -171,6 +171,46 @@ enum class MScanThemePreset(
         lightBgHex = "#F8FAFC",
         darkBgHex = "#111827"
     ),
+    ROYAL_INDIGO(
+        displayName = "Royal Indigo",
+        subtitle = "Electric indigo & mist",
+        actionHex = "#4F46E5",
+        selectedHex = "#E0E7FF",
+        lightBgHex = "#F7F8FC",
+        darkBgHex = "#0F1322"
+    ),
+    EMERALD_LEAF(
+        displayName = "Emerald Leaf",
+        subtitle = "Fresh jade & crisp mint",
+        actionHex = "#059669",
+        selectedHex = "#D1FAE5",
+        lightBgHex = "#F5FBF8",
+        darkBgHex = "#0C1814"
+    ),
+    ROSE_QUARTZ(
+        displayName = "Rose Quartz",
+        subtitle = "Crimson rose & blush",
+        actionHex = "#E11D48",
+        selectedHex = "#FFE4E6",
+        lightBgHex = "#FDF7F8",
+        darkBgHex = "#1A1016"
+    ),
+    AMETHYST_DUSK(
+        displayName = "Amethyst Dusk",
+        subtitle = "Deep violet & lavender",
+        actionHex = "#7C3AED",
+        selectedHex = "#EDE9FE",
+        lightBgHex = "#F9F7FD",
+        darkBgHex = "#151022"
+    ),
+    OCEAN_CYAN(
+        displayName = "Ocean Cyan",
+        subtitle = "Cerulean sky & ice",
+        actionHex = "#0284C7",
+        selectedHex = "#E0F2FE",
+        lightBgHex = "#F4FAFD",
+        darkBgHex = "#0D1720"
+    ),
     CUSTOM(
         displayName = "Custom",
         subtitle = "Your accent & surface tint",

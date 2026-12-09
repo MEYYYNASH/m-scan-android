@@ -70,24 +70,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.ai.AiModelOption
-import com.example.ui.theme.AiComposerBorder
-import com.example.ui.theme.AiComposerDeepActive
-import com.example.ui.theme.AiComposerDeepOnActive
-import com.example.ui.theme.AiComposerFocusBorder
-import com.example.ui.theme.AiComposerFocusGlow
-import com.example.ui.theme.AiComposerHint
-import com.example.ui.theme.AiComposerIconMuted
 import com.example.ui.theme.AiComposerListening
-import com.example.ui.theme.AiComposerPill
-import com.example.ui.theme.AiComposerRingIndigo
-import com.example.ui.theme.AiComposerRingPink
-import com.example.ui.theme.AiComposerRingTeal
-import com.example.ui.theme.AiComposerSendActive
-import com.example.ui.theme.AiComposerSendIdle
-import com.example.ui.theme.AiComposerSendIdleIcon
-import com.example.ui.theme.AiComposerSurface
-import com.example.ui.theme.AiComposerText
 import com.example.ui.theme.AiHubType
+import com.example.ui.theme.LocalAiHubColors
 import com.example.ui.theme.LocalReducedMotion
 import kotlinx.coroutines.delay
 
@@ -121,6 +106,7 @@ fun ChatComposer(
     onVoiceClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalAiHubColors.current
     val reducedMotion = LocalReducedMotion.current
     var isFocused by remember { mutableStateOf(false) }
 
@@ -177,7 +163,7 @@ fun ChatComposer(
     )
 
     val borderColor by animateColorAsState(
-        targetValue = if (isFocused && !isBusy) AiComposerFocusBorder else AiComposerBorder,
+        targetValue = if (isFocused && !isBusy) colors.composerFocusBorder else colors.composerBorder,
         animationSpec = tween(if (reducedMotion) 0 else 250),
         label = "composer_border_color"
     )
@@ -192,11 +178,11 @@ fun ChatComposer(
             .fillMaxWidth()
             .drawBehind {
                 val radiusPx = 30.dp.toPx()
-                // Focus halo ring (rgba(99,102,241,0.25))
+                // Focus halo ring tinted with active theme color
                 if (isFocused && !isBusy) {
                     val glowStroke = 4.dp.toPx()
                     drawRoundRect(
-                        color = AiComposerFocusGlow,
+                        color = colors.composerFocusGlow,
                         topLeft = Offset(-glowStroke / 2f, -glowStroke / 2f),
                         size = Size(size.width + glowStroke, size.height + glowStroke),
                         cornerRadius = CornerRadius(radiusPx + glowStroke / 2f),
@@ -209,10 +195,10 @@ fun ChatComposer(
                     val outerRadius = 32.dp.toPx()
                     val brush = Brush.sweepGradient(
                         colors = listOf(
-                            AiComposerRingIndigo.copy(alpha = ringAlpha),
-                            AiComposerRingTeal.copy(alpha = ringAlpha),
-                            AiComposerRingPink.copy(alpha = ringAlpha),
-                            AiComposerRingIndigo.copy(alpha = ringAlpha)
+                            colors.ringColor1.copy(alpha = ringAlpha),
+                            colors.ringColor2.copy(alpha = ringAlpha),
+                            colors.ringColor3.copy(alpha = ringAlpha),
+                            colors.ringColor1.copy(alpha = ringAlpha)
                         ),
                         center = center
                     )
@@ -228,13 +214,13 @@ fun ChatComposer(
                 }
             }
             .shadow(
-                elevation = 16.dp,
+                elevation = if (colors.isDark) 16.dp else 10.dp,
                 shape = composerShape,
-                ambientColor = Color(0x470A0E18),
-                spotColor = Color(0x470A0E18)
+                ambientColor = Color(if (colors.isDark) 0x470A0E18 else 0x1F0F172A),
+                spotColor = Color(if (colors.isDark) 0x470A0E18 else 0x1F0F172A)
             )
             .clip(composerShape)
-            .background(AiComposerSurface)
+            .background(colors.composerSurface)
             .border(1.dp, if (isBusy) Color.Transparent else borderColor, composerShape)
             .padding(start = 20.dp, end = 14.dp, top = 16.dp, bottom = 14.dp)
             .testTag("ai_chat_composer")
@@ -252,7 +238,7 @@ fun ChatComposer(
                     Text(
                         text = if (isListening) "Listening…" else ROTATING_PLACEHOLDERS[placeholderIndex],
                         style = AiHubType.composer,
-                        color = if (isListening) AiComposerText else AiComposerHint,
+                        color = if (isListening) colors.composerText else colors.composerHint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
@@ -266,8 +252,8 @@ fun ChatComposer(
                 BasicTextField(
                     value = value,
                     onValueChange = onValueChange,
-                    textStyle = AiHubType.composer.copy(color = AiComposerText),
-                    cursorBrush = SolidColor(AiComposerSendActive),
+                    textStyle = AiHubType.composer.copy(color = colors.composerText),
+                    cursorBrush = SolidColor(colors.composerSendActive),
                     minLines = 1,
                     maxLines = 5,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -315,7 +301,7 @@ fun ChatComposer(
                         .weight(1f, fill = false)
                         .height(50.dp)
                         .clip(CircleShape)
-                        .background(AiComposerPill)
+                        .background(colors.composerPill)
                         .semantics {
                             contentDescription = "Select AI model, currently ${selectedModel.displayName}"
                             stateDescription = if (modelMenuExpanded) "Expanded" else "Collapsed"
@@ -329,7 +315,7 @@ fun ChatComposer(
                     Text(
                         text = selectedModel.displayName,
                         style = AiHubType.modelPill,
-                        color = AiComposerText,
+                        color = colors.composerText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -337,7 +323,7 @@ fun ChatComposer(
                     Icon(
                         imageVector = AiHubIcons.ChevronDown,
                         contentDescription = null,
-                        tint = AiComposerIconMuted,
+                        tint = colors.composerIconMuted,
                         modifier = Modifier
                             .size(20.dp)
                             .graphicsLayer { rotationZ = chevronRotation }
@@ -346,12 +332,12 @@ fun ChatComposer(
 
                 // Deep thinking toggle pill (50dp tall, fully rounded)
                 val deepBg by animateColorAsState(
-                    targetValue = if (deepThinking) AiComposerDeepActive else AiComposerPill,
+                    targetValue = if (deepThinking) colors.composerDeepActive else colors.composerPill,
                     animationSpec = tween(if (reducedMotion) 0 else 280),
                     label = "deep_bg"
                 )
                 val deepContent by animateColorAsState(
-                    targetValue = if (deepThinking) AiComposerDeepOnActive else AiComposerIconMuted,
+                    targetValue = if (deepThinking) colors.composerDeepOnActive else colors.composerIconMuted,
                     animationSpec = tween(if (reducedMotion) 0 else 280),
                     label = "deep_content"
                 )
@@ -435,20 +421,25 @@ private fun ComposerActionOrb(
     isListening: Boolean,
     onClick: () -> Unit
 ) {
+    val colors = LocalAiHubColors.current
     val reducedMotion = LocalReducedMotion.current
     val sendActive = hasText && !isBusy
 
     val orbBg by animateColorAsState(
         targetValue = when {
             isListening -> AiComposerListening
-            sendActive -> AiComposerSendActive
-            else -> AiComposerSendIdle
+            sendActive -> colors.composerSendActive
+            else -> colors.composerSendIdle
         },
         animationSpec = tween(if (reducedMotion) 0 else 280),
         label = "send_orb_bg"
     )
     val orbIconColor by animateColorAsState(
-        targetValue = if (isListening || sendActive || isBusy) Color.White else AiComposerSendIdleIcon,
+        targetValue = when {
+            isListening -> Color.White
+            sendActive -> colors.composerOnSendActive
+            else -> colors.composerSendIdleIcon
+        },
         animationSpec = tween(if (reducedMotion) 0 else 250),
         label = "send_orb_icon"
     )

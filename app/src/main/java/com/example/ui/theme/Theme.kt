@@ -249,47 +249,155 @@ data class AiHubColorRoles(
     val sub: Color,
     val line: Color,
     val teal: Color,
+    val onAccent: Color,
     val tealT: Color,
     val tealD: Color,
     val user: Color,
     val onUser: Color,
-    val blobAlpha: Float
+    val blobPrimary: Color,
+    val blobSecondary: Color,
+    val blobAlpha: Float,
+    // Adaptive Light/Dark + theme-tinted composer, menu, and suggestion chip roles
+    val composerSurface: Color,
+    val composerBorder: Color,
+    val composerFocusBorder: Color,
+    val composerFocusGlow: Color,
+    val composerText: Color,
+    val composerHint: Color,
+    val composerPill: Color,
+    val composerIconMuted: Color,
+    val composerSendIdle: Color,
+    val composerSendIdleIcon: Color,
+    val composerSendActive: Color,
+    val composerOnSendActive: Color,
+    val composerDeepActive: Color,
+    val composerDeepOnActive: Color,
+    val composerMenuBg: Color,
+    val composerMenuBorder: Color,
+    val composerMenuHover: Color,
+    val composerMenuSub: Color,
+    val composerMenuCheck: Color,
+    val ringColor1: Color,
+    val ringColor2: Color,
+    val ringColor3: Color,
+    val chipStart: Color,
+    val chipEnd: Color,
+    val chipText: Color,
+    val chipBorder: Color,
+    val chipIconTint: Color
 )
 
-private fun buildAiHubColorRoles(darkTheme: Boolean): AiHubColorRoles =
-    if (!darkTheme) {
+private fun buildAiHubColorRoles(
+    darkTheme: Boolean,
+    accent: Color,
+    selected: Color,
+    lightBg: Color,
+    darkBg: Color
+): AiHubColorRoles {
+    val onAccent = accessibleContentColor(accent)
+    val accessibleLightAccent = if (contrastRatio(accent, Color.White) >= 4.5) {
+        accent
+    } else {
+        blendColors(accent, Color(0xFF0F172A), 0.28f)
+    }
+    val accessibleDarkAccent = blendColors(accent, Color.White, 0.36f)
+    val ring2 = blendColors(accent, Color(0xFF14B8A6), 0.50f)
+    val ring3 = blendColors(accent, Color(0xFFF472B6), 0.45f)
+
+    return if (!darkTheme) {
         AiHubColorRoles(
             isDark = false,
-            bg1 = AiHubLightBg1,
-            bg2 = AiHubLightBg2,
-            card = AiHubLightCard,
+            bg1 = blendColors(lightBg, accent, 0.11f),
+            bg2 = lightBg,
+            card = Color(0xDBFFFFFF),
             ink = AiHubLightInk,
             sub = AiHubLightSub,
-            line = AiHubLightLine,
-            teal = AiHubLightTeal,
-            tealT = AiHubLightTealT,
-            tealD = AiHubLightTealD,
-            user = AiHubLightUser,
-            onUser = AiHubLightOnUser,
-            blobAlpha = 0.50f
+            line = Color(0x1C14202B),
+            teal = accent,
+            onAccent = onAccent,
+            tealT = selected,
+            tealD = accessibleLightAccent,
+            user = accent,
+            onUser = onAccent,
+            blobPrimary = blendColors(accent, Color.White, 0.34f),
+            blobSecondary = blendColors(selected, accent, 0.45f),
+            blobAlpha = 0.44f,
+            composerSurface = Color(0xF7FFFFFF),
+            composerBorder = blendColors(Color(0xFFCBD5E1), accent, 0.20f),
+            composerFocusBorder = accent,
+            composerFocusGlow = accent.copy(alpha = 0.22f),
+            composerText = Color(0xFF14202B),
+            composerHint = Color(0xFF64748B),
+            composerPill = blendColors(Color(0xFFF1F5F9), accent, 0.08f),
+            composerIconMuted = Color(0xFF475569),
+            composerSendIdle = blendColors(Color(0xFFE2E8F0), accent, 0.18f),
+            composerSendIdleIcon = Color(0xFF334155),
+            composerSendActive = accent,
+            composerOnSendActive = onAccent,
+            composerDeepActive = selected,
+            composerDeepOnActive = accessibleLightAccent,
+            composerMenuBg = Color(0xFFFFFFFF),
+            composerMenuBorder = Color(0x2214202B),
+            composerMenuHover = selected,
+            composerMenuSub = Color(0xFF64748B),
+            composerMenuCheck = accessibleLightAccent,
+            ringColor1 = accent,
+            ringColor2 = ring2,
+            ringColor3 = ring3,
+            chipStart = Color(0xF5FFFFFF),
+            chipEnd = blendColors(Color(0xFFF1F5F9), selected, 0.72f),
+            chipText = Color(0xFF14202B),
+            chipBorder = accent.copy(alpha = 0.24f),
+            chipIconTint = accessibleLightAccent
         )
     } else {
         AiHubColorRoles(
             isDark = true,
-            bg1 = AiHubDarkBg1,
-            bg2 = AiHubDarkBg2,
-            card = AiHubDarkCard,
+            bg1 = blendColors(darkBg, accent, 0.11f),
+            bg2 = darkBg,
+            card = Color(0x16FFFFFF),
             ink = AiHubDarkInk,
             sub = AiHubDarkSub,
-            line = AiHubDarkLine,
-            teal = AiHubDarkTeal,
-            tealT = AiHubDarkTealT,
-            tealD = AiHubDarkTealD,
-            user = AiHubDarkUser,
-            onUser = AiHubDarkOnUser,
-            blobAlpha = 0.22f
+            line = Color(0x22FFFFFF),
+            teal = accent,
+            onAccent = onAccent,
+            tealT = blendColors(Color(0xFF161D2A), accent, 0.30f),
+            tealD = accessibleDarkAccent,
+            user = accent,
+            onUser = onAccent,
+            blobPrimary = accent,
+            blobSecondary = blendColors(accent, Color(0xFF6366F1), 0.50f),
+            blobAlpha = 0.24f,
+            composerSurface = AiComposerSurface,
+            composerBorder = AiComposerBorder,
+            composerFocusBorder = accent,
+            composerFocusGlow = accent.copy(alpha = 0.30f),
+            composerText = AiComposerText,
+            composerHint = AiComposerHint,
+            composerPill = AiComposerPill,
+            composerIconMuted = AiComposerIconMuted,
+            composerSendIdle = blendColors(Color(0xFF27272F), accent, 0.28f),
+            composerSendIdleIcon = Color(0xFFC8C8D8),
+            composerSendActive = accent,
+            composerOnSendActive = onAccent,
+            composerDeepActive = blendColors(Color(0xFF23232D), accent, 0.44f),
+            composerDeepOnActive = Color.White,
+            composerMenuBg = AiComposerMenuBg,
+            composerMenuBorder = AiComposerMenuBorder,
+            composerMenuHover = blendColors(Color(0xFF2B2B33), accent, 0.30f),
+            composerMenuSub = AiComposerMenuSub,
+            composerMenuCheck = accessibleDarkAccent,
+            ringColor1 = accent,
+            ringColor2 = ring2,
+            ringColor3 = ring3,
+            chipStart = blendColors(Color(0xFF262B36), accent, 0.18f),
+            chipEnd = blendColors(Color(0xFF353E4E), accent, 0.26f),
+            chipText = Color.White,
+            chipBorder = Color(0x3DFFFFFF),
+            chipIconTint = Color.White
         )
     }
+}
 
 val LocalMScanColors = staticCompositionLocalOf {
     buildExtendedColors(darkTheme = false, action = MScanAccentOrange, selected = MScanLime)
@@ -300,7 +408,13 @@ val LocalLibraryColors = staticCompositionLocalOf {
 }
 
 val LocalAiHubColors = staticCompositionLocalOf {
-    buildAiHubColorRoles(darkTheme = false)
+    buildAiHubColorRoles(
+        darkTheme = false,
+        accent = MScanAccentOrange,
+        selected = MScanLime,
+        lightBg = MScanPaper,
+        darkBg = MScanInk
+    )
 }
 
 val LocalReducedMotion = staticCompositionLocalOf { false }
@@ -309,7 +423,7 @@ val MScanShapes = Shapes(
     small = MScanRadii.SmallShape,
     medium = MScanRadii.CardShape,
     large = MScanRadii.CardShape,
-    extraLarge = MScanRadii.PillShape
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable
@@ -404,8 +518,14 @@ fun MScanTheme(
     val libraryColors = remember(darkTheme, actionColor) {
         buildLibraryColorRoles(darkTheme, actionColor)
     }
-    val aiHubColors = remember(darkTheme) {
-        buildAiHubColorRoles(darkTheme)
+    val aiHubColors = remember(darkTheme, actionColor, selectedColor, lightBg, darkBg) {
+        buildAiHubColorRoles(
+            darkTheme = darkTheme,
+            accent = actionColor,
+            selected = selectedColor,
+            lightBg = lightBg,
+            darkBg = darkBg
+        )
     }
 
     CompositionLocalProvider(

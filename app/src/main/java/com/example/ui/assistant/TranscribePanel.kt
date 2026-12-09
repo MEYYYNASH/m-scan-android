@@ -220,7 +220,7 @@ fun TranscribePanel(
                     Icon(
                         imageVector = AiHubIcons.Mic,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = if (state.isRecording) Color.White else colors.onAccent,
                         modifier = Modifier.size(40.dp)
                     )
                 }
@@ -353,7 +353,7 @@ fun TranscribePanel(
                                     Text(
                                         text = "Open Settings",
                                         style = AiHubType.fileChip.copy(fontWeight = FontWeight.SemiBold),
-                                        color = Color.White
+                                        color = colors.onAccent
                                     )
                                 }
                             }

@@ -38,7 +38,6 @@ object TranslationLanguageCatalog {
     val supported = listOf(
         KHMER,
         ENGLISH,
-        TranslationLanguage("th", "Thai", "ไทย", "th-TH"),
         TranslationLanguage("vi", "Vietnamese", "Tiếng Việt", "vi-VN"),
         TranslationLanguage("zh", "Chinese", "中文", "zh-CN"),
         TranslationLanguage("ja", "Japanese", "日本語", "ja-JP"),

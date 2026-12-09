@@ -44,13 +44,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.core.ai.AiModelOption
-import com.example.ui.theme.AiComposerMenuBg
-import com.example.ui.theme.AiComposerMenuBorder
-import com.example.ui.theme.AiComposerMenuCheck
-import com.example.ui.theme.AiComposerMenuHover
-import com.example.ui.theme.AiComposerMenuSub
-import com.example.ui.theme.AiComposerText
 import com.example.ui.theme.AiHubType
+import com.example.ui.theme.LocalAiHubColors
 import com.example.ui.theme.LocalReducedMotion
 import kotlinx.coroutines.delay
 
@@ -65,6 +60,7 @@ fun ModelMenu(
     onSelectModel: (AiModelOption) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalAiHubColors.current
     val reducedMotion = LocalReducedMotion.current
     val scale by animateFloatAsState(
         targetValue = if (expanded) 1f else 0.7f,
@@ -96,14 +92,14 @@ fun ModelMenu(
                 this.alpha = alpha
             }
             .shadow(
-                elevation = 22.dp,
+                elevation = if (colors.isDark) 22.dp else 14.dp,
                 shape = menuShape,
-                ambientColor = Color.Black.copy(alpha = 0.45f),
-                spotColor = Color.Black.copy(alpha = 0.45f)
+                ambientColor = Color.Black.copy(alpha = if (colors.isDark) 0.45f else 0.18f),
+                spotColor = Color.Black.copy(alpha = if (colors.isDark) 0.45f else 0.18f)
             )
             .clip(menuShape)
-            .background(AiComposerMenuBg)
-            .border(1.dp, AiComposerMenuBorder, menuShape)
+            .background(colors.composerMenuBg)
+            .border(1.dp, colors.composerMenuBorder, menuShape)
             .padding(8.dp)
             .testTag("ai_model_menu")
     ) {
@@ -129,6 +125,7 @@ private fun ModelMenuRow(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
+    val colors = LocalAiHubColors.current
     val reducedMotion = LocalReducedMotion.current
     val rowAlpha = remember { Animatable(if (reducedMotion) 1f else 0f) }
     val rowOffsetPx = with(LocalDensity.current) { 8.dp.toPx() }
@@ -172,7 +169,7 @@ private fun ModelMenuRow(
                 translationY = rowTranslation.value
             }
             .clip(RoundedCornerShape(14.dp))
-            .background(if (isSelected) AiComposerMenuHover.copy(alpha = 0.65f) else Color.Transparent)
+            .background(if (isSelected) colors.composerMenuHover else Color.Transparent)
             .semantics { selected = isSelected }
             .clickable(role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -183,18 +180,18 @@ private fun ModelMenuRow(
             Text(
                 text = option.displayName,
                 style = AiHubType.menuTitle,
-                color = AiComposerText
+                color = colors.composerText
             )
             Text(
                 text = option.subtitle,
                 style = AiHubType.menuSub,
-                color = AiComposerMenuSub
+                color = colors.composerMenuSub
             )
         }
         Spacer(Modifier.width(10.dp))
         DrawingCheckmark(
             progress = checkProgress.value,
-            color = AiComposerMenuCheck,
+            color = colors.composerMenuCheck,
             modifier = Modifier.size(20.dp)
         )
     }

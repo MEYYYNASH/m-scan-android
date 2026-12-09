@@ -23,7 +23,7 @@ enum class AiModelOption(
         subtitle = "Fast answers",
         defaultThinking = ThinkingLevel.LOW,
         deepThinking = ThinkingLevel.HIGH,
-        restCandidates = listOf("gemini-3.8-flash", "gemini-2.5-flash", "gemini-flash-latest")
+        restCandidates = listOf("gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-flash-latest")
     ),
     GEMINI_4_HYDROGEN(
         id = "gemini-4-hydrogen",
@@ -31,7 +31,7 @@ enum class AiModelOption(
         subtitle = "Best for long documents",
         defaultThinking = ThinkingLevel.LOW,
         deepThinking = ThinkingLevel.HIGH,
-        restCandidates = listOf("gemini-4-hydrogen", "gemini-2.5-pro", "gemini-2.5-flash")
+        restCandidates = listOf("gemini-4-hydrogen", "gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite")
     ),
     GEMINI_3_5_FLASH_LITE(
         id = "gemini-3.5-flash-lite",

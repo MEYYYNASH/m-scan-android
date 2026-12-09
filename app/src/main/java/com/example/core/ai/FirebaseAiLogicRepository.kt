@@ -182,41 +182,53 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
         createStructuredModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, fileAnalysisSchema)
     }
 
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
+    private fun buildModelFailoverChain(
+        modelOption: AiModelOption,
+        deepThinking: Boolean
+    ): List<GenerativeModel> = buildList {
+        add(createGeneralModel(modelOption.id, modelOption.thinkingLevelFor(deepThinking)))
+        if (modelOption != AiModelOption.GEMINI_3_8_FLASH) {
+            add(createGeneralModel(AiModelOption.GEMINI_3_8_FLASH.id, ThinkingLevel.LOW))
         }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
+        if (modelOption != AiModelOption.GEMINI_3_5_FLASH_LITE) {
+            add(fallbackModel)
+        }
+    }
+
+    private suspend fun <T> runWithFallbackChain(
+        models: List<GenerativeModel>,
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        val perAttemptTimeout = if (models.size >= 3) 20_000L else PRIMARY_TIMEOUT_MS
+        var lastError: Exception? = null
+        models.forEachIndexed { index, model ->
+            val isLast = index == models.lastIndex
+            val timeoutMs = if (isLast && models.size == 2) FALLBACK_TIMEOUT_MS else perAttemptTimeout
+            try {
+                return withTimeout(timeoutMs) { block(model) }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+                if (isLast) throw e
+                Log.w(TAG, "Model attempt #$index timed out after ${timeoutMs}ms; failing over", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isLast || !isTransientAiFailure(e)) {
+                    throw e
+                }
+                lastError = e
+                Log.w(TAG, "Model attempt #$index hit transient overload (${e.message}); failing over", e)
             }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
         }
-        return false
+        throw lastError ?: IllegalStateException("All AI model attempts failed.")
     }
 
     private suspend fun <T> runWithFallback(
         primary: GenerativeModel = primaryModel,
         fallback: GenerativeModel = fallbackModel,
         block: suspend (GenerativeModel) -> T
-    ): T {
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) {
-                throw e
-            }
-            Log.w(TAG, "Primary model hit transient error; falling back", e)
-        }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
-    }
+    ): T = runWithFallbackChain(listOf(primary, fallback), block)
 
     override suspend fun analyzeDocument(
         documentName: String,
@@ -321,10 +333,7 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
         onChunk: (String) -> Unit
     ): String {
         ensureFirebaseInitialized()
-        val selectedPrimary = createGeneralModel(
-            modelName = modelOption.id,
-            level = modelOption.thinkingLevelFor(deepThinking)
-        )
+        val modelChain = buildModelFailoverChain(modelOption, deepThinking)
         val chatHistory = buildList<Content> {
             val systemContext = buildString {
                 appendLine("You are M-Scan's document assistant. Answer concisely in clear plain text with no emojis.")
@@ -347,7 +356,7 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             }
         }
 
-        val reply = runWithFallback(primary = selectedPrimary, fallback = fallbackModel) { model ->
+        val reply = runWithFallbackChain(modelChain) { model ->
             val chat = model.startChat(history = chatHistory)
             val accumulated = StringBuilder()
             chat.sendMessageStream(question).collect { chunk ->
@@ -430,10 +439,7 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
         onChunk: (String) -> Unit
     ): String {
         ensureFirebaseInitialized()
-        val selectedPrimary = createGeneralModel(
-            modelName = modelOption.id,
-            level = modelOption.thinkingLevelFor(deepThinking)
-        )
+        val modelChain = buildModelFailoverChain(modelOption, deepThinking)
         val promptContent = buildFilePromptContent(
             payload = payload,
             instruction = buildString {
@@ -455,7 +461,7 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             }
         )
 
-        val reply = runWithFallback(primary = selectedPrimary, fallback = fallbackModel) { model ->
+        val reply = runWithFallbackChain(modelChain) { model ->
             val accumulated = StringBuilder()
             model.generateContentStream(promptContent).collect { chunk ->
                 val delta = chunk.text
@@ -942,6 +948,23 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             }
         }
 
+        fun isTransientAiFailure(error: Throwable): Boolean {
+            if (error is RequestTimeoutException || error is QuotaExceededException) {
+                return true
+            }
+            val combined = (error.message.orEmpty() + " " + error.cause?.message.orEmpty()).lowercase()
+            if ("app check" in combined ||
+                "token is invalid" in combined ||
+                "api key" in combined ||
+                NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(combined)
+            ) {
+                return false
+            }
+            return error is ServerException ||
+                TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(combined) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in combined }
+        }
+
         private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
         private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
         private val MARKDOWN_LINK_REGEX = Regex("""\[([^\]]{1,120})]\((https?://[^\s)]+)\)""")
@@ -950,6 +973,9 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             "unavailable",
             "overloaded",
             "high demand",
+            "spikes in demand",
+            "try again later",
+            "temporarily",
             "resource exhausted",
             "resource_exhausted",
             "quota",

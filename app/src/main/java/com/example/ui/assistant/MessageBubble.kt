@@ -139,8 +139,7 @@ fun MessageBubble(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 330.dp)
-                .fillMaxWidth(0.86f)
+                .widthIn(max = 310.dp)
                 .clip(shape)
                 .background(if (isUser) colors.user else colors.card)
                 .then(
@@ -268,13 +267,13 @@ private fun StaggeredBubbleActionButton(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (highlighted) Color.White else colors.ink,
+                tint = if (highlighted) colors.onAccent else colors.ink,
                 modifier = Modifier.size(15.dp)
             )
             Text(
                 text = label,
                 style = AiHubType.fileChip.copy(fontSize = 13.sp),
-                color = if (highlighted) Color.White else colors.ink,
+                color = if (highlighted) colors.onAccent else colors.ink,
                 maxLines = 1
             )
         }

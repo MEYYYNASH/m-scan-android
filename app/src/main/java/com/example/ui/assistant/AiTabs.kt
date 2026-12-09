@@ -120,7 +120,7 @@ fun AiSegmentedTabs(
             tabs.forEach { tab ->
                 val isSelected = tab == activeTab
                 val contentColor by animateColorAsState(
-                    targetValue = if (isSelected) Color.White else colors.sub,
+                    targetValue = if (isSelected) colors.onAccent else colors.sub,
                     animationSpec = tween(if (reducedMotion) 0 else 280),
                     label = "ai_tab_color_${tab.name}"
                 )

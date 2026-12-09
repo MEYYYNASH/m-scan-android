@@ -74,8 +74,6 @@ import com.example.core.ai.AiModelOption
 import com.example.ui.MScanAppViewModel
 import com.example.ui.components.GlassOfflineBanner
 import com.example.ui.components.pressScale
-import com.example.ui.theme.AiAmbientBlobIndigo
-import com.example.ui.theme.AiAmbientBlobTeal
 import com.example.ui.theme.AiHubType
 import com.example.ui.theme.LocalAiHubColors
 import com.example.ui.theme.LocalReducedMotion
@@ -245,8 +243,12 @@ fun AiAssistantScreen(
                 )
             )
     ) {
-        // Drifting soft teal and indigo ambient orbs
-        AiHubAmbientBackdrop(blobAlpha = colors.blobAlpha)
+        // Drifting theme-tinted ambient orbs
+        AiHubAmbientBackdrop(
+            primaryOrb = colors.blobPrimary,
+            secondaryOrb = colors.blobSecondary,
+            blobAlpha = colors.blobAlpha
+        )
 
         Box(
             modifier = Modifier
@@ -455,7 +457,11 @@ private fun StaggeredIntroSlot(
 }
 
 @Composable
-private fun AiHubAmbientBackdrop(blobAlpha: Float) {
+private fun AiHubAmbientBackdrop(
+    primaryOrb: Color,
+    secondaryOrb: Color,
+    blobAlpha: Float
+) {
     val reducedMotion = LocalReducedMotion.current
     val drift = if (reducedMotion) {
         0f
@@ -478,35 +484,35 @@ private fun AiHubAmbientBackdrop(blobAlpha: Float) {
         val dx = 54.dp.toPx() * drift
         val dy = 44.dp.toPx() * drift
 
-        val tealCenter = Offset(x = -30.dp.toPx() + dx, y = 20.dp.toPx() + dy)
+        val firstCenter = Offset(x = -30.dp.toPx() + dx, y = 20.dp.toPx() + dy)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    AiAmbientBlobTeal.copy(alpha = blobAlpha * 0.65f),
+                    primaryOrb.copy(alpha = blobAlpha * 0.65f),
                     Color.Transparent
                 ),
-                center = tealCenter,
+                center = firstCenter,
                 radius = orbRadius * (1f + 0.14f * drift)
             ),
             radius = orbRadius * (1f + 0.14f * drift),
-            center = tealCenter
+            center = firstCenter
         )
 
-        val indigoCenter = Offset(
+        val secondCenter = Offset(
             x = size.width + 20.dp.toPx() - dx,
             y = size.height - 130.dp.toPx() - dy
         )
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    AiAmbientBlobIndigo.copy(alpha = blobAlpha * 0.65f),
+                    secondaryOrb.copy(alpha = blobAlpha * 0.65f),
                     Color.Transparent
                 ),
-                center = indigoCenter,
+                center = secondCenter,
                 radius = orbRadius * (1.14f - 0.14f * drift)
             ),
             radius = orbRadius * (1.14f - 0.14f * drift),
-            center = indigoCenter
+            center = secondCenter
         )
     }
 }

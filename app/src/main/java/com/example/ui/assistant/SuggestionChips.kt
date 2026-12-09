@@ -31,13 +31,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.pressScale
-import com.example.ui.theme.AiChipGradEnd
-import com.example.ui.theme.AiChipGradStart
-import com.example.ui.theme.AiChipInnerBorder
 import com.example.ui.theme.AiHubType
+import com.example.ui.theme.LocalAiHubColors
 import com.example.ui.theme.LocalReducedMotion
 
 val DefaultAiSuggestionPrompts = listOf(
@@ -47,7 +48,8 @@ val DefaultAiSuggestionPrompts = listOf(
 )
 
 /**
- * Dark slate suggestion pills with white chat-bubble icon and right-edge alpha fade mask (88% -> 0%),
+ * Adaptive suggestion pills matching the active Light/Dark theme and accent color,
+ * with a crisp chat-bubble badge and right-edge alpha fade mask (88% -> 0%),
  * collapsing cleanly in height & opacity while Gemini is thinking/streaming.
  */
 @Composable
@@ -57,6 +59,7 @@ fun SuggestionChips(
     onSelectSuggestion: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalAiHubColors.current
     val reducedMotion = LocalReducedMotion.current
     val duration = if (reducedMotion) 0 else 400
 
@@ -73,7 +76,7 @@ fun SuggestionChips(
         ) + fadeOut(tween(if (reducedMotion) 0 else 240))
     ) {
         val chipGradient = Brush.horizontalGradient(
-            colors = listOf(AiChipGradStart, AiChipGradEnd)
+            colors = listOf(colors.chipStart, colors.chipEnd)
         )
         LazyRow(
             contentPadding = PaddingValues(start = 4.dp, end = 24.dp, top = 4.dp, bottom = 12.dp),
@@ -99,7 +102,7 @@ fun SuggestionChips(
                         .height(48.dp)
                         .clip(RoundedCornerShape(24.dp))
                         .background(chipGradient)
-                        .border(2.dp, AiChipInnerBorder, RoundedCornerShape(24.dp))
+                        .border(1.5.dp, colors.chipBorder, RoundedCornerShape(24.dp))
                         .pressScale(onClick = { onSelectSuggestion(prompt) })
                         .padding(start = 12.dp, end = 20.dp)
                         .testTag("ai_suggestion_chip_$index"),
@@ -109,21 +112,49 @@ fun SuggestionChips(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = AiHubIcons.ChatBubbleFilled,
-                            contentDescription = null,
-                            tint = Color.Unspecified,
-                            modifier = Modifier.size(24.dp)
+                        ThemedChatBubbleBadge(
+                            bubbleColor = colors.chipIconTint,
+                            dotColor = if (colors.isDark) Color(0xFF334155) else Color.White,
+                            modifier = Modifier.size(22.dp)
                         )
                         Text(
                             text = prompt,
                             style = AiHubType.suggestionChip,
-                            color = Color.White,
+                            color = colors.chipText,
                             maxLines = 1
                         )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ThemedChatBubbleBadge(
+    bubbleColor: Color,
+    dotColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.50f, h * 0.12f)
+            cubicTo(w * 0.24f, h * 0.12f, w * 0.08f, h * 0.28f, w * 0.08f, h * 0.48f)
+            cubicTo(w * 0.08f, h * 0.58f, w * 0.14f, h * 0.67f, w * 0.22f, h * 0.73f)
+            lineTo(w * 0.18f, h * 0.90f)
+            lineTo(w * 0.37f, h * 0.81f)
+            cubicTo(w * 0.41f, h * 0.82f, w * 0.46f, h * 0.83f, w * 0.50f, h * 0.83f)
+            cubicTo(w * 0.76f, h * 0.83f, w * 0.92f, h * 0.67f, w * 0.92f, h * 0.48f)
+            cubicTo(w * 0.92f, h * 0.28f, w * 0.76f, h * 0.12f, w * 0.50f, h * 0.12f)
+            close()
+        }
+        drawPath(path = path, color = bubbleColor)
+        val r = w * 0.055f
+        val cy = h * 0.48f
+        drawCircle(color = dotColor, radius = r, center = Offset(w * 0.31f, cy))
+        drawCircle(color = dotColor, radius = r, center = Offset(w * 0.50f, cy))
+        drawCircle(color = dotColor, radius = r, center = Offset(w * 0.69f, cy))
     }
 }

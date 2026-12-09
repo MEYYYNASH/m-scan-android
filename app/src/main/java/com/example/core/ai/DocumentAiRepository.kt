@@ -548,7 +548,7 @@ class GeminiUserKeyAiRepository(
 
         val firstAttempt = executeStreamGenerateContent(apiKey, initialModel, payloadStr, onChunk)
         attempted += initialModel
-        when (firstAttempt) {
+        var lastError: String = when (firstAttempt) {
             is AttemptResult.Success -> {
                 if (preferredCandidates.isEmpty()) cachedModelName = initialModel
                 return@withContext firstAttempt.text
@@ -556,6 +556,11 @@ class GeminiUserKeyAiRepository(
             is AttemptResult.FatalError -> throw IOException(firstAttempt.message)
             is AttemptResult.ModelUnavailable -> {
                 if (initialModel == cachedModelName) cachedModelName = null
+                firstAttempt.message
+            }
+            is AttemptResult.TransientOverload -> {
+                kotlinx.coroutines.delay(250L)
+                firstAttempt.message
             }
         }
 
@@ -567,7 +572,6 @@ class GeminiUserKeyAiRepository(
             removeAll(attempted)
         }
 
-        var lastError = (firstAttempt as AttemptResult.ModelUnavailable).message
         for (model in candidates) {
             when (val attempt = executeStreamGenerateContent(apiKey, model, payloadStr, onChunk)) {
                 is AttemptResult.Success -> {
@@ -576,6 +580,10 @@ class GeminiUserKeyAiRepository(
                 }
                 is AttemptResult.FatalError -> throw IOException(attempt.message)
                 is AttemptResult.ModelUnavailable -> lastError = attempt.message
+                is AttemptResult.TransientOverload -> {
+                    lastError = attempt.message
+                    kotlinx.coroutines.delay(250L)
+                }
             }
         }
 
@@ -585,6 +593,7 @@ class GeminiUserKeyAiRepository(
     private sealed interface AttemptResult {
         data class Success(val text: String) : AttemptResult
         data class ModelUnavailable(val message: String) : AttemptResult
+        data class TransientOverload(val message: String) : AttemptResult
         data class FatalError(val message: String) : AttemptResult
     }
 
@@ -622,6 +631,22 @@ class GeminiUserKeyAiRepository(
                         serverMsg.ifBlank { "Model $cleanModel is unavailable for this API key." }
                     )
                 }
+                val isTransientOverload = response.code == 429 ||
+                    response.code == 503 ||
+                    response.code == 504 ||
+                    "high demand" in lower ||
+                    "spikes in demand" in lower ||
+                    "overloaded" in lower ||
+                    "unavailable" in lower ||
+                    "resource exhausted" in lower ||
+                    "resource_exhausted" in lower ||
+                    "temporarily" in lower ||
+                    "try again later" in lower
+                if (isTransientOverload) {
+                    return@use AttemptResult.TransientOverload(
+                        serverMsg.ifBlank { "AI model $cleanModel is busy right now. Please try again in a moment." }
+                    )
+                }
                 val friendly = when (response.code) {
                     401, 403 -> "Invalid or unauthorized API key token. Check your key in Settings."
                     400 -> if ("api key" in lower) {
@@ -629,7 +654,6 @@ class GeminiUserKeyAiRepository(
                     } else {
                         serverMsg.ifBlank { "AI request was rejected (HTTP 400)." }
                     }
-                    429 -> "API quota or rate limit reached. Wait a moment and try again."
                     else -> serverMsg.ifBlank { "AI service returned HTTP ${response.code}." }
                 }
                 return@use AttemptResult.FatalError(friendly)

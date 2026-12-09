@@ -238,4 +238,35 @@ class PdfAndAiUnitTest {
         assertTrue(appCheckMsg.contains("Open Settings"))
         assertTrue(com.example.core.ai.FirebaseAiLogicRepository.isSettingsRecoverableError(appCheckErr))
     }
+
+    @Test
+    fun `FirebaseAiLogicRepository treats high demand 503 spikes as transient failover and excludes auth errors`() {
+        val highDemand = RuntimeException(
+            "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later."
+        )
+        assertTrue(com.example.core.ai.FirebaseAiLogicRepository.isTransientAiFailure(highDemand))
+
+        val serviceUnavailable = RuntimeException("HTTP 503 Service Unavailable")
+        assertTrue(com.example.core.ai.FirebaseAiLogicRepository.isTransientAiFailure(serviceUnavailable))
+
+        val appCheckErr = IllegalStateException("Firebase App Check token is invalid (403).")
+        assertFalse(com.example.core.ai.FirebaseAiLogicRepository.isTransientAiFailure(appCheckErr))
+    }
+
+    @Test
+    fun `MScanThemePreset provides 10 curated themes plus custom and Thai is removed from translation catalog`() {
+        val curatedCount = com.example.ui.theme.MScanThemePreset.entries.count {
+            it != com.example.ui.theme.MScanThemePreset.CUSTOM
+        }
+        assertEquals(10, curatedCount)
+        assertTrue(
+            com.example.ui.theme.MScanThemePreset.entries.all { preset ->
+                preset.actionHex.startsWith("#") && preset.actionHex.length == 7 &&
+                    preset.selectedHex.startsWith("#") && preset.selectedHex.length == 7
+            }
+        )
+        assertFalse(com.example.core.ai.TranslationLanguageCatalog.supported.any { it.code == "th" })
+        assertTrue(com.example.core.ai.TranslationLanguageCatalog.supported.any { it.code == "km" })
+        assertTrue(com.example.core.ai.TranslationLanguageCatalog.supported.any { it.code == "en" })
+    }
 }
