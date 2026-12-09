@@ -45,18 +45,21 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.AiHubType
+import com.example.ui.theme.AppLanguage
 import com.example.ui.theme.LocalAiHubColors
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalReducedMotion
 
 enum class AiHubTab(
     val routeKey: String,
     val label: String,
+    val labelKm: String,
     val icon: ImageVector,
     val testTag: String
 ) {
-    DOCS("docs", "Docs", AiHubIcons.Doc, "ai_tab_docs"),
-    TRANSLATE("translate", "Translate", AiHubIcons.Translate, "ai_tab_translate"),
-    TRANSCRIBE("transcribe", "Transcribe", AiHubIcons.Wave, "ai_tab_transcribe");
+    DOCS("docs", "Docs", "ឯកសារ", AiHubIcons.Doc, "ai_tab_docs"),
+    TRANSLATE("translate", "Translate", "បកប្រែ", AiHubIcons.Translate, "ai_tab_translate"),
+    TRANSCRIBE("transcribe", "Transcribe", "សំឡេង", AiHubIcons.Wave, "ai_tab_transcribe");
 
     companion object {
         fun fromKey(key: String?): AiHubTab = when (key?.lowercase()) {
@@ -150,7 +153,7 @@ fun AiSegmentedTabs(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = tab.label,
+                            text = if (LocalAppLanguage.current == AppLanguage.KHMER) tab.labelKm else tab.label,
                             style = AiHubType.tab,
                             color = contentColor,
                             maxLines = 1

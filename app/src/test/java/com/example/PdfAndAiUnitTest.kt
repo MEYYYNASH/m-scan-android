@@ -477,4 +477,82 @@ class PdfAndAiUnitTest {
 
         tracker.clearAll()
     }
+
+    @Test
+    fun `AiFailoverStrategy and buildFailoverOptionChain prioritize fastest smartest custom and cross-provider models`() {
+        val primary = com.example.core.ai.AiModelOption.GEMINI_3_8_FLASH
+
+        // Fastest first: primary -> 3.5 Flash-Lite -> 4 Hydrogen
+        val fastestChain = com.example.core.ai.AiModelOption.buildFailoverOptionChain(
+            primary = primary,
+            strategy = com.example.core.ai.AiFailoverStrategy.FASTEST_FIRST,
+            customPriorityCsv = "",
+            configuredProviders = setOf(com.example.core.ai.AiProvider.GEMINI),
+            autoModelFailover = true,
+            crossProviderFailover = false
+        )
+        assertEquals(
+            listOf(
+                com.example.core.ai.AiModelOption.GEMINI_3_8_FLASH,
+                com.example.core.ai.AiModelOption.GEMINI_3_5_FLASH_LITE,
+                com.example.core.ai.AiModelOption.GEMINI_4_HYDROGEN
+            ),
+            fastestChain
+        )
+
+        // Smartest first: primary -> 4 Hydrogen -> 3.5 Flash-Lite
+        val smartestChain = com.example.core.ai.AiModelOption.buildFailoverOptionChain(
+            primary = primary,
+            strategy = com.example.core.ai.AiFailoverStrategy.SMARTEST_FIRST,
+            customPriorityCsv = "",
+            configuredProviders = setOf(com.example.core.ai.AiProvider.GEMINI),
+            autoModelFailover = true,
+            crossProviderFailover = false
+        )
+        assertEquals(
+            listOf(
+                com.example.core.ai.AiModelOption.GEMINI_3_8_FLASH,
+                com.example.core.ai.AiModelOption.GEMINI_4_HYDROGEN,
+                com.example.core.ai.AiModelOption.GEMINI_3_5_FLASH_LITE
+            ),
+            smartestChain
+        )
+
+        // Custom priority order + cross-provider failover enabled
+        val customCsv = "gemini-4-hydrogen,gemini-3.5-flash-lite,gemini-3.8-flash,claude-sonnet-4-20250514"
+        val customCrossChain = com.example.core.ai.AiModelOption.buildFailoverOptionChain(
+            primary = primary,
+            strategy = com.example.core.ai.AiFailoverStrategy.CUSTOM_PRIORITY,
+            customPriorityCsv = customCsv,
+            configuredProviders = setOf(
+                com.example.core.ai.AiProvider.GEMINI,
+                com.example.core.ai.AiProvider.CLAUDE
+            ),
+            autoModelFailover = true,
+            crossProviderFailover = true
+        )
+        assertEquals(com.example.core.ai.AiModelOption.GEMINI_3_8_FLASH, customCrossChain.first())
+        assertEquals(com.example.core.ai.AiModelOption.GEMINI_4_HYDROGEN, customCrossChain[1])
+        assertTrue(customCrossChain.any { it.provider == com.example.core.ai.AiProvider.CLAUDE })
+
+        // Auto failover disabled -> only primary model returned
+        val singleOnly = com.example.core.ai.AiModelOption.buildFailoverOptionChain(
+            primary = primary,
+            strategy = com.example.core.ai.AiFailoverStrategy.FASTEST_FIRST,
+            customPriorityCsv = "",
+            configuredProviders = setOf(com.example.core.ai.AiProvider.GEMINI),
+            autoModelFailover = false,
+            crossProviderFailover = false
+        )
+        assertEquals(listOf(primary), singleOnly)
+    }
+
+    @Test
+    fun `AppLanguage resolves Khmer and English codes accurately`() {
+        assertEquals(com.example.ui.theme.AppLanguage.KHMER, com.example.ui.theme.AppLanguage.fromCode("km"))
+        assertEquals(com.example.ui.theme.AppLanguage.KHMER, com.example.ui.theme.AppLanguage.fromCode("khmer"))
+        assertEquals(com.example.ui.theme.AppLanguage.ENGLISH, com.example.ui.theme.AppLanguage.fromCode("en"))
+        assertEquals(com.example.ui.theme.AppLanguage.ENGLISH, com.example.ui.theme.AppLanguage.fromCode(null))
+    }
 }
+

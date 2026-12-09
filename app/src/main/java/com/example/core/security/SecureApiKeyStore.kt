@@ -116,6 +116,32 @@ class SecureApiKeyStore(context: Context) {
         persistVault(updated)
     }
 
+    /**
+     * Moves the specified API key to the primary (#1) position within its provider's rotation queue.
+     */
+    @Synchronized
+    fun promoteKeyToPrimary(keyId: String) {
+        val all = getAllKeys()
+        val target = all.firstOrNull { it.id == keyId } ?: return
+        val reordered = buildList {
+            var insertedTarget = false
+            all.forEach { entry ->
+                if (entry.provider == target.provider) {
+                    if (!insertedTarget) {
+                        add(target)
+                        insertedTarget = true
+                    }
+                    if (entry.id != target.id) {
+                        add(entry)
+                    }
+                } else {
+                    add(entry)
+                }
+            }
+        }
+        persistVault(reordered)
+    }
+
     @Synchronized
     fun clearProviderKeys(provider: AiProvider) {
         val updated = getAllKeys().filterNot { it.provider == provider }

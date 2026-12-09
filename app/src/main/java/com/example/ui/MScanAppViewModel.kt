@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.ai.AiChatMessage
 import com.example.core.ai.AiErrorFormatter
+import com.example.core.ai.AiFailoverStrategy
 import com.example.core.ai.AiModelHealthTracker
 import com.example.core.ai.AiModelOption
 import com.example.core.ai.AiProgressMath
@@ -57,6 +58,7 @@ import com.example.core.updater.ResolvedReleaseUpdate
 import com.example.core.updater.UpdateCheckWorker
 import com.example.core.updater.UpdateManager
 import com.example.core.updater.UpdateUiState
+import com.example.ui.theme.AppLanguage
 import com.example.ui.theme.MScanThemePreset
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.CancellationException
@@ -505,6 +507,75 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         apiKeyStore.clearApiKey()
         refreshApiKeyStates()
         emitIsland(TopIslandKind.SAVED, "All API keys removed")
+    }
+
+    fun promoteAiApiKeyToPrimary(keyId: String) {
+        apiKeyStore.promoteKeyToPrimary(keyId)
+        refreshApiKeyStates()
+        val isKm = AppLanguage.fromCode(preferences.value.appLanguage) == AppLanguage.KHMER
+        emitIsland(
+            TopIslandKind.SAVED,
+            if (isKm) "បានដាក់ API Key ជាគោល (#1)" else "Promoted key to Primary (#1)"
+        )
+    }
+
+    fun resetAiCooldowns() {
+        AiModelHealthTracker.clearAll()
+        val isKm = AppLanguage.fromCode(preferences.value.appLanguage) == AppLanguage.KHMER
+        emitIsland(
+            TopIslandKind.SAVED,
+            if (isKm) "បានសម្អាត Cooldown ម៉ូដែល និង Key" else "Reset all key & model cooldowns"
+        )
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        viewModelScope.launch {
+            preferencesRepository.setAppLanguage(language.code)
+            emitIsland(
+                TopIslandKind.SAVED,
+                if (language == AppLanguage.KHMER) "ភាសាខ្មែរបានបើក (Khmer enabled)" else "Language: English"
+            )
+        }
+    }
+
+    fun setAiAutoModelFailover(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAiAutoModelFailover(enabled) }
+    }
+
+    fun setAiCrossProviderFailover(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAiCrossProviderFailover(enabled) }
+    }
+
+    fun setAiFailoverStrategy(strategy: AiFailoverStrategy) {
+        viewModelScope.launch { preferencesRepository.setAiFailoverStrategy(strategy) }
+    }
+
+    fun setAiFailoverTimeoutSeconds(seconds: Int) {
+        viewModelScope.launch { preferencesRepository.setAiFailoverTimeoutSeconds(seconds) }
+    }
+
+    fun moveFailoverModelPriority(model: AiModelOption, delta: Int) {
+        viewModelScope.launch {
+            val currentOrder = AiModelOption.parseCustomOrder(preferences.value.aiCustomFailoverOrder).toMutableList()
+            val index = currentOrder.indexOf(model)
+            if (index < 0) return@launch
+            val targetIndex = (index + delta).coerceIn(0, currentOrder.lastIndex)
+            if (targetIndex == index) return@launch
+            val item = currentOrder.removeAt(index)
+            currentOrder.add(targetIndex, item)
+            preferencesRepository.setAiCustomFailoverOrder(currentOrder)
+        }
+    }
+
+    fun resetFailoverModelPriority() {
+        viewModelScope.launch {
+            preferencesRepository.setAiCustomFailoverOrder(AiModelOption.entries.toList())
+            val isKm = AppLanguage.fromCode(preferences.value.appLanguage) == AppLanguage.KHMER
+            emitIsland(
+                TopIslandKind.SAVED,
+                if (isKm) "បានកំណត់លំដាប់ម៉ូដែលឡើងវិញ" else "Reset model failover priority"
+            )
+        }
     }
 
     private fun refreshApiKeyStates() {
@@ -1780,12 +1851,40 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     resolvedModelId = modelId
                 }
 
+                val prefsSnap = preferences.value
+                val failoverStrategy = AiFailoverStrategy.fromId(prefsSnap.aiFailoverStrategy)
+                val autoModelFailover = prefsSnap.aiAutoModelFailover
+                val crossProviderFailover = prefsSnap.aiCrossProviderFailover
+                val failoverTimeoutSeconds = prefsSnap.aiFailoverTimeoutSeconds
+                val customOrderCsv = prefsSnap.aiCustomFailoverOrder
+
+                val fullOptionChain = AiModelOption.buildFailoverOptionChain(
+                    primary = selectedModel,
+                    strategy = failoverStrategy,
+                    customPriorityCsv = customOrderCsv,
+                    configuredProviders = _configuredProviders.value,
+                    autoModelFailover = autoModelFailover,
+                    crossProviderFailover = crossProviderFailover
+                )
+                val providerOrder = fullOptionChain.map { it.provider }.distinct().ifEmpty {
+                    listOf(selectedModel.provider)
+                }
+
                 suspend fun runWithUserKey(
                     modelOpt: AiModelOption = selectedModel,
                     deep: Boolean = deepMode,
                     hist: List<AiChatMessage> = contextHistory,
-                    overrideText: String? = null
+                    overrideText: String? = null,
+                    candidateModelsOverride: List<String>? = null,
+                    autoFailoverOverride: Boolean = autoModelFailover,
+                    timeoutOverride: Int = failoverTimeoutSeconds
                 ): String {
+                    val candidates = candidateModelsOverride ?: AiModelOption.buildRestCandidatesForStrategy(
+                        primary = modelOpt,
+                        strategy = failoverStrategy,
+                        customPriorityCsv = customOrderCsv,
+                        autoModelFailover = autoFailoverOverride
+                    )
                     return if (uploadedPayload != null && overrideText == null) {
                         userKeyAiRepo.askAboutUploadedFileStreaming(
                             payload = uploadedPayload,
@@ -1793,6 +1892,9 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                             question = question,
                             modelOption = modelOpt,
                             deepThinking = deep,
+                            candidateModels = candidates,
+                            autoModelFailover = autoFailoverOverride,
+                            timeoutSeconds = timeoutOverride,
                             onStatusUpdate = onStatusUpdate,
                             onModelResolved = onModelResolved,
                             onChunk = onChunk
@@ -1805,6 +1907,9 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                             question = question,
                             modelOption = modelOpt,
                             deepThinking = deep,
+                            candidateModels = candidates,
+                            autoModelFailover = autoFailoverOverride,
+                            timeoutSeconds = timeoutOverride,
                             onStatusUpdate = onStatusUpdate,
                             onModelResolved = onModelResolved,
                             onChunk = onChunk
@@ -1818,24 +1923,49 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 var primaryError: Exception? = null
                 var reply: String? = null
 
-                // Tier 1: User API key with unlimited backup key rotation & model failover
-                try {
-                    reply = runWithUserKey()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    primaryError = e
+                // Tier 1: User API key with unlimited backup key rotation, priority model failover & optional cross-provider failover
+                for ((providerIndex, provider) in providerOrder.withIndex()) {
+                    val providerModels = fullOptionChain.filter { it.provider == provider }
+                    val providerPrimaryOpt = providerModels.firstOrNull() ?: selectedModel
+                    val providerCandidateIds = if (providerIndex == 0) {
+                        AiModelOption.buildRestCandidatesForStrategy(
+                            primary = providerPrimaryOpt,
+                            strategy = failoverStrategy,
+                            customPriorityCsv = customOrderCsv,
+                            autoModelFailover = autoModelFailover
+                        )
+                    } else {
+                        providerModels.flatMap { it.restCandidates }.distinct()
+                    }
+                    if (providerIndex > 0) {
+                        onStatusUpdate("${selectedModel.provider.shortTag} quota/timeout — switching to ${provider.displayName}…")
+                    }
+                    try {
+                        reply = runWithUserKey(
+                            modelOpt = providerPrimaryOpt,
+                            candidateModelsOverride = providerCandidateIds,
+                            autoFailoverOverride = autoModelFailover,
+                            timeoutOverride = failoverTimeoutSeconds
+                        )
+                        primaryError = null
+                        break
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        primaryError = e
+                    }
                 }
 
                 // Tier 2: Compact-context fast rescue retry when huge documents cause timeouts or token limits
-                if (reply == null && sourceTextForRescue.length > 1_200) {
+                if (reply == null && autoModelFailover && sourceTextForRescue.length > 1_200) {
                     onStatusUpdate("All models slow — retrying fast compact mode…")
                     val compactExcerpt = AiModelHealthTracker.buildSmartTrimmedExcerpt(
                         fullText = sourceTextForRescue,
                         question = question,
                         maxChars = 4_200
                     )
-                    val fastRescueModel = when (selectedModel.provider) {
+                    val rescueProvider = providerOrder.firstOrNull() ?: selectedModel.provider
+                    val fastRescueModel = when (rescueProvider) {
                         AiProvider.OPENAI -> AiModelOption.GPT_4_1_MINI
                         AiProvider.CLAUDE -> AiModelOption.CLAUDE_3_5_HAIKU
                         AiProvider.GEMINI -> AiModelOption.GEMINI_3_5_FLASH_LITE
@@ -1845,7 +1975,9 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                             modelOpt = fastRescueModel,
                             deep = false,
                             hist = emptyList(),
-                            overrideText = compactExcerpt
+                            overrideText = compactExcerpt,
+                            autoFailoverOverride = true,
+                            timeoutOverride = failoverTimeoutSeconds
                         )
                         primaryError = null
                     } catch (e: CancellationException) {

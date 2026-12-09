@@ -1,0 +1,45 @@
+<resources>
+    <string name="app_name">m-scan</string>
+    <string name="app_brand">Mey Astra</string>
+    <string name="app_tagline">ស្កេនវិក្កយបត្រ អត្តសញ្ញាណប័ណ្ណ និងឯកសារយ៉ាងរហ័ស</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">ទំព័រដើម</string>
+    <string name="nav_search">ស្វែងរក</string>
+    <string name="nav_scan">ស្កេន</string>
+    <string name="nav_files">បណ្ណាល័យ</string>
+    <string name="nav_profile">ការកំណត់</string>
+
+    <!-- Home -->
+    <string name="home_headline">តើខ្ញុំអាចជួយអ្វីអ្នក\nនៅថ្ងៃនេះ?</string>
+    <string name="home_search_hint">ស្វែងរកឯកសារ អត្ថបទ OCR ឬថតឯកសារ</string>
+    <string name="home_recent_folders">ឯកសារ និងថតឯកសារថ្មីៗ</string>
+    <string name="home_ask_ai">សួរ AI (Ask AI)</string>
+    <string name="home_ask_ai_sub">សង្ខេប ស្រង់កាលបរិច្ឆេទ និងកំណត់ចំណាំ</string>
+    <string name="home_quick_actions">ឧបករណ៍គ្រប់គ្រងឯកសារ</string>
+    <string name="home_recent_files">ឯកសារថ្មីៗ</string>
+    <string name="home_favorites">ចូលចិត្ត</string>
+
+    <!-- Updates -->
+    <string name="update_check_button">ពិនិត្យរកកំណែថ្មី</string>
+    <string name="update_up_to_date">កម្មវិធីរបស់អ្នកជាកំណែចុងក្រោយហើយ។</string>
+    <string name="update_available">មានកំណែថ្មី</string>
+    <string name="update_network_error">មិនអាចពិនិត្យរកកំណែថ្មីបានទេ។ សូមព្យាយាមម្ដងទៀត។</string>
+    <string name="update_install_button">ដំឡើងកំណែថ្មី</string>
+    <string name="update_download_button">ទាញយកកំណែថ្មី</string>
+    <string name="update_later_button">ពេលក្រោយ</string>
+    <string name="update_verify_size">បានផ្ទៀងផ្ទាត់ទំហំឯកសារ</string>
+    <string name="update_verify_sha256">SHA-256 ត្រូវគ្នានឹងកំណែផ្លូវការ</string>
+    <string name="update_verify_signature">វិញ្ញាបនបត្រហត្ថលេខាត្រូវគ្នានឹងកម្មវិធី</string>
+
+    <!-- AI Notice -->
+    <string name="ai_firebase_notice">សូមបញ្ចូល API Key (Gemini, ChatGPT ឬ Claude) ក្នុង Settings ដើម្បីប្រើមុខងារ AI Hub។</string>
+
+    <!-- Common -->
+    <string name="action_done">រួចរាល់</string>
+    <string name="action_cancel">បោះបង់</string>
+    <string name="action_save">រក្សាទុក</string>
+    <string name="action_delete">លុប</string>
+    <string name="action_share">ចែករំលែក</string>
+    <string name="action_retry">ព្យាយាមម្ដងទៀត</string>
+</resources>

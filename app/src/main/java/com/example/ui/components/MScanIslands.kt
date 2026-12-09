@@ -56,10 +56,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.TopIslandKind
 import com.example.ui.TopIslandState
+import com.example.ui.theme.AppLanguage
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMScanColors
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MScanMotion
 import com.example.ui.theme.MScanRadii
+import com.example.ui.theme.tr
 import kotlinx.coroutines.delay
 
 private val IslandEaseOut = CubicBezierEasing(0.2f, 0.9f, 0.2f, 1.0f)
@@ -170,14 +173,15 @@ fun MScanStatusToast(
 enum class BottomNavTab(
     val route: String,
     val label: String,
+    val labelKm: String,
     val icon: ImageVector,
     val order: Int
 ) {
-    HOME("home", "Home", MScanIcons.Home, 0),
-    SEARCH("search", "Search", MScanIcons.Search, 1),
-    SCAN("scanner", "Scan", MScanIcons.Plus, 2),
-    FILES("files", "Library", MScanIcons.Library, 3),
-    PROFILE("profile", "Profile", MScanIcons.Profile, 4)
+    HOME("home", "Home", "ទំព័រដើម", MScanIcons.Home, 0),
+    SEARCH("search", "Search", "ស្វែងរក", MScanIcons.Search, 1),
+    SCAN("scanner", "Scan", "ស្កេន", MScanIcons.Plus, 2),
+    FILES("files", "Library", "បណ្ណាល័យ", MScanIcons.Library, 3),
+    PROFILE("profile", "Profile", "ការកំណត់", MScanIcons.Profile, 4)
 }
 
 /**
@@ -283,7 +287,7 @@ fun MScanBottomIsland(
                             ) {
                                 IslandQuickActionTile(
                                     icon = MScanIcons.Scan,
-                                    label = "Scan",
+                                    label = tr("Scan", "ស្កេនកាមេរ៉ា"),
                                     onClick = {
                                         scanMenuExpanded = false
                                         onActionScan()
@@ -294,7 +298,7 @@ fun MScanBottomIsland(
                                 )
                                 IslandQuickActionTile(
                                     icon = MScanIcons.Pdf,
-                                    label = "Import PDF",
+                                    label = tr("Import PDF", "បញ្ចូល PDF"),
                                     onClick = {
                                         scanMenuExpanded = false
                                         onActionImportPdf()
@@ -305,7 +309,7 @@ fun MScanBottomIsland(
                                 )
                                 IslandQuickActionTile(
                                     icon = MScanIcons.Image,
-                                    label = "Import image",
+                                    label = tr("Import image", "បញ្ចូលរូបភាព"),
                                     onClick = {
                                         scanMenuExpanded = false
                                         onActionImportImage()
@@ -425,9 +429,14 @@ fun MScanBottomIsland(
                                                 modifier = Modifier.size(22.dp)
                                             )
                                             if (isSelected || labelAlpha > 0.02f) {
+                                                val displayTabLabel = if (LocalAppLanguage.current == AppLanguage.KHMER) {
+                                                    tab.labelKm
+                                                } else {
+                                                    tab.label
+                                                }
                                                 Spacer(Modifier.width(if (isSelected) 7.dp else 0.dp))
                                                 Text(
-                                                    text = tab.label,
+                                                    text = displayTabLabel,
                                                     style = MaterialTheme.typography.labelLarge,
                                                     color = tabFg.copy(alpha = labelAlpha),
                                                     maxLines = 1,

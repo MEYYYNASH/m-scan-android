@@ -9,6 +9,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -17,6 +18,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.scanner.processor.OpenCvRuntime
 import com.example.ui.MScanAppViewModel
 import com.example.ui.navigation.MScanRootApp
+import com.example.ui.theme.AppLanguage
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.MScanTheme
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +42,7 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
+            val appLanguage = AppLanguage.fromCode(prefs.appLanguage)
 
             // Keep Android status & navigation bar icons crisp and readable for the active in-app theme
             DisposableEffect(darkTheme) {
@@ -57,13 +61,15 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
 
-            MScanTheme(
-                themeMode = prefs.themeMode,
-                themePreset = prefs.themePreset,
-                customActionHex = prefs.customActionHex,
-                customSelectedHex = prefs.customSelectedHex
-            ) {
-                MScanRootApp(viewModel = viewModel)
+            CompositionLocalProvider(LocalAppLanguage provides appLanguage) {
+                MScanTheme(
+                    themeMode = prefs.themeMode,
+                    themePreset = prefs.themePreset,
+                    customActionHex = prefs.customActionHex,
+                    customSelectedHex = prefs.customSelectedHex
+                ) {
+                    MScanRootApp(viewModel = viewModel)
+                }
             }
         }
     }

@@ -1,6 +1,5 @@
 package com.example.ui.profile
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,14 +44,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.R
+import com.example.core.ai.AiFailoverStrategy
 import com.example.core.ai.AiModelHealthTracker
+import com.example.core.ai.AiModelOption
 import com.example.core.ai.AiProvider
 import com.example.core.datastore.QualityPreset
 import com.example.core.storage.DocumentStorageManager
@@ -64,8 +64,10 @@ import com.example.ui.components.MScanIcons
 import com.example.ui.components.MScanSpringSwitch
 import com.example.ui.components.StaggeredReveal
 import com.example.ui.components.pressScale
+import com.example.ui.theme.AppLanguage
 import com.example.ui.theme.CustomActionSwatches
 import com.example.ui.theme.CustomSelectedSwatches
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMScanColors
 import com.example.ui.theme.MScanLime
 import com.example.ui.theme.MScanOrange
@@ -75,6 +77,7 @@ import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.accessibleContentColor
 import com.example.ui.theme.contrastRatio
 import com.example.ui.theme.parseHexColor
+import com.example.ui.theme.tr
 import java.util.Locale
 
 @Composable
@@ -87,10 +90,14 @@ fun ProfileSettingsScreen(
     val totalBytes by viewModel.totalStorageBytes.collectAsStateWithLifecycle()
     val hasApiKey by viewModel.hasApiKey.collectAsStateWithLifecycle()
     val savedApiKeys by viewModel.savedApiKeys.collectAsStateWithLifecycle()
+    val configuredProviders by viewModel.configuredProviders.collectAsStateWithLifecycle()
     val keyCooldowns by AiModelHealthTracker.keyCooldownSnapshot.collectAsStateWithLifecycle()
+    val modelCooldowns by AiModelHealthTracker.cooldownSnapshot.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val lastError by viewModel.lastError.collectAsStateWithLifecycle()
     val ext = LocalMScanColors.current
+    val appLanguage = LocalAppLanguage.current
+    val isKhmer = appLanguage == AppLanguage.KHMER
 
     var showEditNameDialog by remember { mutableStateOf(false) }
     var nameDraft by remember(prefs.userName) { mutableStateOf(prefs.userName) }
@@ -120,16 +127,21 @@ fun ProfileSettingsScreen(
     ) {
         if (!isOnline) {
             item(key = "profile_offline") {
-                GlassOfflineBanner(message = "Offline mode. Update checks and live Ask AI require a network connection.")
+                GlassOfflineBanner(
+                    message = tr(
+                        "Offline mode. Update checks and live Ask AI require a network connection.",
+                        "គ្មានអ៊ីនធឺណិត។ ការពិនិត្យកំណែថ្មី និង Ask AI ត្រូវការអ៊ីនធឺណិត។"
+                    )
+                )
             }
         }
 
         if (lastError != null) {
             item(key = "profile_error") {
                 GlassErrorCard(
-                    title = "Settings notice",
-                    message = lastError ?: "Something went wrong.",
-                    fixLabel = "Dismiss",
+                    title = tr("Settings notice", "ដំណឹងការកំណត់"),
+                    message = lastError ?: tr("Something went wrong.", "មានបញ្ហាបន្តិចបន្តួច។"),
+                    fixLabel = tr("Dismiss", "បិទ"),
                     onFix = { viewModel.clearLastError() }
                 )
             }
@@ -172,7 +184,7 @@ fun ProfileSettingsScreen(
                         ) {
                             Icon(
                                 imageVector = MScanIcons.Edit,
-                                contentDescription = "Edit display name",
+                                contentDescription = tr("Edit display name", "កែឈ្មោះបង្ហាញ"),
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -184,9 +196,72 @@ fun ProfileSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        ProfileStatTile("Documents", "$totalDocs", Modifier.weight(1f))
-                        ProfileStatTile("Pages", "$totalPages", Modifier.weight(1f))
-                        ProfileStatTile("Storage", DocumentStorageManager.formatBytes(totalBytes), Modifier.weight(1f))
+                        ProfileStatTile(tr("Documents", "ឯកសារ"), "$totalDocs", Modifier.weight(1f))
+                        ProfileStatTile(tr("Pages", "ទំព័រ"), "$totalPages", Modifier.weight(1f))
+                        ProfileStatTile(
+                            tr("Storage", "ទំហំផ្ទុក"),
+                            DocumentStorageManager.formatBytes(totalBytes),
+                            Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 1b. App Language Switcher (English | ភាសាខ្មែរ)
+        item(key = "profile_language") {
+            StaggeredReveal(index = 0) {
+                GlassSettingsCard(title = tr("Language / ភាសាកម្មវិធី", "ភាសាកម្មវិធី / Language")) {
+                    Text(
+                        text = tr(
+                            "Switch between English and Khmer across navigation, settings, and AI controls.",
+                            "ប្ដូរភាសារវាង ភាសាខ្មែរ និង English សម្រាប់កម្មវិធី និងការកំណត់ AI ទាំងមូល។"
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AppLanguage.entries.forEach { lang ->
+                            val selected = appLanguage == lang
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(MScanRadii.PillShape)
+                                    .background(if (selected) ext.actionAccent else ext.glassEdge)
+                                    .border(
+                                        1.dp,
+                                        if (selected) Color.Transparent else ext.glassBorder,
+                                        MScanRadii.PillShape
+                                    )
+                                    .pressScale { viewModel.setAppLanguage(lang) }
+                                    .testTag("settings_lang_${lang.code}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = MScanIcons.Globe,
+                                        contentDescription = null,
+                                        tint = if (selected) ext.onActionAccent else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (lang == AppLanguage.KHMER) "ភាសាខ្មែរ (Khmer)" else "English",
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                        ),
+                                        color = if (selected) ext.onActionAccent else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -206,8 +281,11 @@ fun ProfileSettingsScreen(
                     savedApiKeys.groupingBy { it.provider }.eachCount()
                 }
                 val hasMultiKeyRotation = providerCounts.values.any { it >= 2 }
+                val anyCooldownActive = keyCooldowns.isNotEmpty() || modelCooldowns.isNotEmpty()
 
-                GlassSettingsCard(title = "AI API keys & auto-rotation") {
+                GlassSettingsCard(
+                    title = tr("AI API keys & auto-rotation", "បញ្ជី API Key និងការប្ដូរស្វ័យប្រវត្តិ")
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -222,7 +300,7 @@ fun ProfileSettingsScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "API key vault",
+                                text = tr("API key vault", "ឃ្លាំងរក្សាទុក API Key"),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -233,9 +311,9 @@ fun ProfileSettingsScreen(
                         ) {
                             Text(
                                 text = when {
-                                    hasMultiKeyRotation -> "Auto-rotation ON"
-                                    hasApiKey -> "${savedApiKeys.size} key saved"
-                                    else -> "Key required for AI"
+                                    hasMultiKeyRotation -> tr("Auto-rotation ON", "ប្ដូរ Key ស្វ័យប្រវត្តិ ON")
+                                    hasApiKey -> tr("${savedApiKeys.size} key saved", "បានរក្សាទុក ${savedApiKeys.size} Key")
+                                    else -> tr("Key required for AI", "ត្រូវការ API Key")
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (hasApiKey) ext.verifiedGreen else ext.onSelectedTint,
@@ -246,7 +324,10 @@ fun ProfileSettingsScreen(
 
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Add unlimited backup keys (Gemini, ChatGPT, or Claude) using one clean input. When Key #1 reaches quota, M-Scan rotates automatically to your next key. Keys stay AES-256 encrypted on your device.",
+                        text = tr(
+                            "Add unlimited backup keys (Gemini, ChatGPT, or Claude) using one clean input. When Key #1 reaches quota, M-Scan rotates automatically to your next key. Keys stay AES-256 encrypted on your device.",
+                            "អាចបញ្ចូល API Key បម្រុងមិនកំណត់ចំនួន (Gemini, ChatGPT ឬ Claude) ក្នុងប្រអប់តែមួយ។ ពេល Key #1 អស់ Quota កម្មវិធីនឹងប្ដូរទៅ Key បន្ទាប់ដោយស្វ័យប្រវត្តិ។"
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -298,16 +379,47 @@ fun ProfileSettingsScreen(
                                 selectedProvider = detected
                             }
                         },
-                        label = { Text("${selectedProvider.displayName} API key") },
-                        placeholder = { Text("Paste ${selectedProvider.keyHint} token") },
+                        label = {
+                            Text(
+                                tr(
+                                    "${selectedProvider.displayName} API key",
+                                    "បញ្ចូល ${selectedProvider.displayName} API Key"
+                                )
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                tr(
+                                    "Paste ${selectedProvider.keyHint} token",
+                                    "បិទភ្ជាប់ ${selectedProvider.keyHint} token"
+                                )
+                            )
+                        },
                         singleLine = true,
                         isError = draftHasSpaces || draftTooShort,
                         supportingText = when {
-                            draftHasSpaces -> ({ Text("API keys cannot contain spaces.") })
-                            draftTooShort -> ({ Text("This key looks too short — copy the full ${selectedProvider.keyHint} token.") })
+                            draftHasSpaces -> ({
+                                Text(
+                                    tr(
+                                        "API keys cannot contain spaces.",
+                                        "API Key មិនអាចមានដកឃ្លា (Space) ទេ។"
+                                    )
+                                )
+                            })
+                            draftTooShort -> ({
+                                Text(
+                                    tr(
+                                        "This key looks too short — copy the full ${selectedProvider.keyHint} token.",
+                                        "API Key នេះខ្លីពេក — សូមចម្លង ${selectedProvider.keyHint} token ឱ្យពេញលេញ។"
+                                    )
+                                )
+                            })
                             detectedProvider != null -> ({
                                 Text(
-                                    text = "Auto-detected: ${detectedProvider.displayName}",
+                                    text = tr(
+                                        "Auto-detected: ${detectedProvider.displayName}",
+                                        "បានស្គាល់ស្វ័យប្រវត្តិ៖ ${detectedProvider.displayName}"
+                                    ),
                                     color = ext.verifiedGreen
                                 )
                             })
@@ -329,7 +441,7 @@ fun ProfileSettingsScreen(
                                     },
                                     modifier = Modifier.testTag("settings_paste_api_key_btn")
                                 ) {
-                                    Text("Paste", style = MaterialTheme.typography.labelMedium)
+                                    Text(tr("Paste", "បិទភ្ជាប់"), style = MaterialTheme.typography.labelMedium)
                                 }
                                 IconButton(
                                     onClick = { showApiKeyPlain = !showApiKeyPlain },
@@ -379,7 +491,10 @@ fun ProfileSettingsScreen(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "Add ${selectedProvider.displayName} key",
+                                text = tr(
+                                    "Add ${selectedProvider.displayName} key",
+                                    "បន្ថែម ${selectedProvider.displayName} Key"
+                                ),
                                 style = MaterialTheme.typography.labelLarge
                             )
                         }
@@ -395,20 +510,43 @@ fun ProfileSettingsScreen(
                                     .height(48.dp)
                                     .testTag("settings_clear_api_key_btn")
                             ) {
-                                Text("Clear all", style = MaterialTheme.typography.labelLarge)
+                                Text(tr("Clear all", "លុបទាំងអស់"), style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
 
-                    // Saved keys list (unlimited keys across Gemini, ChatGPT, Claude with live cooldown badges)
+                    // Saved keys list (unlimited keys across Gemini, ChatGPT, Claude with live cooldown badges & Make Primary button)
                     if (savedApiKeys.isNotEmpty()) {
                         Spacer(Modifier.height(14.dp))
-                        Text(
-                            text = "Saved keys (${savedApiKeys.size})",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = tr(
+                                    "Saved keys (${savedApiKeys.size})",
+                                    "API Key ដែលបានរក្សាទុក (${savedApiKeys.size})"
+                                ),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (anyCooldownActive) {
+                                TextButton(
+                                    onClick = { viewModel.resetAiCooldowns() },
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("settings_reset_cooldowns_btn")
+                                ) {
+                                    Text(
+                                        text = tr("Reset cooldowns", "សម្អាត Cooldown"),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = ext.actionAccent
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             savedApiKeys.forEach { entry ->
                                 val isCooling = entry.id in keyCooldowns
@@ -452,13 +590,17 @@ fun ProfileSettingsScreen(
                                                 )
                                                 if (isCooling) {
                                                     Text(
-                                                        text = "Cooldown",
+                                                        text = tr("Cooldown", "កំពុងសម្រាក"),
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MScanOrange
                                                     )
                                                 } else if (sameProviderCount >= 2) {
                                                     Text(
-                                                        text = if (entry.indexInProvider == 1) "Primary" else "Backup",
+                                                        text = if (entry.indexInProvider == 1) {
+                                                            tr("Primary", "គោល #1")
+                                                        } else {
+                                                            tr("Backup", "បម្រុង #${entry.indexInProvider}")
+                                                        },
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = ext.verifiedGreen
                                                     )
@@ -469,6 +611,20 @@ fun ProfileSettingsScreen(
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                        }
+                                        if (entry.indexInProvider > 1) {
+                                            TextButton(
+                                                onClick = { viewModel.promoteAiApiKeyToPrimary(entry.id) },
+                                                modifier = Modifier
+                                                    .height(48.dp)
+                                                    .testTag("settings_promote_key_${entry.provider.id}_${entry.indexInProvider}")
+                                            ) {
+                                                Text(
+                                                    text = tr("Make #1", "ដាក់ជាគោល"),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = ext.actionAccent
+                                                )
+                                            }
                                         }
                                         IconButton(
                                             onClick = { viewModel.removeAiApiKey(entry.id) },
@@ -501,24 +657,60 @@ fun ProfileSettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             val guideTitle = when (selectedProvider) {
-                                AiProvider.GEMINI -> "How to get a free Gemini API key (3 steps)"
-                                AiProvider.OPENAI -> "How to get a ChatGPT (OpenAI) API key (3 steps)"
-                                AiProvider.CLAUDE -> "How to get a Claude (Anthropic) API key (3 steps)"
+                                AiProvider.GEMINI -> tr(
+                                    "How to get a free Gemini API key (3 steps)",
+                                    "របៀបយក Gemini API Key ដោយឥតគិតថ្លៃ (៣ ជំហាន)"
+                                )
+                                AiProvider.OPENAI -> tr(
+                                    "How to get a ChatGPT (OpenAI) API key (3 steps)",
+                                    "របៀបយក ChatGPT (OpenAI) API Key (៣ ជំហាន)"
+                                )
+                                AiProvider.CLAUDE -> tr(
+                                    "How to get a Claude (Anthropic) API key (3 steps)",
+                                    "របៀបយក Claude (Anthropic) API Key (៣ ជំហាន)"
+                                )
                             }
                             val step2 = when (selectedProvider) {
-                                AiProvider.GEMINI -> "2. Sign in with Google, tap \"Create API key\", and copy your key (AIza…). Add multiple keys for auto-rotation."
-                                AiProvider.OPENAI -> "2. Sign in to OpenAI Platform, tap \"Create new secret key\", and copy your key (sk-…)."
-                                AiProvider.CLAUDE -> "2. Sign in to Anthropic Console, create an API key, and copy your key (sk-ant-…)."
+                                AiProvider.GEMINI -> tr(
+                                    "2. Sign in with Google, tap \"Create API key\", and copy your key (AIza…). Add multiple keys for auto-rotation.",
+                                    "2. ចូលគណនី Google ចុច \"Create API key\" ហើយចម្លង Key (AIza…)។ អាចបន្ថែមច្រើន Key ដើម្បីប្ដូរស្វ័យប្រវត្តិ។"
+                                )
+                                AiProvider.OPENAI -> tr(
+                                    "2. Sign in to OpenAI Platform, tap \"Create new secret key\", and copy your key (sk-…).",
+                                    "2. ចូលគណនី OpenAI Platform ចុច \"Create new secret key\" ហើយចម្លង Key (sk-…)។"
+                                )
+                                AiProvider.CLAUDE -> tr(
+                                    "2. Sign in to Anthropic Console, create an API key, and copy your key (sk-ant-…).",
+                                    "2. ចូលគណនី Anthropic Console បង្កើត API Key ហើយចម្លង Key (sk-ant-…)។"
+                                )
                             }
                             val btnText = when (selectedProvider) {
-                                AiProvider.GEMINI -> "Get Free API Key (Google AI Studio)"
-                                AiProvider.OPENAI -> "Get ChatGPT API Key (OpenAI)"
-                                AiProvider.CLAUDE -> "Get Claude API Key (Anthropic)"
+                                AiProvider.GEMINI -> tr(
+                                    "Get Free API Key (Google AI Studio)",
+                                    "យក Free API Key (Google AI Studio)"
+                                )
+                                AiProvider.OPENAI -> tr(
+                                    "Get ChatGPT API Key (OpenAI)",
+                                    "យក ChatGPT API Key (OpenAI)"
+                                )
+                                AiProvider.CLAUDE -> tr(
+                                    "Get Claude API Key (Anthropic)",
+                                    "យក Claude API Key (Anthropic)"
+                                )
                             }
                             val footerNote = when (selectedProvider) {
-                                AiProvider.GEMINI -> "Tip: Google's free tier has per-minute/daily limits — add 2+ keys above to rotate automatically. Avoid uploading sensitive personal IDs on a free-tier key."
-                                AiProvider.OPENAI -> "Note: OpenAI API requires prepaid API credits (separate from ChatGPT Plus). ChatGPT models appear automatically in Chat AI."
-                                AiProvider.CLAUDE -> "Note: Anthropic API requires prepaid API credits (separate from Claude Pro). Claude models appear automatically in Chat AI."
+                                AiProvider.GEMINI -> tr(
+                                    "Tip: Google's free tier has per-minute/daily limits — add 2+ keys above to rotate automatically. Avoid uploading sensitive personal IDs on a free-tier key.",
+                                    "គន្លឹះ៖ គណនីឥតគិតថ្លៃមានកំណត់ក្នុង ១ នាទី/១ ថ្ងៃ — សូមបញ្ចូល 2+ Key ខាងលើដើម្បីប្ដូរស្វ័យប្រវត្តិ។"
+                                )
+                                AiProvider.OPENAI -> tr(
+                                    "Note: OpenAI API requires prepaid API credits (separate from ChatGPT Plus). ChatGPT models appear automatically in Chat AI.",
+                                    "ចំណាំ៖ OpenAI API ត្រូវការទឹកប្រាក់ API Credits ហើយម៉ូដែល ChatGPT នឹងបង្ហាញក្នុង Chat AI ស្វ័យប្រវត្តិ។"
+                                )
+                                AiProvider.CLAUDE -> tr(
+                                    "Note: Anthropic API requires prepaid API credits (separate from Claude Pro). Claude models appear automatically in Chat AI.",
+                                    "ចំណាំ៖ Anthropic API ត្រូវការទឹកប្រាក់ API Credits ហើយម៉ូដែល Claude នឹងបង្ហាញក្នុង Chat AI ស្វ័យប្រវត្តិ។"
+                                )
                             }
                             Text(
                                 text = guideTitle,
@@ -526,7 +718,10 @@ fun ProfileSettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "1. Tap the button below to open ${selectedProvider.displayName}'s official API page.",
+                                text = tr(
+                                    "1. Tap the button below to open ${selectedProvider.displayName}'s official API page.",
+                                    "1. ចុចប៊ូតុងខាងក្រោមដើម្បីបើកគេហទំព័រផ្លូវការរបស់ ${selectedProvider.displayName}។"
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -536,7 +731,10 @@ fun ProfileSettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = "3. Return to m-scan, tap \"Paste\", then tap \"+ Add ${selectedProvider.displayName} key\".",
+                                text = tr(
+                                    "3. Return to m-scan, tap \"Paste\", then tap \"+ Add ${selectedProvider.displayName} key\".",
+                                    "3. ត្រឡប់មក m-scan ចុច \"បិទភ្ជាប់\" រួចចុច \"+ បន្ថែម ${selectedProvider.displayName} Key\"។"
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -578,12 +776,348 @@ fun ProfileSettingsScreen(
             }
         }
 
+        // 2b. Advanced Model Failover & Priority Preferences Card
+        item(key = "profile_model_failover") {
+            StaggeredReveal(index = 2) {
+                val activeStrategy = AiFailoverStrategy.fromId(prefs.aiFailoverStrategy)
+                val primaryModel = AiModelOption.resolveForProviders(prefs.aiModelId, configuredProviders)
+                val customOrderedList = remember(prefs.aiCustomFailoverOrder) {
+                    AiModelOption.parseCustomOrder(prefs.aiCustomFailoverOrder)
+                }
+                val liveFailoverChain = remember(
+                    primaryModel,
+                    activeStrategy,
+                    prefs.aiCustomFailoverOrder,
+                    configuredProviders,
+                    prefs.aiAutoModelFailover,
+                    prefs.aiCrossProviderFailover
+                ) {
+                    AiModelOption.buildFailoverOptionChain(
+                        primary = primaryModel,
+                        strategy = activeStrategy,
+                        customPriorityCsv = prefs.aiCustomFailoverOrder,
+                        configuredProviders = configuredProviders,
+                        autoModelFailover = prefs.aiAutoModelFailover,
+                        crossProviderFailover = prefs.aiCrossProviderFailover
+                    )
+                }
+
+                GlassSettingsCard(
+                    title = tr(
+                        "Model failover & priority",
+                        "ការប្ដូរម៉ូដែលស្វ័យប្រវត្តិ និងអាទិភាព"
+                    )
+                ) {
+                    Text(
+                        text = tr(
+                            "Configure how M-Scan switches to alternative models and backup providers when rate limits (429), quota exhaustion, or network timeouts occur.",
+                            "កំណត់របៀបដែល M-Scan ប្ដូរទៅម៉ូដែលជំនួសដោយស្វ័យប្រវត្តិ នៅពេលអស់ Quota (429) ឬយឺត (Timeout)។"
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+                    GlassSettingToggleRow(
+                        title = tr(
+                            "Auto-switch model on rate limit / timeout",
+                            "ប្ដូរម៉ូដែលស្វ័យប្រវត្តិពេលអស់ Quota ឬ Timeout"
+                        ),
+                        subtitle = tr(
+                            "Automatically fall back to the next prioritized model without interrupting your chat",
+                            "ប្ដូរទៅម៉ូដែលបន្ទាប់ដោយស្វ័យប្រវត្តិ ដោយមិនកាត់ផ្ដាច់ការសន្ទនា"
+                        ),
+                        checked = prefs.aiAutoModelFailover,
+                        onCheckedChange = { viewModel.setAiAutoModelFailover(it) },
+                        testTag = "settings_auto_model_failover_toggle"
+                    )
+
+                    GlassSettingToggleRow(
+                        title = tr(
+                            "Cross-provider failover (Gemini ↔ ChatGPT ↔ Claude)",
+                            "ប្ដូរឆ្លងក្រុមហ៊ុន AI (Gemini ↔ ChatGPT ↔ Claude)"
+                        ),
+                        subtitle = tr(
+                            "If all keys & models for the current provider fail, switch to your other saved provider keys",
+                            "បើ Key និងម៉ូដែលរបស់ក្រុមហ៊ុនទី ១ អស់ Quota នឹងប្ដូរទៅក្រុមហ៊ុន AI បន្ទាប់ដែលអ្នកបានបញ្ចូល"
+                        ),
+                        checked = prefs.aiCrossProviderFailover,
+                        onCheckedChange = { viewModel.setAiCrossProviderFailover(it) },
+                        testTag = "settings_cross_provider_failover_toggle"
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = tr("Alternative model priority order", "លំដាប់អាទិភាពជ្រើសរើសម៉ូដែលជំនួស"),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AiFailoverStrategy.entries.forEach { strategy ->
+                            val selected = activeStrategy == strategy
+                            Surface(
+                                shape = MScanRadii.SmallShape,
+                                color = if (selected) ext.selectedTint else ext.glassEdge,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) ext.actionAccent else ext.glassBorder,
+                                        shape = MScanRadii.SmallShape
+                                    )
+                                    .pressScale { viewModel.setAiFailoverStrategy(strategy) }
+                                    .testTag("settings_failover_strategy_${strategy.id.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (isKhmer) strategy.titleKm else strategy.titleEn,
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = if (selected) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = if (isKhmer) strategy.subtitleKm else strategy.subtitleEn,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (selected) {
+                                                ext.onSelectedTint.copy(alpha = 0.8f)
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    }
+                                    if (selected) {
+                                        Surface(
+                                            shape = MScanRadii.PillShape,
+                                            color = ext.actionAccent
+                                        ) {
+                                            Text(
+                                                text = tr("Active", "កំពុងប្រើ"),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = ext.onActionAccent,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Timeout threshold selector (12s, 20s, 35s)
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = tr(
+                            "Timeout before switching model",
+                            "រយៈពេលរង់ចាំមុននឹងប្ដូរម៉ូដែល (Timeout)"
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    val timeoutChoices = listOf(
+                        12 to tr("12s • Fast switch", "12 វិនាទី • ប្ដូរលឿន"),
+                        20 to tr("20s • Balanced", "20 វិនាទី • សមល្មម"),
+                        35 to tr("35s • Deep wait", "35 វិនាទី • រង់ចាំយូរ")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        timeoutChoices.forEach { (seconds, label) ->
+                            val selected = prefs.aiFailoverTimeoutSeconds == seconds
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(MScanRadii.PillShape)
+                                    .background(if (selected) ext.selectedTint else ext.glassEdge)
+                                    .border(
+                                        1.dp,
+                                        if (selected) ext.actionAccent else ext.glassBorder,
+                                        MScanRadii.PillShape
+                                    )
+                                    .pressScale { viewModel.setAiFailoverTimeoutSeconds(seconds) }
+                                    .testTag("settings_failover_timeout_$seconds"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) ext.onSelectedTint else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Custom Priority Reorder List when CUSTOM_PRIORITY is selected
+                    if (activeStrategy == AiFailoverStrategy.CUSTOM_PRIORITY) {
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = tr(
+                                    "Custom model priority (↑ / ↓ to reorder)",
+                                    "រៀបលំដាប់ម៉ូដែលដោយផ្ទាល់ (ចុច ↑ / ↓)"
+                                ),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            TextButton(
+                                onClick = { viewModel.resetFailoverModelPriority() },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("settings_failover_reset_order_btn")
+                            ) {
+                                Text(
+                                    text = tr("Reset order", "កំណត់ឡើងវិញ"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ext.actionAccent
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val visibleOrder = customOrderedList.filter {
+                                configuredProviders.isEmpty() || it.provider in configuredProviders
+                            }.ifEmpty { customOrderedList }
+
+                            visibleOrder.forEachIndexed { idx, modelOpt ->
+                                val tagColor = providerTagColor(modelOpt.provider, ext.actionAccent)
+                                Surface(
+                                    shape = MScanRadii.SmallShape,
+                                    color = ext.glassEdge,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, ext.glassBorder, MScanRadii.SmallShape)
+                                        .testTag("settings_failover_custom_row_${modelOpt.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "#${idx + 1}",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = ext.actionAccent,
+                                            modifier = Modifier.width(28.dp)
+                                        )
+                                        Surface(
+                                            shape = MScanRadii.PillShape,
+                                            color = tagColor.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = modelOpt.provider.shortTag,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = tagColor,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = modelOpt.displayName,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${modelOpt.tierTag} • ${modelOpt.subtitle}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.moveFailoverModelPriority(modelOpt, -1) },
+                                            enabled = idx > 0,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("settings_failover_move_up_${modelOpt.id}")
+                                        ) {
+                                            Text(
+                                                text = "↑",
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = if (idx > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.moveFailoverModelPriority(modelOpt, +1) },
+                                            enabled = idx < visibleOrder.lastIndex,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("settings_failover_move_down_${modelOpt.id}")
+                                        ) {
+                                            Text(
+                                                text = "↓",
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = if (idx < visibleOrder.lastIndex) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Live Failover Sequence Preview Pill Banner
+                    Spacer(Modifier.height(12.dp))
+                    Surface(
+                        shape = MScanRadii.SmallShape,
+                        color = ext.selectedTint.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = tr(
+                                    "Active failover sequence",
+                                    "លំដាប់ប្ដូរម៉ូដែលស្វ័យប្រវត្តិបច្ចុប្បន្ន"
+                                ),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            val chainPreview = liveFailoverChain.joinToString(" → ") { opt ->
+                                "[${opt.provider.shortTag}] ${opt.displayName}"
+                            }
+                            Text(
+                                text = chainPreview,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // 3. Appearance & 5 Curated Themes + Custom Color Theme
         item(key = "profile_themes") {
-            StaggeredReveal(index = 2) {
-                GlassSettingsCard(title = "Themes and appearance") {
+            StaggeredReveal(index = 3) {
+                GlassSettingsCard(title = tr("Themes and appearance", "ពណ៌ និងរូបរាងកម្មវិធី")) {
                     Text(
-                        text = "Color mode",
+                        text = tr("Color mode", "ទម្រង់ពន្លឺ"),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -616,7 +1150,7 @@ fun ProfileSettingsScreen(
 
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        text = "Color theme (10 curated + custom)",
+                        text = tr("Color theme (10 curated + custom)", "ពណ៌កម្មវិធី (១០ ពណ៌ + កំណត់ផ្ទាល់)"),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -704,7 +1238,10 @@ fun ProfileSettingsScreen(
                                 modifier = Modifier.padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text("Custom accent color", style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    tr("Custom accent color", "ពណ៌ប៊ូតុងសំខាន់"),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(CustomActionSwatches) { hex ->
                                         val color = parseHexColor(hex, MScanOrange)
@@ -727,7 +1264,10 @@ fun ProfileSettingsScreen(
                                     }
                                 }
 
-                                Text("Custom selected tint", style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    tr("Custom selected tint", "ពណ៌ផ្ទៃជ្រើសរើស"),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(CustomSelectedSwatches) { hex ->
                                         val color = parseHexColor(hex, MScanLime)
@@ -790,7 +1330,7 @@ fun ProfileSettingsScreen(
                                         ),
                                         modifier = Modifier.height(48.dp)
                                     ) {
-                                        Text("Apply colors", style = MaterialTheme.typography.labelLarge)
+                                        Text(tr("Apply colors", "អនុវត្តពណ៌"), style = MaterialTheme.typography.labelLarge)
                                     }
                                 }
                             }
@@ -802,8 +1342,8 @@ fun ProfileSettingsScreen(
 
         // 4. App updates (GitHub Releases)
         item(key = "profile_updates") {
-            StaggeredReveal(index = 3) {
-                GlassSettingsCard(title = "App updates") {
+            StaggeredReveal(index = 4) {
+                GlassSettingsCard(title = tr("App updates", "កំណែអាប់ដេតកម្មវិធី")) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -824,13 +1364,16 @@ fun ProfileSettingsScreen(
                             onClick = { showRepoConfigDialog = true },
                             modifier = Modifier.height(48.dp)
                         ) {
-                            Text("Configure", color = ext.actionAccent)
+                            Text(tr("Configure", "កំណត់"), color = ext.actionAccent)
                         }
                     }
 
                     GlassSettingToggleRow(
-                        title = "Beta releases",
-                        subtitle = "Include pre-release GitHub tags when checking",
+                        title = tr("Beta releases", "កំណែសាកល្បង (Beta)"),
+                        subtitle = tr(
+                            "Include pre-release GitHub tags when checking",
+                            "រួមបញ្ចូលកំណែ Pre-release ពី GitHub ពេលពិនិត្យ"
+                        ),
                         checked = prefs.includeBetaUpdates,
                         onCheckedChange = { viewModel.setIncludeBetaUpdates(it) }
                     )
@@ -850,7 +1393,10 @@ fun ProfileSettingsScreen(
                     ) {
                         Icon(MScanIcons.Update, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Check for updates", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            tr("Check for updates", "ពិនិត្យរកកំណែថ្មី"),
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     }
                 }
             }
@@ -858,10 +1404,10 @@ fun ProfileSettingsScreen(
 
         // 5. Scan and PDF quality + preferences
         item(key = "profile_scan_defaults") {
-            StaggeredReveal(index = 4) {
-                GlassSettingsCard(title = "Scan and PDF quality") {
+            StaggeredReveal(index = 5) {
+                GlassSettingsCard(title = tr("Scan and PDF quality", "គុណភាពស្កេន និង PDF")) {
                     Text(
-                        text = "Scan resolution",
+                        text = tr("Scan resolution", "កម្រិតច្បាស់នៃការស្កេន"),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -893,7 +1439,7 @@ fun ProfileSettingsScreen(
 
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "PDF export quality",
+                        text = tr("PDF export quality", "គុណភាពឯកសារ PDF"),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -925,20 +1471,20 @@ fun ProfileSettingsScreen(
 
                     Spacer(Modifier.height(12.dp))
                     GlassSettingToggleRow(
-                        title = "Auto capture",
-                        subtitle = "Capture when edges stay steady",
+                        title = tr("Auto capture", "ថតស្វ័យប្រវត្តិ"),
+                        subtitle = tr("Capture when edges stay steady", "ថតស្វ័យប្រវត្តិពេលដាក់ឯកសារនឹង"),
                         checked = prefs.autoCaptureEnabled,
                         onCheckedChange = { viewModel.setAutoCapture(it) }
                     )
                     GlassSettingToggleRow(
-                        title = "Auto enhancement",
-                        subtitle = "Boost contrast on new scans",
+                        title = tr("Auto enhancement", "កែពន្លឺច្បាស់ស្វ័យប្រវត្តិ"),
+                        subtitle = tr("Boost contrast on new scans", "បង្កើនភាពច្បាស់លើឯកសារស្កេនថ្មី"),
                         checked = prefs.autoEnhanceEnabled,
                         onCheckedChange = { viewModel.setAutoEnhance(it) }
                     )
                     GlassSettingToggleRow(
-                        title = "Activity notifications",
-                        subtitle = "Library and update notices on Home",
+                        title = tr("Activity notifications", "ការជូនដំណឹងសកម្មភាព"),
+                        subtitle = tr("Library and update notices on Home", "បង្ហាញដំណឹងឯកសារ និងកំណែថ្មីលើទំព័រដើម"),
                         checked = prefs.notificationsEnabled,
                         onCheckedChange = { viewModel.setNotificationsEnabled(it) }
                     )
@@ -948,8 +1494,8 @@ fun ProfileSettingsScreen(
 
         // 6. Privacy and about
         item(key = "profile_privacy") {
-            StaggeredReveal(index = 5) {
-                GlassSettingsCard(title = "Privacy and about") {
+            StaggeredReveal(index = 6) {
+                GlassSettingsCard(title = tr("Privacy and about", "ឯកជនភាព និងអំពីកម្មវិធី")) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -961,9 +1507,15 @@ fun ProfileSettingsScreen(
                         Icon(MScanIcons.Shield, null, tint = ext.actionAccent, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Privacy and security", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = "Local storage, encrypted API key, and verified updates",
+                                tr("Privacy and security", "ឯកជនភាព និងសុវត្ថិភាព"),
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = tr(
+                                    "Local storage, encrypted API key, and verified updates",
+                                    "រក្សាទុកក្នុងទូរស័ព្ទ បំប្លែងកូដសម្ងាត់ API Key និងផ្ទៀងផ្ទាត់សុវត្ថិភាព"
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -981,7 +1533,7 @@ fun ProfileSettingsScreen(
                         Icon(MScanIcons.Document, null, tint = ext.actionAccent, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("About M-Scan", style = MaterialTheme.typography.titleSmall)
+                            Text(tr("About M-Scan", "អំពី M-Scan"), style = MaterialTheme.typography.titleSmall)
                             Text(
                                 text = "v${viewModel.installedVersionName} • Developed by Mey Astra",
                                 style = MaterialTheme.typography.bodySmall,
@@ -998,12 +1550,12 @@ fun ProfileSettingsScreen(
         AlertDialog(
             onDismissRequest = { showEditNameDialog = false },
             shape = MScanRadii.CardShape,
-            title = { Text("Display name", style = MaterialTheme.typography.titleLarge) },
+            title = { Text(tr("Display name", "ឈ្មោះបង្ហាញ"), style = MaterialTheme.typography.titleLarge) },
             text = {
                 OutlinedTextField(
                     value = nameDraft,
                     onValueChange = { nameDraft = it },
-                    label = { Text("Your name") },
+                    label = { Text(tr("Your name", "ឈ្មោះរបស់អ្នក")) },
                     singleLine = true,
                     shape = MScanRadii.SmallShape,
                     modifier = Modifier.fillMaxWidth()
@@ -1017,13 +1569,13 @@ fun ProfileSettingsScreen(
                     },
                     shape = MScanRadii.PillShape,
                     modifier = Modifier.height(48.dp)
-                ) { Text("Save") }
+                ) { Text(tr("Save", "រក្សាទុក")) }
             },
             dismissButton = {
                 TextButton(
                     onClick = { showEditNameDialog = false },
                     modifier = Modifier.height(48.dp)
-                ) { Text("Cancel") }
+                ) { Text(tr("Cancel", "បោះបង់")) }
             }
         )
     }
@@ -1066,13 +1618,13 @@ fun ProfileSettingsScreen(
                     },
                     shape = MScanRadii.PillShape,
                     modifier = Modifier.height(48.dp)
-                ) { Text("Save") }
+                ) { Text(tr("Save", "រក្សាទុក")) }
             },
             dismissButton = {
                 TextButton(
                     onClick = { showRepoConfigDialog = false },
                     modifier = Modifier.height(48.dp)
-                ) { Text("Cancel") }
+                ) { Text(tr("Cancel", "បោះបង់")) }
             }
         )
     }
@@ -1081,12 +1633,16 @@ fun ProfileSettingsScreen(
         AlertDialog(
             onDismissRequest = { showPrivacyDialog = false },
             shape = MScanRadii.CardShape,
-            title = { Text("Privacy and security", style = MaterialTheme.typography.titleLarge) },
+            title = { Text(tr("Privacy and security", "ឯកជនភាព និងសុវត្ថិភាព"), style = MaterialTheme.typography.titleLarge) },
             text = {
                 Text(
-                    text = "All scans, PDFs, folders, and OCR indexes stay in private on-device storage.\n\n" +
-                        "Your Ask AI API key token is encrypted with Android Keystore AES-256-GCM and sent only over HTTPS to Gemini when you ask a question.\n\n" +
-                        "External file writes use Android Storage Access Framework with explicit user permission, and APK updates verify file size, SHA-256 checksum, package ID, and signing certificate.",
+                    text = tr(
+                        "All scans, PDFs, folders, and OCR indexes stay in private on-device storage.\n\n" +
+                            "Your Ask AI API key tokens are encrypted with Android Keystore AES-256-GCM and sent only over HTTPS to your chosen AI provider when you ask a question.\n\n" +
+                            "External file writes use Android Storage Access Framework with explicit user permission, and APK updates verify file size, SHA-256 checksum, package ID, and signing certificate.",
+                        "រាល់ឯកសារស្កេន PDF និងទិន្នន័យ OCR ត្រូវបានរក្សាទុកក្នុងទូរស័ព្ទរបស់អ្នកដោយសុវត្ថិភាព។\n\n" +
+                            "API Key របស់អ្នកត្រូវបានបំប្លែងកូដសម្ងាត់ដោយ Android Keystore AES-256-GCM និងផ្ញើតាម HTTPS ទៅកាន់ក្រុមហ៊ុន AI ដែលអ្នកជ្រើសរើសប៉ុណ្ណោះ។"
+                    ),
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -1095,7 +1651,7 @@ fun ProfileSettingsScreen(
                     onClick = { showPrivacyDialog = false },
                     shape = MScanRadii.PillShape,
                     modifier = Modifier.height(48.dp)
-                ) { Text("Done") }
+                ) { Text(tr("Done", "រួចរាល់")) }
             }
         )
     }
@@ -1104,7 +1660,7 @@ fun ProfileSettingsScreen(
         AlertDialog(
             onDismissRequest = { showLicensesDialog = false },
             shape = MScanRadii.CardShape,
-            title = { Text("About M-Scan", style = MaterialTheme.typography.titleLarge) },
+            title = { Text(tr("About M-Scan", "អំពី M-Scan"), style = MaterialTheme.typography.titleLarge) },
             text = {
                 Text(
                     text = "M-Scan v${viewModel.installedVersionName} by Mey Astra\nScan. Organize. Understand.\n\n" +
@@ -1116,7 +1672,7 @@ fun ProfileSettingsScreen(
                 TextButton(
                     onClick = { showLicensesDialog = false },
                     modifier = Modifier.height(48.dp)
-                ) { Text("Close") }
+                ) { Text(tr("Close", "បិទ")) }
             }
         )
     }
@@ -1177,12 +1733,14 @@ private fun GlassSettingToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String? = null
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
+            .padding(vertical = 6.dp)
+            .let { if (testTag != null) it.testTag(testTag) else it },
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -1211,4 +1769,3 @@ private fun providerTagColor(provider: AiProvider, fallbackAccent: Color): Color
     AiProvider.OPENAI -> Color(0xFF10A37F)
     AiProvider.CLAUDE -> Color(0xFFD97706)
 }
-

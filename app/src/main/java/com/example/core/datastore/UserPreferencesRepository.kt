@@ -6,10 +6,13 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.BuildConfig
+import com.example.core.ai.AiFailoverStrategy
+import com.example.core.ai.AiModelOption
 import com.example.ui.theme.MScanThemePreset
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
@@ -28,6 +31,7 @@ enum class QualityPreset(val label: String, val jpegQuality: Int, val maxDimensi
 data class UserPreferences(
     val hasCompletedOnboarding: Boolean = false,
     val userName: String = "Mey Astra",
+    val appLanguage: String = "en",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val themePreset: MScanThemePreset = MScanThemePreset.CITRUS_GLASS,
     val customActionHex: String = MScanThemePreset.CITRUS_GLASS.actionHex,
@@ -45,13 +49,19 @@ data class UserPreferences(
     val librarySortOption: String = "DATE_DESC",
     val libraryGridView: Boolean = false,
     val aiModelId: String = "gemini-3.8-flash",
-    val aiDeepThinking: Boolean = false
+    val aiDeepThinking: Boolean = false,
+    val aiAutoModelFailover: Boolean = true,
+    val aiCrossProviderFailover: Boolean = true,
+    val aiFailoverStrategy: String = AiFailoverStrategy.FASTEST_FIRST.id,
+    val aiFailoverTimeoutSeconds: Int = 20,
+    val aiCustomFailoverOrder: String = AiModelOption.defaultCustomOrderCsv()
 )
 
 class UserPreferencesRepository(private val context: Context) {
     private object Keys {
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val USER_NAME = stringPreferencesKey("user_name")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val THEME_PRESET = stringPreferencesKey("theme_preset")
         val CUSTOM_ACTION_HEX = stringPreferencesKey("custom_action_hex")
@@ -70,6 +80,11 @@ class UserPreferencesRepository(private val context: Context) {
         val LIBRARY_GRID_VIEW = booleanPreferencesKey("library_grid_view")
         val AI_MODEL_ID = stringPreferencesKey("ai_model_id")
         val AI_DEEP_THINKING = booleanPreferencesKey("ai_deep_thinking")
+        val AI_AUTO_MODEL_FAILOVER = booleanPreferencesKey("ai_auto_model_failover")
+        val AI_CROSS_PROVIDER_FAILOVER = booleanPreferencesKey("ai_cross_provider_failover")
+        val AI_FAILOVER_STRATEGY = stringPreferencesKey("ai_failover_strategy")
+        val AI_FAILOVER_TIMEOUT_SEC = intPreferencesKey("ai_failover_timeout_sec")
+        val AI_CUSTOM_FAILOVER_ORDER = stringPreferencesKey("ai_custom_failover_order")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.mScanDataStore.data
@@ -80,6 +95,7 @@ class UserPreferencesRepository(private val context: Context) {
         UserPreferences(
             hasCompletedOnboarding = prefs[Keys.ONBOARDING_DONE] ?: false,
             userName = prefs[Keys.USER_NAME] ?: "Mey Astra",
+            appLanguage = prefs[Keys.APP_LANGUAGE] ?: "en",
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.SYSTEM,
             themePreset = prefs[Keys.THEME_PRESET]?.let { runCatching { MScanThemePreset.valueOf(it) }.getOrNull() }
@@ -103,7 +119,14 @@ class UserPreferencesRepository(private val context: Context) {
             librarySortOption = prefs[Keys.LIBRARY_SORT_OPTION] ?: "DATE_DESC",
             libraryGridView = prefs[Keys.LIBRARY_GRID_VIEW] ?: false,
             aiModelId = prefs[Keys.AI_MODEL_ID] ?: "gemini-3.8-flash",
-            aiDeepThinking = prefs[Keys.AI_DEEP_THINKING] ?: false
+            aiDeepThinking = prefs[Keys.AI_DEEP_THINKING] ?: false,
+            aiAutoModelFailover = prefs[Keys.AI_AUTO_MODEL_FAILOVER] ?: true,
+            aiCrossProviderFailover = prefs[Keys.AI_CROSS_PROVIDER_FAILOVER] ?: true,
+            aiFailoverStrategy = prefs[Keys.AI_FAILOVER_STRATEGY] ?: AiFailoverStrategy.FASTEST_FIRST.id,
+            aiFailoverTimeoutSeconds = (prefs[Keys.AI_FAILOVER_TIMEOUT_SEC] ?: 20).coerceIn(8, 60),
+            aiCustomFailoverOrder = prefs[Keys.AI_CUSTOM_FAILOVER_ORDER]?.ifBlank {
+                AiModelOption.defaultCustomOrderCsv()
+            } ?: AiModelOption.defaultCustomOrderCsv()
         )
     }
 
@@ -113,6 +136,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setUserName(name: String) {
         context.mScanDataStore.edit { it[Keys.USER_NAME] = name.trim().ifEmpty { "Mey Astra" } }
+    }
+
+    suspend fun setAppLanguage(languageCode: String) {
+        context.mScanDataStore.edit { it[Keys.APP_LANGUAGE] = languageCode.lowercase() }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
@@ -185,4 +212,26 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setAiDeepThinking(enabled: Boolean) {
         context.mScanDataStore.edit { it[Keys.AI_DEEP_THINKING] = enabled }
     }
+
+    suspend fun setAiAutoModelFailover(enabled: Boolean) {
+        context.mScanDataStore.edit { it[Keys.AI_AUTO_MODEL_FAILOVER] = enabled }
+    }
+
+    suspend fun setAiCrossProviderFailover(enabled: Boolean) {
+        context.mScanDataStore.edit { it[Keys.AI_CROSS_PROVIDER_FAILOVER] = enabled }
+    }
+
+    suspend fun setAiFailoverStrategy(strategy: AiFailoverStrategy) {
+        context.mScanDataStore.edit { it[Keys.AI_FAILOVER_STRATEGY] = strategy.id }
+    }
+
+    suspend fun setAiFailoverTimeoutSeconds(seconds: Int) {
+        context.mScanDataStore.edit { it[Keys.AI_FAILOVER_TIMEOUT_SEC] = seconds.coerceIn(8, 60) }
+    }
+
+    suspend fun setAiCustomFailoverOrder(order: List<AiModelOption>) {
+        val csv = order.distinct().joinToString(",") { it.id }
+        context.mScanDataStore.edit { it[Keys.AI_CUSTOM_FAILOVER_ORDER] = csv }
+    }
 }
+

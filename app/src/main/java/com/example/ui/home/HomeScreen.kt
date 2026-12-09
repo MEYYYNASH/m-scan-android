@@ -60,8 +60,11 @@ import com.example.ui.components.GlassSurface
 import com.example.ui.components.MScanIcons
 import com.example.ui.components.StaggeredReveal
 import com.example.ui.components.pressScale
+import com.example.ui.theme.AppLanguage
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMScanColors
 import com.example.ui.theme.MScanRadii
+import com.example.ui.theme.tr
 import java.io.File
 
 private data class DocumentToolItem(
@@ -102,33 +105,81 @@ fun HomeScreen(
     var moveDocTarget by remember { mutableStateOf<DocumentEntity?>(null) }
     var editTagsTarget by remember { mutableStateOf<DocumentEntity?>(null) }
 
-    val documentTools = remember(documents) {
+    val appLanguage = LocalAppLanguage.current
+    val isKhmer = appLanguage == AppLanguage.KHMER
+
+    val documentTools = remember(documents, isKhmer) {
         listOf(
-            DocumentToolItem("Live translate", "Khmer & English", MScanIcons.Translate, "qa_live_translate") {
+            DocumentToolItem(
+                title = if (isKhmer) "បកប្រែផ្ទាល់" else "Live translate",
+                subtitle = if (isKhmer) "ខ្មែរ និង English" else "Khmer & English",
+                icon = MScanIcons.Translate,
+                tag = "qa_live_translate"
+            ) {
                 onOpenAiTool("translate")
             },
-            DocumentToolItem("Analyze files", "PDF, DOCX, XLSX", MScanIcons.UploadFile, "qa_analyze_files") {
+            DocumentToolItem(
+                title = if (isKhmer) "វិភាគឯកសារ" else "Analyze files",
+                subtitle = "PDF, DOCX, XLSX",
+                icon = MScanIcons.UploadFile,
+                tag = "qa_analyze_files"
+            ) {
                 onOpenAiTool("docs")
             },
-            DocumentToolItem("Transcribe", "Voice & audio", MScanIcons.AudioWave, "qa_transcribe") {
+            DocumentToolItem(
+                title = if (isKhmer) "បំប្លែងសំឡេង" else "Transcribe",
+                subtitle = if (isKhmer) "សំឡេងទៅជាអក្សរ" else "Voice & audio",
+                icon = MScanIcons.AudioWave,
+                tag = "qa_transcribe"
+            ) {
                 onOpenAiTool("transcribe")
             },
-            DocumentToolItem("Deep research", "Web report", MScanIcons.Globe, "qa_deep_research") {
+            DocumentToolItem(
+                title = if (isKhmer) "ស្រាវជ្រាវស៊ីជម្រៅ" else "Deep research",
+                subtitle = if (isKhmer) "របាយការណ៍លម្អិត" else "Web report",
+                icon = MScanIcons.Globe,
+                tag = "qa_deep_research"
+            ) {
                 onOpenAiTool("research")
             },
-            DocumentToolItem("OCR text", "Extract words", MScanIcons.OcrText, "qa_ocr") {
+            DocumentToolItem(
+                title = if (isKhmer) "ស្រង់អក្សរ OCR" else "OCR text",
+                subtitle = if (isKhmer) "ស្រង់អត្ថបទពីរូបភាព" else "Extract words",
+                icon = MScanIcons.OcrText,
+                tag = "qa_ocr"
+            ) {
                 onOpenOcr(documents.firstOrNull()?.id)
             },
-            DocumentToolItem("Merge PDF", "Combine files", MScanIcons.Merge, "qa_merge") {
+            DocumentToolItem(
+                title = if (isKhmer) "បញ្ចូល PDF" else "Merge PDF",
+                subtitle = if (isKhmer) "រួមបញ្ចូលឯកសារ" else "Combine files",
+                icon = MScanIcons.Merge,
+                tag = "qa_merge"
+            ) {
                 onOpenPdfStudio("merge")
             },
-            DocumentToolItem("Split PDF", "Extract pages", MScanIcons.Split, "qa_split") {
+            DocumentToolItem(
+                title = if (isKhmer) "បំបែក PDF" else "Split PDF",
+                subtitle = if (isKhmer) "ស្រង់ទំព័រចេញ" else "Extract pages",
+                icon = MScanIcons.Split,
+                tag = "qa_split"
+            ) {
                 onOpenPdfStudio("split")
             },
-            DocumentToolItem("Compress PDF", "Smaller size", MScanIcons.Compress, "qa_compress") {
+            DocumentToolItem(
+                title = if (isKhmer) "បង្រួម PDF" else "Compress PDF",
+                subtitle = if (isKhmer) "កាត់បន្ថយទំហំ" else "Smaller size",
+                icon = MScanIcons.Compress,
+                tag = "qa_compress"
+            ) {
                 onOpenPdfStudio("compress")
             },
-            DocumentToolItem("Create PDF", "Images or text", MScanIcons.Document, "qa_create_pdf") {
+            DocumentToolItem(
+                title = if (isKhmer) "បង្កើត PDF" else "Create PDF",
+                subtitle = if (isKhmer) "ពីរូបភាព ឬអត្ថបទ" else "Images or text",
+                icon = MScanIcons.Document,
+                tag = "qa_create_pdf"
+            ) {
                 onOpenPdfStudio("create")
             }
         )
@@ -162,7 +213,7 @@ fun HomeScreen(
             }
         }
 
-        // 1. Greeting & library storage header + circular glass bell button (NO top dynamic island)
+        // 1. Greeting & library storage header + 1-tap EN/ខ្មែរ pill + circular glass bell button
         item(key = "home_greeting") {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -172,47 +223,96 @@ fun HomeScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Hello, ${prefs.userName}",
+                            text = tr("Hello, ${prefs.userName}", "សួស្តី, ${prefs.userName}"),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onBackground
                         )
-                        val fileCountLabel = if (documents.size == 1) "1 document" else "${documents.size} documents"
+                        val fileCountLabel = if (isKhmer) {
+                            "${documents.size} ឯកសារ"
+                        } else if (documents.size == 1) {
+                            "1 document"
+                        } else {
+                            "${documents.size} documents"
+                        }
                         Text(
-                            text = "$fileCountLabel · ${DocumentStorageManager.formatBytes(storage.appUsedBytes)} in library",
+                            text = tr(
+                                "$fileCountLabel · ${DocumentStorageManager.formatBytes(storage.appUsedBytes)} in library",
+                                "$fileCountLabel · ${DocumentStorageManager.formatBytes(storage.appUsedBytes)} ក្នុងបណ្ណាល័យ"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    GlassSurface(
-                        shape = MScanRadii.PillShape,
-                        strong = false,
-                        shadowElevation = 8.dp,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .pressScale {
-                                viewModel.postStatusMessage(
-                                    if (documents.isEmpty()) "You are all caught up"
-                                    else "${documents.size} ${if (documents.size == 1) "file" else "files"} safely stored on device"
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GlassSurface(
+                            shape = MScanRadii.PillShape,
+                            strong = false,
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .pressScale {
+                                    val nextLang = if (isKhmer) AppLanguage.ENGLISH else AppLanguage.KHMER
+                                    viewModel.setAppLanguage(nextLang)
+                                }
+                                .testTag("home_language_toggle_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = MScanIcons.Globe,
+                                    contentDescription = "Switch language",
+                                    tint = ext.actionAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (isKhmer) "ខ្មែរ" else "EN",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            .testTag("home_notifications_button")
-                    ) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
+                        }
+
+                        GlassSurface(
+                            shape = MScanRadii.PillShape,
+                            strong = false,
+                            shadowElevation = 8.dp,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .pressScale {
+                                    viewModel.postStatusMessage(
+                                        if (documents.isEmpty()) {
+                                            if (isKhmer) "មិនមានការជូនដំណឹងថ្មីទេ" else "You are all caught up"
+                                        } else {
+                                            if (isKhmer) "បានរក្សាទុក ${documents.size} ឯកសារដោយសុវត្ថិភាព"
+                                            else "${documents.size} ${if (documents.size == 1) "file" else "files"} safely stored on device"
+                                        }
+                                    )
+                                }
+                                .testTag("home_notifications_button")
                         ) {
-                            Icon(
-                                imageVector = MScanIcons.Bell,
-                                contentDescription = "Activity status",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(21.dp)
-                            )
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = MScanIcons.Bell,
+                                    contentDescription = "Activity status",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
                         }
                     }
                 }
                 Spacer(Modifier.height(18.dp))
                 Text(
-                    text = "How can I help\nyou today?",
+                    text = tr("How can I help\nyou today?", "តើខ្ញុំអាចជួយអ្វីអ្នក\nនៅថ្ងៃនេះ?"),
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
@@ -245,7 +345,10 @@ fun HomeScreen(
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "Search files, OCR text, folders",
+                        text = tr(
+                            "Search files, OCR text, folders",
+                            "ស្វែងរកឯកសារ អត្ថបទ OCR ឬថតឯកសារ"
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -301,12 +404,15 @@ fun HomeScreen(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Ask AI",
+                            text = tr("Ask AI", "សួរ AI (Ask AI)"),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Docs, Live Translate, Transcribe & Research",
+                            text = tr(
+                                "Docs, Live Translate, Transcribe & Research",
+                                "វិភាគឯកសារ បកប្រែផ្ទាល់ បំប្លែងសំឡេង និងស្រាវជ្រាវ"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -322,8 +428,8 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 GlassActionTile(
-                    title = "Edit",
-                    subtitle = "Sign, rotate, split",
+                    title = tr("Edit", "កែសម្រួល PDF"),
+                    subtitle = tr("Sign, rotate, split", "ចុះហត្ថលេខា បង្វិល បំបែក"),
                     icon = MScanIcons.Edit,
                     onClick = { onOpenPdfStudio("edit") },
                     modifier = Modifier
@@ -331,8 +437,8 @@ fun HomeScreen(
                         .testTag("home_edit_card")
                 )
                 GlassActionTile(
-                    title = "Convert",
-                    subtitle = "Images, PDF, OCR",
+                    title = tr("Convert", "បំប្លែងឯកសារ"),
+                    subtitle = tr("Images, PDF, OCR", "រូបភាព, PDF, OCR"),
                     icon = MScanIcons.Convert,
                     onClick = { onOpenPdfStudio("convert") },
                     modifier = Modifier
@@ -372,13 +478,16 @@ fun HomeScreen(
                         )
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            text = "Your library is empty",
+                            text = tr("Your library is empty", "បណ្ណាល័យរបស់អ្នកនៅទទេ"),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Scan a page or import a PDF to get started.",
+                            text = tr(
+                                "Scan a page or import a PDF to get started.",
+                                "ស្កេនទំព័រ ឬបញ្ចូលឯកសារ PDF ដើម្បីចាប់ផ្ដើម។"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -393,7 +502,7 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Recent files",
+                        text = tr("Recent files", "ឯកសារថ្មីៗ"),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -402,7 +511,7 @@ fun HomeScreen(
                         modifier = Modifier.height(48.dp)
                     ) {
                         Text(
-                            text = "See all",
+                            text = tr("See all", "មើលទាំងអស់"),
                             style = MaterialTheme.typography.labelLarge,
                             color = ext.actionAccent
                         )
@@ -439,7 +548,7 @@ fun HomeScreen(
         item(key = "home_tools") {
             Column {
                 Text(
-                    text = "Document tools",
+                    text = tr("Document tools", "ឧបករណ៍គ្រប់គ្រងឯកសារ"),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )

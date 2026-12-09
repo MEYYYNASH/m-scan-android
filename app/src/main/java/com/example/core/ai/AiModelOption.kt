@@ -224,5 +224,159 @@ enum class AiModelOption(
                 else -> GEMINI_3_8_FLASH
             }
         }
+
+        /**
+         * Builds the ordered list of fallback [AiModelOption]s according to the user's
+         * selected [strategy], custom priority CSV, and whether cross-provider failover is enabled.
+         */
+        fun buildFailoverOptionChain(
+            primary: AiModelOption,
+            strategy: AiFailoverStrategy,
+            customPriorityCsv: String,
+            configuredProviders: Set<AiProvider>,
+            autoModelFailover: Boolean,
+            crossProviderFailover: Boolean
+        ): List<AiModelOption> {
+            if (!autoModelFailover) return listOf(primary)
+
+            val allowedProviders = when {
+                configuredProviders.isEmpty() -> setOf(primary.provider)
+                crossProviderFailover -> configuredProviders
+                else -> setOf(primary.provider)
+            }
+            val pool = entries.filter { it.provider in allowedProviders }
+
+            val orderedAlternatives = when (strategy) {
+                AiFailoverStrategy.FASTEST_FIRST -> pool.sortedWith(
+                    compareBy<AiModelOption> {
+                        if (it.provider == primary.provider) 0 else 1
+                    }.thenBy {
+                        when (it.tierTag) {
+                            "FAST" -> 0
+                            "SMART" -> 1
+                            else -> 2
+                        }
+                    }
+                )
+                AiFailoverStrategy.SMARTEST_FIRST -> pool.sortedWith(
+                    compareBy<AiModelOption> {
+                        if (it.provider == primary.provider) 0 else 1
+                    }.thenBy {
+                        when (it.tierTag) {
+                            "PRO" -> 0
+                            "SMART" -> 1
+                            else -> 2
+                        }
+                    }
+                )
+                AiFailoverStrategy.CUSTOM_PRIORITY -> {
+                    val customOrder = parseCustomOrder(customPriorityCsv)
+                    val rankMap = customOrder.withIndex().associate { (idx, opt) -> opt to idx }
+                    pool.sortedWith(
+                        compareBy<AiModelOption> { rankMap[it] ?: Int.MAX_VALUE }
+                            .thenBy { if (it.provider == primary.provider) 0 else 1 }
+                    )
+                }
+            }
+
+            return buildList {
+                add(primary)
+                orderedAlternatives.forEach { candidate ->
+                    if (candidate != primary) add(candidate)
+                }
+            }
+        }
+
+        /**
+         * Orders the REST candidate model IDs for a single provider according to [strategy]
+         * and [customPriorityCsv].
+         */
+        fun buildRestCandidatesForStrategy(
+            primary: AiModelOption,
+            strategy: AiFailoverStrategy,
+            customPriorityCsv: String,
+            autoModelFailover: Boolean
+        ): List<String> {
+            if (!autoModelFailover) {
+                return listOf(primary.restCandidates.firstOrNull() ?: primary.id)
+            }
+            val sameProviderOptions = buildFailoverOptionChain(
+                primary = primary,
+                strategy = strategy,
+                customPriorityCsv = customPriorityCsv,
+                configuredProviders = setOf(primary.provider),
+                autoModelFailover = true,
+                crossProviderFailover = false
+            )
+            return buildList {
+                sameProviderOptions.forEach { opt ->
+                    opt.restCandidates.forEach { candidateId ->
+                        if (candidateId !in this) add(candidateId)
+                    }
+                }
+            }
+        }
+
+        fun parseCustomOrder(csv: String?): List<AiModelOption> {
+            val parsed = csv.orEmpty()
+                .split(",")
+                .mapNotNull { token ->
+                    val clean = token.trim()
+                    if (clean.isEmpty()) null
+                    else entries.firstOrNull {
+                        it.id.equals(clean, ignoreCase = true) ||
+                            it.name.equals(clean, ignoreCase = true)
+                    }
+                }
+                .distinct()
+            val missing = entries.filterNot { it in parsed }
+            return parsed + missing
+        }
+
+        fun defaultCustomOrderCsv(): String =
+            entries.joinToString(",") { it.id }
     }
 }
+
+/**
+ * User-configurable failover strategy when an AI model hits rate limits (HTTP 429),
+ * quota exhaustion, or timeout.
+ */
+enum class AiFailoverStrategy(
+    val id: String,
+    val titleEn: String,
+    val titleKm: String,
+    val subtitleEn: String,
+    val subtitleKm: String
+) {
+    FASTEST_FIRST(
+        id = "FASTEST_FIRST",
+        titleEn = "Fastest first",
+        titleKm = "ម៉ូដែលលឿនមុនគេ",
+        subtitleEn = "Prioritize FAST / Lite models immediately when rate limits or timeouts occur",
+        subtitleKm = "ប្ដូរទៅម៉ូដែលលឿន (FAST / Lite) ភ្លាមៗពេលអស់ Quota ឬអស់ម៉ោង"
+    ),
+    SMARTEST_FIRST(
+        id = "SMARTEST_FIRST",
+        titleEn = "Smartest first",
+        titleKm = "ម៉ូដែលឆ្លាតមុនគេ",
+        subtitleEn = "Prioritize PRO / SMART reasoning models before falling back to Lite",
+        subtitleKm = "ប្ដូរទៅម៉ូដែលឆ្លាត (PRO / SMART) មុននឹងចុះទៅម៉ូដែល Lite"
+    ),
+    CUSTOM_PRIORITY(
+        id = "CUSTOM_PRIORITY",
+        titleEn = "Custom priority",
+        titleKm = "តាមលំដាប់កំណត់ផ្ទាល់",
+        subtitleEn = "Follow your custom ordered model failover chain below",
+        subtitleKm = "ប្ដូរម៉ូដែលតាមលំដាប់អាទិភាពដែលអ្នកបានរៀបចំខាងក្រោម"
+    );
+
+    companion object {
+        fun fromId(value: String?): AiFailoverStrategy =
+            entries.firstOrNull {
+                it.id.equals(value, ignoreCase = true) ||
+                    it.name.equals(value, ignoreCase = true)
+            } ?: FASTEST_FIRST
+    }
+}
+

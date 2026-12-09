@@ -42,6 +42,8 @@ class ExternalProvidersAiClient(
         systemPrompt: String,
         userPrompt: String,
         maxTokens: Int = 2048,
+        candidateModels: List<String> = modelOption.restCandidates,
+        timeoutSeconds: Int = 20,
         onStatusUpdate: (String) -> Unit = {},
         onModelResolved: (String) -> Unit = {},
         onChunk: (String) -> Unit
@@ -50,7 +52,9 @@ class ExternalProvidersAiClient(
             throw IllegalStateException("Add your ChatGPT (OpenAI) API key in Settings to use ${modelOption.displayName}.")
         }
         val prioritizedKeys = AiModelHealthTracker.prioritizeHealthyKeys(keys, { it.id })
-        val prioritizedModels = AiModelHealthTracker.prioritizeHealthy(modelOption.restCandidates)
+        val prioritizedModels = AiModelHealthTracker.prioritizeHealthy(
+            candidateModels.ifEmpty { modelOption.restCandidates }
+        )
         var lastError = "Unable to reach ChatGPT API right now."
 
         for ((keyIdx, keyEntry) in prioritizedKeys.withIndex()) {
@@ -62,7 +66,17 @@ class ExternalProvidersAiClient(
                 if (modelIdx > 0 && !rotateKey) {
                     onStatusUpdate("Switching to ${AiModelHealthTracker.formatModelDisplayName(modelId)}…")
                 }
-                when (val attempt = executeOpenAiStream(keyEntry.token, modelId, systemPrompt, userPrompt, maxTokens, onChunk)) {
+                when (
+                    val attempt = executeOpenAiStream(
+                        apiKey = keyEntry.token,
+                        modelId = modelId,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        maxTokens = maxTokens,
+                        timeoutSeconds = timeoutSeconds,
+                        onChunk = onChunk
+                    )
+                ) {
                     is StreamAttempt.Success -> {
                         AiModelHealthTracker.recordKeySuccess(keyEntry.id)
                         AiModelHealthTracker.recordSuccess(modelId)
@@ -110,6 +124,8 @@ class ExternalProvidersAiClient(
         systemPrompt: String,
         userPrompt: String,
         maxTokens: Int = 2048,
+        candidateModels: List<String> = modelOption.restCandidates,
+        timeoutSeconds: Int = 20,
         onStatusUpdate: (String) -> Unit = {},
         onModelResolved: (String) -> Unit = {},
         onChunk: (String) -> Unit
@@ -118,7 +134,9 @@ class ExternalProvidersAiClient(
             throw IllegalStateException("Add your Claude (Anthropic) API key in Settings to use ${modelOption.displayName}.")
         }
         val prioritizedKeys = AiModelHealthTracker.prioritizeHealthyKeys(keys, { it.id })
-        val prioritizedModels = AiModelHealthTracker.prioritizeHealthy(modelOption.restCandidates)
+        val prioritizedModels = AiModelHealthTracker.prioritizeHealthy(
+            candidateModels.ifEmpty { modelOption.restCandidates }
+        )
         var lastError = "Unable to reach Claude API right now."
 
         for ((keyIdx, keyEntry) in prioritizedKeys.withIndex()) {
@@ -130,7 +148,17 @@ class ExternalProvidersAiClient(
                 if (modelIdx > 0 && !rotateKey) {
                     onStatusUpdate("Switching to ${AiModelHealthTracker.formatModelDisplayName(modelId)}…")
                 }
-                when (val attempt = executeClaudeStream(keyEntry.token, modelId, systemPrompt, userPrompt, maxTokens, onChunk)) {
+                when (
+                    val attempt = executeClaudeStream(
+                        apiKey = keyEntry.token,
+                        modelId = modelId,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        maxTokens = maxTokens,
+                        timeoutSeconds = timeoutSeconds,
+                        onChunk = onChunk
+                    )
+                ) {
                     is StreamAttempt.Success -> {
                         AiModelHealthTracker.recordKeySuccess(keyEntry.id)
                         AiModelHealthTracker.recordSuccess(modelId)
@@ -175,6 +203,7 @@ class ExternalProvidersAiClient(
         systemPrompt: String,
         userPrompt: String,
         maxTokens: Int,
+        timeoutSeconds: Int,
         onChunk: (String) -> Unit
     ): StreamAttempt {
         val bodyJson = JSONObject().apply {
@@ -206,8 +235,12 @@ class ExternalProvidersAiClient(
             .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
+        val callClient = client.newBuilder()
+            .readTimeout(timeoutSeconds.coerceIn(8, 60).toLong(), java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+
         return try {
-            client.newCall(request).execute().use { response ->
+            callClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     return@use classifyProviderHttpError(
                         providerName = "ChatGPT",
@@ -258,6 +291,7 @@ class ExternalProvidersAiClient(
         systemPrompt: String,
         userPrompt: String,
         maxTokens: Int,
+        timeoutSeconds: Int,
         onChunk: (String) -> Unit
     ): StreamAttempt {
         val bodyJson = JSONObject().apply {
@@ -286,8 +320,12 @@ class ExternalProvidersAiClient(
             .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
+        val callClient = client.newBuilder()
+            .readTimeout(timeoutSeconds.coerceIn(8, 60).toLong(), java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+
         return try {
-            client.newCall(request).execute().use { response ->
+            callClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     return@use classifyProviderHttpError(
                         providerName = "Claude",

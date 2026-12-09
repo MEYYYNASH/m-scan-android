@@ -167,6 +167,9 @@ class GeminiUserKeyAiRepository(
         question: String,
         modelOption: AiModelOption = AiModelOption.GEMINI_3_8_FLASH,
         deepThinking: Boolean = false,
+        candidateModels: List<String> = modelOption.restCandidates,
+        autoModelFailover: Boolean = true,
+        timeoutSeconds: Int = 20,
         onStatusUpdate: (String) -> Unit = {},
         onModelResolved: (String) -> Unit = {},
         onChunk: (String) -> Unit
@@ -198,6 +201,12 @@ class GeminiUserKeyAiRepository(
             appendLine("User question: $question")
         }
 
+        val resolvedCandidates = if (autoModelFailover) {
+            candidateModels.ifEmpty { modelOption.restCandidates }
+        } else {
+            listOf(candidateModels.firstOrNull() ?: modelOption.restCandidates.firstOrNull() ?: modelOption.id)
+        }
+
         return when (modelOption.provider) {
             AiProvider.OPENAI -> externalProviders.streamOpenAi(
                 keys = keyStore.getKeysFor(AiProvider.OPENAI),
@@ -205,6 +214,8 @@ class GeminiUserKeyAiRepository(
                 systemPrompt = systemInstruction,
                 userPrompt = userContext,
                 maxTokens = 2048,
+                candidateModels = resolvedCandidates,
+                timeoutSeconds = timeoutSeconds,
                 onStatusUpdate = onStatusUpdate,
                 onModelResolved = onModelResolved,
                 onChunk = onChunk
@@ -215,13 +226,17 @@ class GeminiUserKeyAiRepository(
                 systemPrompt = systemInstruction,
                 userPrompt = userContext,
                 maxTokens = 2048,
+                candidateModels = resolvedCandidates,
+                timeoutSeconds = timeoutSeconds,
                 onStatusUpdate = onStatusUpdate,
                 onModelResolved = onModelResolved,
                 onChunk = onChunk
             )
             AiProvider.GEMINI -> callGeminiWithKeyRotation(
                 payloadStr = buildTextPayload("$systemInstruction\n$userContext", maxOutputTokens = 2048),
-                preferredCandidates = modelOption.restCandidates,
+                preferredCandidates = resolvedCandidates,
+                allowFallbackDiscovery = autoModelFailover,
+                timeoutSeconds = timeoutSeconds,
                 onStatusUpdate = onStatusUpdate,
                 onModelResolved = onModelResolved,
                 onChunk = onChunk
@@ -303,6 +318,9 @@ class GeminiUserKeyAiRepository(
         question: String,
         modelOption: AiModelOption = AiModelOption.GEMINI_3_8_FLASH,
         deepThinking: Boolean = false,
+        candidateModels: List<String> = modelOption.restCandidates,
+        autoModelFailover: Boolean = true,
+        timeoutSeconds: Int = 20,
         onStatusUpdate: (String) -> Unit = {},
         onModelResolved: (String) -> Unit = {},
         onChunk: (String) -> Unit
@@ -324,6 +342,11 @@ class GeminiUserKeyAiRepository(
             appendLine()
             appendLine("User question: $question")
         }
+        val resolvedCandidates = if (autoModelFailover) {
+            candidateModels.ifEmpty { modelOption.restCandidates }
+        } else {
+            listOf(candidateModels.firstOrNull() ?: modelOption.restCandidates.firstOrNull() ?: modelOption.id)
+        }
         return when (modelOption.provider) {
             AiProvider.OPENAI -> {
                 val textBody = payload.extractedOfficeText?.takeIf { it.isNotBlank() }
@@ -334,6 +357,8 @@ class GeminiUserKeyAiRepository(
                     systemPrompt = "You are M-Scan's document assistant. Answer concisely in plain text.",
                     userPrompt = "$instruction\n\nExtracted content from ${payload.fileName}:\n${textBody.take(18_000)}",
                     maxTokens = 2048,
+                    candidateModels = resolvedCandidates,
+                    timeoutSeconds = timeoutSeconds,
                     onStatusUpdate = onStatusUpdate,
                     onModelResolved = onModelResolved,
                     onChunk = onChunk
@@ -348,6 +373,8 @@ class GeminiUserKeyAiRepository(
                     systemPrompt = "You are M-Scan's document assistant. Answer concisely in plain text.",
                     userPrompt = "$instruction\n\nExtracted content from ${payload.fileName}:\n${textBody.take(18_000)}",
                     maxTokens = 2048,
+                    candidateModels = resolvedCandidates,
+                    timeoutSeconds = timeoutSeconds,
                     onStatusUpdate = onStatusUpdate,
                     onModelResolved = onModelResolved,
                     onChunk = onChunk
@@ -355,7 +382,9 @@ class GeminiUserKeyAiRepository(
             }
             AiProvider.GEMINI -> callGeminiWithKeyRotation(
                 payloadStr = buildFilePayload(payload, instruction, maxOutputTokens = 2048),
-                preferredCandidates = modelOption.restCandidates,
+                preferredCandidates = resolvedCandidates,
+                allowFallbackDiscovery = autoModelFailover,
+                timeoutSeconds = timeoutSeconds,
                 onStatusUpdate = onStatusUpdate,
                 onModelResolved = onModelResolved,
                 onChunk = onChunk
@@ -656,6 +685,8 @@ class GeminiUserKeyAiRepository(
     private suspend fun callGeminiWithKeyRotation(
         payloadStr: String,
         preferredCandidates: List<String> = emptyList(),
+        allowFallbackDiscovery: Boolean = true,
+        timeoutSeconds: Int = 20,
         onStatusUpdate: (String) -> Unit = {},
         onModelResolved: (String) -> Unit = {},
         onChunk: (String) -> Unit
@@ -676,6 +707,8 @@ class GeminiUserKeyAiRepository(
                     apiKey = keyEntry.token,
                     payloadStr = payloadStr,
                     preferredCandidates = preferredCandidates,
+                    allowFallbackDiscovery = allowFallbackDiscovery,
+                    timeoutSeconds = timeoutSeconds,
                     onStatusUpdate = onStatusUpdate,
                     onModelResolved = { modelId ->
                         onModelResolved("$modelId · Gemini")
@@ -709,6 +742,8 @@ class GeminiUserKeyAiRepository(
         apiKey: String,
         payloadStr: String,
         preferredCandidates: List<String> = emptyList(),
+        allowFallbackDiscovery: Boolean = true,
+        timeoutSeconds: Int = 20,
         onStatusUpdate: (String) -> Unit = {},
         onModelResolved: (String) -> Unit = {},
         onChunk: (String) -> Unit
@@ -723,8 +758,10 @@ class GeminiUserKeyAiRepository(
         val initialPool = AiModelHealthTracker.prioritizeHealthy(
             buildList {
                 addAll(preferredCandidates)
-                cachedModelName?.let { add(it) }
-                addAll(FALLBACK_CANDIDATES)
+                if (allowFallbackDiscovery) {
+                    cachedModelName?.let { add(it) }
+                    addAll(FALLBACK_CANDIDATES)
+                }
             }
         )
         val initialModel = initialPool.firstOrNull() ?: FALLBACK_CANDIDATES.first()
@@ -733,7 +770,7 @@ class GeminiUserKeyAiRepository(
             onStatusUpdate("Auto-switched to ${AiModelHealthTracker.formatModelDisplayName(initialModel)}…")
         }
 
-        val firstAttempt = executeStreamGenerateContent(apiKey, initialModel, payloadStr, onChunk)
+        val firstAttempt = executeStreamGenerateContent(apiKey, initialModel, payloadStr, timeoutSeconds, onChunk)
         attempted += initialModel
         var lastError: String = when (firstAttempt) {
             is AttemptResult.Success -> {
@@ -767,6 +804,10 @@ class GeminiUserKeyAiRepository(
             }
         }
 
+        if (!allowFallbackDiscovery && preferredCandidates.size <= 1) {
+            throw IOException(lastError)
+        }
+
         val switchReasonPrefix = when (firstAttempt) {
             is AttemptResult.QuotaExhausted -> "Quota limit"
             is AttemptResult.TimedOut -> "Timed out"
@@ -777,16 +818,18 @@ class GeminiUserKeyAiRepository(
         val candidates = AiModelHealthTracker.prioritizeHealthy(
             buildList {
                 addAll(preferredCandidates)
-                cachedModelName?.let { add(it) }
-                addAll(discoverAvailableModels(apiKey))
-                addAll(FALLBACK_CANDIDATES)
+                if (allowFallbackDiscovery) {
+                    cachedModelName?.let { add(it) }
+                    addAll(discoverAvailableModels(apiKey))
+                    addAll(FALLBACK_CANDIDATES)
+                }
             }
         ).filterNot { it in attempted }
 
         for (model in candidates) {
             val friendlyNext = AiModelHealthTracker.formatModelDisplayName(model)
             onStatusUpdate("$switchReasonPrefix — switching to $friendlyNext…")
-            when (val attempt = executeStreamGenerateContent(apiKey, model, payloadStr, onChunk)) {
+            when (val attempt = executeStreamGenerateContent(apiKey, model, payloadStr, timeoutSeconds, onChunk)) {
                 is AttemptResult.Success -> {
                     AiModelHealthTracker.recordSuccess(model)
                     if (preferredCandidates.isEmpty()) cachedModelName = model
@@ -832,6 +875,7 @@ class GeminiUserKeyAiRepository(
         apiKey: String,
         modelName: String,
         payloadJson: String,
+        timeoutSeconds: Int = 20,
         onChunk: (String) -> Unit
     ): AttemptResult {
         val cleanModel = modelName.removePrefix("models/")
@@ -843,8 +887,12 @@ class GeminiUserKeyAiRepository(
             .post(payloadJson.toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
+        val callClient = client.newBuilder()
+            .readTimeout(timeoutSeconds.coerceIn(8, 60).toLong(), TimeUnit.SECONDS)
+            .build()
+
         return try {
-            client.newCall(request).execute().use { response ->
+            callClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     val body = response.body?.string().orEmpty()
                     val serverMsg = runCatching {
