@@ -42,13 +42,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.core.ai.AiModelHealthTracker
+import com.example.core.ai.AiProvider
 import com.example.core.datastore.QualityPreset
 import com.example.core.storage.DocumentStorageManager
 import com.example.ui.MScanAppViewModel
@@ -81,7 +86,8 @@ fun ProfileSettingsScreen(
     val totalPages by viewModel.totalPages.collectAsStateWithLifecycle()
     val totalBytes by viewModel.totalStorageBytes.collectAsStateWithLifecycle()
     val hasApiKey by viewModel.hasApiKey.collectAsStateWithLifecycle()
-    val maskedApiKey by viewModel.maskedApiKey.collectAsStateWithLifecycle()
+    val savedApiKeys by viewModel.savedApiKeys.collectAsStateWithLifecycle()
+    val keyCooldowns by AiModelHealthTracker.keyCooldownSnapshot.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val lastError by viewModel.lastError.collectAsStateWithLifecycle()
     val ext = LocalMScanColors.current
@@ -89,6 +95,7 @@ fun ProfileSettingsScreen(
     var showEditNameDialog by remember { mutableStateOf(false) }
     var nameDraft by remember(prefs.userName) { mutableStateOf(prefs.userName) }
 
+    var selectedProvider by remember { mutableStateOf(AiProvider.GEMINI) }
     var apiKeyDraft by remember { mutableStateOf("") }
     var showApiKeyPlain by remember { mutableStateOf(false) }
 
@@ -185,10 +192,22 @@ fun ProfileSettingsScreen(
             }
         }
 
-        // 2. Ask AI API Key Token Box (Encrypted with Android Keystore)
+        // 2. Multi-Provider AI API Keys Vault (Unlimited Backup Key Rotation — Encrypted with Android Keystore)
         item(key = "profile_api_key") {
             StaggeredReveal(index = 1) {
-                GlassSettingsCard(title = "Ask AI API key") {
+                val uriHandler = LocalUriHandler.current
+                val clipboardManager = LocalClipboardManager.current
+                val trimmedDraft = apiKeyDraft.trim()
+                val detectedProvider = remember(trimmedDraft) { AiProvider.detectFromKey(trimmedDraft) }
+                val draftHasSpaces = trimmedDraft.any { it.isWhitespace() }
+                val draftTooShort = trimmedDraft.isNotEmpty() && trimmedDraft.length < 20
+                val draftValid = trimmedDraft.isNotEmpty() && !draftHasSpaces && !draftTooShort
+                val providerCounts = remember(savedApiKeys) {
+                    savedApiKeys.groupingBy { it.provider }.eachCount()
+                }
+                val hasMultiKeyRotation = providerCounts.values.any { it >= 2 }
+
+                GlassSettingsCard(title = "AI API keys & auto-rotation") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -203,7 +222,7 @@ fun ProfileSettingsScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Gemini API token",
+                                text = "API key vault",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -213,7 +232,11 @@ fun ProfileSettingsScreen(
                             color = if (hasApiKey) ext.verifiedGreen.copy(alpha = 0.16f) else ext.selectedTint
                         ) {
                             Text(
-                                text = if (hasApiKey) "Encrypted on device" else "Not configured",
+                                text = when {
+                                    hasMultiKeyRotation -> "Auto-rotation ON"
+                                    hasApiKey -> "${savedApiKeys.size} key saved"
+                                    else -> "Key required for AI"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (hasApiKey) ext.verifiedGreen else ext.onSelectedTint,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -223,34 +246,101 @@ fun ProfileSettingsScreen(
 
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = if (hasApiKey && maskedApiKey != null) {
-                            "Saved key: $maskedApiKey. Used for Deep Research and real-time Live Speech-to-Speech. Docs, Audio Transcription, and Khmer OCR run automatically with no key."
-                        } else {
-                            "Docs, Office files, Audio Transcription, and Khmer OCR work automatically with no key. Add your personal Gemini API key to unlock Deep Research and real-time Live Speech-to-Speech (stored with AES-256 Keystore encryption)."
-                        },
+                        text = "Add unlimited backup keys (Gemini, ChatGPT, or Claude) using one clean input. When Key #1 reaches quota, M-Scan rotates automatically to your next key. Keys stay AES-256 encrypted on your device.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     Spacer(Modifier.height(12.dp))
+                    // Provider selector chips (single input box works for Gemini, ChatGPT, and Claude)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AiProvider.entries.forEach { provider ->
+                            val isSelected = selectedProvider == provider
+                            val count = providerCounts[provider] ?: 0
+                            val chipAccent = providerTagColor(provider, ext.actionAccent)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(MScanRadii.PillShape)
+                                    .background(if (isSelected) chipAccent else ext.glassEdge)
+                                    .border(
+                                        1.dp,
+                                        if (isSelected) Color.Transparent else ext.glassBorder,
+                                        MScanRadii.PillShape
+                                    )
+                                    .pressScale { selectedProvider = provider }
+                                    .testTag("settings_provider_chip_${provider.id}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (count > 0) "${provider.displayName} ($count)" else provider.displayName,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                    ),
+                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    // Single unified API key input box with Paste + visibility toggle
                     OutlinedTextField(
                         value = apiKeyDraft,
-                        onValueChange = { apiKeyDraft = it },
-                        label = { Text("API key token") },
-                        placeholder = { Text("Paste Gemini API key") },
+                        onValueChange = { incoming ->
+                            apiKeyDraft = incoming
+                            AiProvider.detectFromKey(incoming)?.let { detected ->
+                                selectedProvider = detected
+                            }
+                        },
+                        label = { Text("${selectedProvider.displayName} API key") },
+                        placeholder = { Text("Paste ${selectedProvider.keyHint} token") },
                         singleLine = true,
+                        isError = draftHasSpaces || draftTooShort,
+                        supportingText = when {
+                            draftHasSpaces -> ({ Text("API keys cannot contain spaces.") })
+                            draftTooShort -> ({ Text("This key looks too short — copy the full ${selectedProvider.keyHint} token.") })
+                            detectedProvider != null -> ({
+                                Text(
+                                    text = "Auto-detected: ${detectedProvider.displayName}",
+                                    color = ext.verifiedGreen
+                                )
+                            })
+                            else -> null
+                        },
                         shape = MScanRadii.SmallShape,
                         visualTransformation = if (showApiKeyPlain) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
-                            IconButton(
-                                onClick = { showApiKeyPlain = !showApiKeyPlain },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (showApiKeyPlain) MScanIcons.EyeOff else MScanIcons.Eye,
-                                    contentDescription = if (showApiKeyPlain) "Hide API key" else "Show API key",
-                                    modifier = Modifier.size(19.dp)
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = {
+                                        val clip = clipboardManager.getText()?.text?.trim().orEmpty()
+                                        if (clip.isNotEmpty()) {
+                                            apiKeyDraft = clip
+                                            AiProvider.detectFromKey(clip)?.let { detected ->
+                                                selectedProvider = detected
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("settings_paste_api_key_btn")
+                                ) {
+                                    Text("Paste", style = MaterialTheme.typography.labelMedium)
+                                }
+                                IconButton(
+                                    onClick = { showApiKeyPlain = !showApiKeyPlain },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (showApiKeyPlain) MScanIcons.EyeOff else MScanIcons.Eye,
+                                        contentDescription = if (showApiKeyPlain) "Hide API key" else "Show API key",
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
                         },
                         modifier = Modifier
@@ -258,19 +348,20 @@ fun ProfileSettingsScreen(
                             .testTag("settings_api_key_input")
                     )
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Button(
                             onClick = {
-                                if (apiKeyDraft.isNotBlank()) {
-                                    viewModel.saveAiApiKey(apiKeyDraft)
+                                if (draftValid) {
+                                    val targetProvider = detectedProvider ?: selectedProvider
+                                    viewModel.addAiApiKey(targetProvider, trimmedDraft)
                                     apiKeyDraft = ""
                                 }
                             },
-                            enabled = apiKeyDraft.isNotBlank(),
+                            enabled = draftValid,
                             shape = MScanRadii.PillShape,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = ext.actionAccent,
@@ -281,10 +372,19 @@ fun ProfileSettingsScreen(
                                 .height(48.dp)
                                 .testTag("settings_save_api_key_btn")
                         ) {
-                            Text("Save key", style = MaterialTheme.typography.labelLarge)
+                            Icon(
+                                imageVector = MScanIcons.Plus,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Add ${selectedProvider.displayName} key",
+                                style = MaterialTheme.typography.labelLarge
+                            )
                         }
 
-                        if (hasApiKey) {
+                        if (savedApiKeys.isNotEmpty()) {
                             OutlinedButton(
                                 onClick = {
                                     viewModel.clearAiApiKey()
@@ -295,7 +395,182 @@ fun ProfileSettingsScreen(
                                     .height(48.dp)
                                     .testTag("settings_clear_api_key_btn")
                             ) {
-                                Text("Remove", style = MaterialTheme.typography.labelLarge)
+                                Text("Clear all", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
+
+                    // Saved keys list (unlimited keys across Gemini, ChatGPT, Claude with live cooldown badges)
+                    if (savedApiKeys.isNotEmpty()) {
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = "Saved keys (${savedApiKeys.size})",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            savedApiKeys.forEach { entry ->
+                                val isCooling = entry.id in keyCooldowns
+                                val tagColor = providerTagColor(entry.provider, ext.actionAccent)
+                                val sameProviderCount = providerCounts[entry.provider] ?: 1
+                                Surface(
+                                    shape = MScanRadii.SmallShape,
+                                    color = ext.glassEdge,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, ext.glassBorder, MScanRadii.SmallShape)
+                                        .testTag("settings_saved_key_row_${entry.provider.id}_${entry.indexInProvider}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            shape = MScanRadii.PillShape,
+                                            color = tagColor.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = entry.provider.shortTag,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = tagColor,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = entry.label,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                if (isCooling) {
+                                                    Text(
+                                                        text = "Cooldown",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MScanOrange
+                                                    )
+                                                } else if (sameProviderCount >= 2) {
+                                                    Text(
+                                                        text = if (entry.indexInProvider == 1) "Primary" else "Backup",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = ext.verifiedGreen
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = entry.maskedPreview,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.removeAiApiKey(entry.id) },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("settings_remove_key_${entry.provider.id}_${entry.indexInProvider}")
+                                        ) {
+                                            Icon(
+                                                imageVector = MScanIcons.Trash,
+                                                contentDescription = "Remove ${entry.label}",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    // Contextual step-by-step guide + website button for selected provider
+                    Surface(
+                        shape = MScanRadii.SmallShape,
+                        color = ext.selectedTint.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val guideTitle = when (selectedProvider) {
+                                AiProvider.GEMINI -> "How to get a free Gemini API key (3 steps)"
+                                AiProvider.OPENAI -> "How to get a ChatGPT (OpenAI) API key (3 steps)"
+                                AiProvider.CLAUDE -> "How to get a Claude (Anthropic) API key (3 steps)"
+                            }
+                            val step2 = when (selectedProvider) {
+                                AiProvider.GEMINI -> "2. Sign in with Google, tap \"Create API key\", and copy your key (AIza…). Add multiple keys for auto-rotation."
+                                AiProvider.OPENAI -> "2. Sign in to OpenAI Platform, tap \"Create new secret key\", and copy your key (sk-…)."
+                                AiProvider.CLAUDE -> "2. Sign in to Anthropic Console, create an API key, and copy your key (sk-ant-…)."
+                            }
+                            val btnText = when (selectedProvider) {
+                                AiProvider.GEMINI -> "Get Free API Key (Google AI Studio)"
+                                AiProvider.OPENAI -> "Get ChatGPT API Key (OpenAI)"
+                                AiProvider.CLAUDE -> "Get Claude API Key (Anthropic)"
+                            }
+                            val footerNote = when (selectedProvider) {
+                                AiProvider.GEMINI -> "Tip: Google's free tier has per-minute/daily limits — add 2+ keys above to rotate automatically. Avoid uploading sensitive personal IDs on a free-tier key."
+                                AiProvider.OPENAI -> "Note: OpenAI API requires prepaid API credits (separate from ChatGPT Plus). ChatGPT models appear automatically in Chat AI."
+                                AiProvider.CLAUDE -> "Note: Anthropic API requires prepaid API credits (separate from Claude Pro). Claude models appear automatically in Chat AI."
+                            }
+                            Text(
+                                text = guideTitle,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "1. Tap the button below to open ${selectedProvider.displayName}'s official API page.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = step2,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "3. Return to m-scan, tap \"Paste\", then tap \"+ Add ${selectedProvider.displayName} key\".",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = footerNote,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                            )
+
+                            Spacer(Modifier.height(4.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        uriHandler.openUri(selectedProvider.keyUrl)
+                                    }
+                                },
+                                shape = MScanRadii.PillShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("settings_get_free_api_key_btn")
+                            ) {
+                                Icon(
+                                    imageVector = MScanIcons.Globe,
+                                    contentDescription = null,
+                                    tint = ext.actionAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = btnText,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = ext.actionAccent
+                                )
                             }
                         }
                     }
@@ -930,3 +1205,10 @@ private fun GlassSettingToggleRow(
         )
     }
 }
+
+private fun providerTagColor(provider: AiProvider, fallbackAccent: Color): Color = when (provider) {
+    AiProvider.GEMINI -> fallbackAccent
+    AiProvider.OPENAI -> Color(0xFF10A37F)
+    AiProvider.CLAUDE -> Color(0xFFD97706)
+}
+

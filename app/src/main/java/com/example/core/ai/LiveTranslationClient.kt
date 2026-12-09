@@ -96,7 +96,6 @@ data class LiveTranslationUiState(
  */
 class LiveTranslationClient(
     context: Context,
-    private val firebaseAiRepo: FirebaseAiLogicRepository,
     private val userKeyAiRepo: GeminiUserKeyAiRepository
 ) {
     private val appContext = context.applicationContext
@@ -199,7 +198,15 @@ class LiveTranslationClient(
             return
         }
 
-        startContinuousVadSession(scope, apiKey?.trim()?.takeIf { it.isNotEmpty() })
+        val cleanKey = apiKey?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanKey == null) {
+            _state.value = current.copy(
+                status = LiveConnectionStatus.ERROR,
+                error = "Add your free Gemini API key in Settings to use Live Voice Captions."
+            )
+            return
+        }
+        startContinuousVadSession(scope)
     }
 
     /**
@@ -207,7 +214,7 @@ class LiveTranslationClient(
      * Streams speech phrases immediately with low-latency partial tokens and barge-in support.
      */
     @SuppressLint("MissingPermission")
-    private fun startContinuousVadSession(scope: CoroutineScope, apiKey: String?) {
+    private fun startContinuousVadSession(scope: CoroutineScope) {
         stopSession()
         val initial = _state.value
         streamingActive = true
@@ -257,25 +264,14 @@ class LiveTranslationClient(
                         }
                     }
 
-                    val res = if (!apiKey.isNullOrBlank()) {
-                        userKeyAiRepo.processLiveAudioSegmentStreaming(
-                            wavBytes = wavBytes,
-                            sourceLanguageName = "${src.label} (${src.nativeLabel})",
-                            targetLanguageName = "${dst.label} (${dst.nativeLabel})",
-                            mode = sMode,
-                            recentTurns = historyPairs,
-                            onPartial = onPartial
-                        )
-                    } else {
-                        firebaseAiRepo.processLiveAudioSegment(
-                            wavBytes = wavBytes,
-                            sourceLanguageName = "${src.label} (${src.nativeLabel})",
-                            targetLanguageName = "${dst.label} (${dst.nativeLabel})",
-                            mode = sMode,
-                            recentTurns = historyPairs,
-                            onPartial = onPartial
-                        )
-                    }
+                    val res = userKeyAiRepo.processLiveAudioSegmentStreaming(
+                        wavBytes = wavBytes,
+                        sourceLanguageName = "${src.label} (${src.nativeLabel})",
+                        targetLanguageName = "${dst.label} (${dst.nativeLabel})",
+                        mode = sMode,
+                        recentTurns = historyPairs,
+                        onPartial = onPartial
+                    )
 
                     if (res.hasSpeech && (res.sourceTranscript.isNotBlank() || res.outputText.isNotBlank())) {
                         val turn = LiveTranslationTurn(

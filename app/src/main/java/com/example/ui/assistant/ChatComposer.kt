@@ -750,6 +750,14 @@ private fun AnimatedModelPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        val providerDotColor = aiProviderBrandColor(selectedModel.provider, colors.teal)
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(providerDotColor)
+        )
+
         // Animated sliding swap whenever the model name changes
         AnimatedContent(
             targetState = selectedModel.displayName,

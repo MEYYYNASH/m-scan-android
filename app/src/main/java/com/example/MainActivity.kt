@@ -14,7 +14,6 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.core.ai.configureAppCheck
 import com.example.core.scanner.processor.OpenCvRuntime
 import com.example.ui.MScanAppViewModel
 import com.example.ui.navigation.MScanRootApp
@@ -26,7 +25,6 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
         requestHighRefreshRate()
         // Warm up OpenCV native library off the main thread so cold-start frame pacing stays crisp
         lifecycleScope.launch(Dispatchers.Default) {

@@ -11,6 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -23,13 +24,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.ai.AiModelOption
+import com.example.core.ai.AiProvider
 import com.example.ui.theme.AiHubType
 import com.example.ui.theme.LocalAiHubColors
 import com.example.ui.theme.LocalReducedMotion
@@ -60,17 +66,28 @@ import dev.chrisbanes.haze.hazeEffect
 import kotlinx.coroutines.delay
 
 /**
- * Floating frosted-glass Model Popover (replaces bottom-sheet list with a sleek, spring-animated
- * floating glass card anchored directly above the Model pill):
- * - Scales & blooms from TransformOrigin(0f, 1f) with spring physics
- * - Staggered 45ms row rises with tactile press scale (0.96)
- * - Compact speed/tier pill badge per model + smooth drawing checkmark path
+ * Distinct semantic brand colors for multi-provider tags in the Chat model picker and pill.
+ */
+fun aiProviderBrandColor(provider: AiProvider, fallbackAccent: Color): Color = when (provider) {
+    AiProvider.GEMINI -> fallbackAccent
+    AiProvider.OPENAI -> Color(0xFF10A37F)
+    AiProvider.CLAUDE -> Color(0xFFD97706)
+}
+
+/**
+ * Floating frosted-glass Multi-Provider Model Popover:
+ * - When ONLY 1 provider has keys (e.g., ChatGPT only or Claude only), displays ONLY that
+ *   provider's models cleanly without clutter.
+ * - When 2+ providers have keys (e.g., Gemini + ChatGPT + Claude), shows instant filter chips
+ *   (All | Gemini | GPT | Claude) and displays every model with a colored provider tag badge.
  */
 @Composable
 fun ModelMenu(
     expanded: Boolean,
     selectedModel: AiModelOption,
     onSelectModel: (AiModelOption) -> Unit,
+    configuredProviders: Set<AiProvider> = emptySet(),
+    keyCountByProvider: Map<AiProvider, Int> = emptyMap(),
     coolingDownIds: Set<String> = emptySet(),
     hazeState: HazeState? = null,
     modifier: Modifier = Modifier
@@ -78,6 +95,21 @@ fun ModelMenu(
     val colors = LocalAiHubColors.current
     val reducedMotion = LocalReducedMotion.current
     val supportsBackdropBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hazeState != null
+
+    val effectiveProviders = remember(configuredProviders) {
+        if (configuredProviders.isEmpty()) setOf(AiProvider.GEMINI) else configuredProviders
+    }
+    val showMultiProviderFilter = effectiveProviders.size >= 2
+    // null = "All" configured providers; non-null = filter to one specific provider
+    var activeFilter by remember(effectiveProviders) { mutableStateOf<AiProvider?>(null) }
+    val visibleModels = remember(effectiveProviders, activeFilter) {
+        val base = AiModelOption.forProviders(effectiveProviders)
+        if (activeFilter != null && activeFilter in effectiveProviders) {
+            base.filter { it.provider == activeFilter }
+        } else {
+            base
+        }
+    }
 
     val scale by animateFloatAsState(
         targetValue = if (expanded) 1f else 0.78f,
@@ -124,9 +156,20 @@ fun ModelMenu(
             .background(colors.composerMenuBg)
     }
 
+    val headerText = remember(effectiveProviders, activeFilter, keyCountByProvider) {
+        val singleProvider = activeFilter ?: effectiveProviders.singleOrNull()
+        if (singleProvider != null) {
+            val kCount = keyCountByProvider[singleProvider] ?: 0
+            val rotateSuffix = if (kCount >= 2) " · $kCount KEYS AUTO-ROTATE" else ""
+            "${singleProvider.displayName.uppercase()} MODELS$rotateSuffix"
+        } else {
+            "ALL AI MODELS (${visibleModels.size})"
+        }
+    }
+
     Box(
         modifier = modifier
-            .width(284.dp)
+            .width(304.dp)
             .graphicsLayer {
                 transformOrigin = TransformOrigin(0.08f, 1f)
                 scaleX = scale
@@ -147,25 +190,96 @@ fun ModelMenu(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = "GEMINI MODEL",
+                text = headerText,
                 style = AiHubType.badge.copy(
                     fontSize = 10.5.sp,
                     letterSpacing = 0.8.sp
                 ),
                 color = colors.sub,
-                modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 4.dp)
+                modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 2.dp)
             )
-            AiModelOption.entries.forEachIndexed { index, option ->
-                ModelMenuRow(
-                    option = option,
-                    index = index,
-                    menuOpen = expanded,
-                    isSelected = option == selectedModel,
-                    isCoolingDown = option.id.lowercase() in coolingDownIds,
-                    onClick = { onSelectModel(option) }
-                )
+
+            if (showMultiProviderFilter) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ProviderFilterChip(
+                        label = "All",
+                        selected = activeFilter == null,
+                        accent = colors.teal,
+                        testTag = "ai_model_filter_all",
+                        onClick = { activeFilter = null }
+                    )
+                    AiProvider.entries
+                        .filter { it in effectiveProviders }
+                        .forEach { provider ->
+                            val kCount = keyCountByProvider[provider] ?: 0
+                            val chipLabel = if (kCount >= 2) "${provider.shortTag} ($kCount)" else provider.shortTag
+                            ProviderFilterChip(
+                                label = chipLabel,
+                                selected = activeFilter == provider,
+                                accent = aiProviderBrandColor(provider, colors.teal),
+                                testTag = "ai_model_filter_${provider.id}",
+                                onClick = { activeFilter = provider }
+                            )
+                        }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                visibleModels.forEachIndexed { index, option ->
+                    ModelMenuRow(
+                        option = option,
+                        index = index,
+                        menuOpen = expanded,
+                        isSelected = option == selectedModel,
+                        showProviderTag = showMultiProviderFilter || option.provider != AiProvider.GEMINI,
+                        isCoolingDown = option.id.lowercase() in coolingDownIds,
+                        onClick = { onSelectModel(option) }
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun ProviderFilterChip(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val colors = LocalAiHubColors.current
+    Box(
+        modifier = Modifier
+            .heightIn(min = 32.dp)
+            .clip(CircleShape)
+            .background(if (selected) accent else accent.copy(alpha = 0.12f))
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 6.dp)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = AiHubType.badge.copy(
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+            ),
+            color = if (selected) Color.White else if (colors.isDark) colors.composerText else accent
+        )
     }
 }
 
@@ -175,6 +289,7 @@ private fun ModelMenuRow(
     index: Int,
     menuOpen: Boolean,
     isSelected: Boolean,
+    showProviderTag: Boolean,
     isCoolingDown: Boolean,
     onClick: () -> Unit
 ) {
@@ -182,6 +297,7 @@ private fun ModelMenuRow(
     val reducedMotion = LocalReducedMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val providerColor = aiProviderBrandColor(option.provider, colors.teal)
 
     val pressScale by animateFloatAsState(
         targetValue = if (pressed) 0.96f else 1f,
@@ -205,8 +321,8 @@ private fun ModelMenuRow(
         } else if (menuOpen) {
             rowAlpha.snapTo(0f)
             rowTranslation.snapTo(rowOffsetPx)
-            delay(45L + index * 45L)
-            rowAlpha.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
+            delay(35L + (index.coerceAtMost(6) * 35L))
+            rowAlpha.animateTo(1f, tween(200, easing = FastOutSlowInEasing))
             rowTranslation.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 420f))
         } else {
             rowAlpha.snapTo(0f)
@@ -220,17 +336,11 @@ private fun ModelMenuRow(
             checkProgress.snapTo(if (isSelected) 1f else 0f)
         } else if (isSelected && menuOpen) {
             checkProgress.snapTo(0f)
-            delay(60L + index * 35L)
-            checkProgress.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
+            delay(50L + (index.coerceAtMost(6) * 28L))
+            checkProgress.animateTo(1f, tween(320, easing = FastOutSlowInEasing))
         } else if (!isSelected) {
             checkProgress.animateTo(0f, tween(130))
         }
-    }
-
-    val tierTag = when (option) {
-        AiModelOption.GEMINI_3_5_FLASH_LITE -> "FAST"
-        AiModelOption.GEMINI_3_8_FLASH -> "SMART"
-        AiModelOption.GEMINI_4_HYDROGEN -> "PRO"
     }
 
     Row(
@@ -247,7 +357,7 @@ private fun ModelMenuRow(
             .background(rowBg)
             .border(
                 width = 1.dp,
-                color = if (isSelected) colors.teal.copy(alpha = 0.40f) else Color.Transparent,
+                color = if (isSelected) providerColor.copy(alpha = 0.42f) else Color.Transparent,
                 shape = RoundedCornerShape(16.dp)
             )
             .semantics { selected = isSelected }
@@ -264,23 +374,37 @@ private fun ModelMenuRow(
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
                     text = option.displayName,
                     style = AiHubType.menuTitle,
                     color = colors.composerText
                 )
+                if (showProviderTag) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(providerColor.copy(alpha = if (isSelected) 1f else 0.16f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = option.provider.shortTag,
+                            style = AiHubType.badge.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                            color = if (isSelected) Color.White else providerColor
+                        )
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(if (isSelected) colors.teal else colors.tealT)
-                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                        .background(if (isSelected && !showProviderTag) colors.teal else colors.tealT)
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
                 ) {
                     Text(
-                        text = tierTag,
-                        style = AiHubType.badge.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                        color = if (isSelected) Color.White else colors.tealD
+                        text = option.tierTag,
+                        style = AiHubType.badge.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                        color = if (isSelected && !showProviderTag) Color.White else colors.tealD
                     )
                 }
             }
@@ -293,7 +417,7 @@ private fun ModelMenuRow(
         Spacer(Modifier.width(10.dp))
         DrawingCheckmark(
             progress = checkProgress.value,
-            color = colors.composerMenuCheck,
+            color = providerColor,
             modifier = Modifier.size(20.dp)
         )
     }

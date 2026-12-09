@@ -74,6 +74,8 @@ class GeminiUserKeyAiRepository(
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
+    private val externalProviders = ExternalProvidersAiClient(client)
+
     @Volatile
     private var cachedModelName: String? = null
 
@@ -81,7 +83,7 @@ class GeminiUserKeyAiRepository(
     private var cachedKeyHash: Int = 0
 
     override val isLiveAiEnabled: Boolean
-        get() = keyStore.hasApiKey()
+        get() = keyStore.hasAnyApiKey()
 
     override suspend fun analyzeDocument(
         documentName: String,
@@ -94,9 +96,8 @@ class GeminiUserKeyAiRepository(
         onProgress: (Float, String) -> Unit
     ): DocumentAiSummary {
         onProgress(0.14f, "Preparing document text...")
-        val apiKey = keyStore.getApiKey()
         val cleanText = extractedText.trim()
-        if (apiKey.isNullOrBlank() || cleanText.isEmpty()) {
+        if (!keyStore.hasAnyApiKey() || cleanText.isEmpty()) {
             onProgress(1f, "Ready")
             return fallbackLocal.analyzeDocument(documentName, extractedText)
         }
@@ -116,20 +117,38 @@ class GeminiUserKeyAiRepository(
             appendLine(cleanText.take(14_000))
         }
 
-        onProgress(0.32f, "Sending document to Gemini AI...")
-        val raw = callGeminiStreaming(
-            apiKey = apiKey,
-            payloadStr = buildTextPayload(prompt, maxOutputTokens = 2048),
-            onChunk = { accumulated ->
-                val pct = AiProgressMath.streamProgress(
-                    base = 0.44f,
-                    maxCap = 0.92f,
-                    charsReceived = accumulated.length,
-                    expectedChars = 900
-                )
-                onProgress(pct, "Generating summary & keywords...")
-            }
-        )
+        onProgress(0.32f, "Sending document to AI...")
+        val streamProgress: (String) -> Unit = { accumulated ->
+            val pct = AiProgressMath.streamProgress(
+                base = 0.44f,
+                maxCap = 0.92f,
+                charsReceived = accumulated.length,
+                expectedChars = 900
+            )
+            onProgress(pct, "Generating summary & keywords...")
+        }
+        val raw = when {
+            keyStore.hasKeyFor(AiProvider.GEMINI) -> callGeminiWithKeyRotation(
+                payloadStr = buildTextPayload(prompt, maxOutputTokens = 2048),
+                onChunk = streamProgress
+            )
+            keyStore.hasKeyFor(AiProvider.OPENAI) -> externalProviders.streamOpenAi(
+                keys = keyStore.getKeysFor(AiProvider.OPENAI),
+                modelOption = AiModelOption.GPT_4_1_MINI,
+                systemPrompt = "You are M-Scan's document analyst. Reply with strict valid JSON only.",
+                userPrompt = prompt,
+                maxTokens = 2048,
+                onChunk = streamProgress
+            )
+            else -> externalProviders.streamClaude(
+                keys = keyStore.getKeysFor(AiProvider.CLAUDE),
+                modelOption = AiModelOption.CLAUDE_3_5_HAIKU,
+                systemPrompt = "You are M-Scan's document analyst. Reply with strict valid JSON only.",
+                userPrompt = prompt,
+                maxTokens = 2048,
+                onChunk = streamProgress
+            )
+        }
         onProgress(0.96f, "Structuring insights...")
         return parseSummaryJson(raw, documentName, cleanText)
     }
@@ -152,14 +171,13 @@ class GeminiUserKeyAiRepository(
         onModelResolved: (String) -> Unit = {},
         onChunk: (String) -> Unit
     ): String {
-        val apiKey = keyStore.getApiKey()
-            ?: throw IllegalStateException("Add your Gemini API key token in Settings to enable Ask AI.")
-
-        val contextBlock = buildString {
+        val systemInstruction = buildString {
             appendLine("You are M-Scan's helpful document assistant. Answer concisely in clear plain text (no emojis). Support Khmer and English naturally.")
             if (deepThinking) {
                 appendLine("Deep mode is enabled: verify every detail, date, and figure carefully before answering.")
             }
+        }
+        val userContext = buildString {
             appendLine("Document name: $documentName")
             if (extractedText.isBlank()) {
                 appendLine("Document text: [No OCR text extracted yet. Mention running OCR if specific text is needed.]")
@@ -180,23 +198,45 @@ class GeminiUserKeyAiRepository(
             appendLine("User question: $question")
         }
 
-        return callGeminiStreaming(
-            apiKey = apiKey,
-            payloadStr = buildTextPayload(contextBlock, maxOutputTokens = 2048),
-            preferredCandidates = modelOption.restCandidates,
-            onStatusUpdate = onStatusUpdate,
-            onModelResolved = onModelResolved,
-            onChunk = onChunk
-        )
+        return when (modelOption.provider) {
+            AiProvider.OPENAI -> externalProviders.streamOpenAi(
+                keys = keyStore.getKeysFor(AiProvider.OPENAI),
+                modelOption = modelOption,
+                systemPrompt = systemInstruction,
+                userPrompt = userContext,
+                maxTokens = 2048,
+                onStatusUpdate = onStatusUpdate,
+                onModelResolved = onModelResolved,
+                onChunk = onChunk
+            )
+            AiProvider.CLAUDE -> externalProviders.streamClaude(
+                keys = keyStore.getKeysFor(AiProvider.CLAUDE),
+                modelOption = modelOption,
+                systemPrompt = systemInstruction,
+                userPrompt = userContext,
+                maxTokens = 2048,
+                onStatusUpdate = onStatusUpdate,
+                onModelResolved = onModelResolved,
+                onChunk = onChunk
+            )
+            AiProvider.GEMINI -> callGeminiWithKeyRotation(
+                payloadStr = buildTextPayload("$systemInstruction\n$userContext", maxOutputTokens = 2048),
+                preferredCandidates = modelOption.restCandidates,
+                onStatusUpdate = onStatusUpdate,
+                onModelResolved = onModelResolved,
+                onChunk = onChunk
+            )
+        }
     }
 
     suspend fun analyzeUploadedFile(
         payload: UploadedDocumentPayload,
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): UploadedFileAnalysis {
-        val apiKey = keyStore.getApiKey()
-            ?: throw IllegalStateException("Add your Gemini API key in Settings.")
-        onProgress(0.42f, "Sending ${payload.fileName} to Gemini AI...")
+        if (!keyStore.hasAnyApiKey()) {
+            throw IllegalStateException("Add an API key in Settings (Gemini, ChatGPT, or Claude).")
+        }
+        onProgress(0.42f, "Sending ${payload.fileName} to AI...")
 
         val instruction = buildString {
             appendLine("Analyze the uploaded file \"${payload.fileName}\" thoroughly and reply with STRICT JSON only (no markdown fences).")
@@ -210,20 +250,40 @@ class GeminiUserKeyAiRepository(
             appendLine("Preserve Khmer or English terms accurately without emojis.")
         }
 
-        val requestPayload = buildFilePayload(payload, instruction, maxOutputTokens = 3072)
-        val raw = callGeminiStreaming(
-            apiKey = apiKey,
-            payloadStr = requestPayload,
-            onChunk = { accumulated ->
-                val pct = AiProgressMath.streamProgress(
-                    base = 0.50f,
-                    maxCap = 0.92f,
-                    charsReceived = accumulated.length,
-                    expectedChars = 1200
+        val streamProgress: (String) -> Unit = { accumulated ->
+            val pct = AiProgressMath.streamProgress(
+                base = 0.50f,
+                maxCap = 0.92f,
+                charsReceived = accumulated.length,
+                expectedChars = 1200
+            )
+            onProgress(pct, "Analyzing takeaways & key figures...")
+        }
+        val raw = when {
+            keyStore.hasKeyFor(AiProvider.GEMINI) -> callGeminiWithKeyRotation(
+                payloadStr = buildFilePayload(payload, instruction, maxOutputTokens = 3072),
+                onChunk = streamProgress
+            )
+            !payload.extractedOfficeText.isNullOrBlank() && keyStore.hasKeyFor(AiProvider.OPENAI) ->
+                externalProviders.streamOpenAi(
+                    keys = keyStore.getKeysFor(AiProvider.OPENAI),
+                    modelOption = AiModelOption.GPT_4_1_MINI,
+                    systemPrompt = "You are M-Scan's document analyst. Reply with strict valid JSON only.",
+                    userPrompt = "$instruction\n\nContent from ${payload.fileName}:\n${payload.extractedOfficeText}",
+                    maxTokens = 3072,
+                    onChunk = streamProgress
                 )
-                onProgress(pct, "Analyzing takeaways & key figures...")
-            }
-        )
+            !payload.extractedOfficeText.isNullOrBlank() && keyStore.hasKeyFor(AiProvider.CLAUDE) ->
+                externalProviders.streamClaude(
+                    keys = keyStore.getKeysFor(AiProvider.CLAUDE),
+                    modelOption = AiModelOption.CLAUDE_3_5_HAIKU,
+                    systemPrompt = "You are M-Scan's document analyst. Reply with strict valid JSON only.",
+                    userPrompt = "$instruction\n\nContent from ${payload.fileName}:\n${payload.extractedOfficeText}",
+                    maxTokens = 3072,
+                    onChunk = streamProgress
+                )
+            else -> throw IllegalStateException("Direct PDF file analysis requires a Gemini API key in Settings (or upload DOCX/TXT/CSV for ChatGPT & Claude).")
+        }
         onProgress(0.96f, "Formatting structured report...")
         val obj = JSONObject(extractJsonBody(raw))
         return UploadedFileAnalysis(
@@ -247,8 +307,6 @@ class GeminiUserKeyAiRepository(
         onModelResolved: (String) -> Unit = {},
         onChunk: (String) -> Unit
     ): String {
-        val apiKey = keyStore.getApiKey()
-            ?: throw IllegalStateException("Add your Gemini API key in Settings.")
         val instruction = buildString {
             appendLine("You are M-Scan's document assistant answering a question about \"${payload.fileName}\".")
             appendLine("Answer clearly grounded in the file content (plain text, no emojis). Support Khmer and English.")
@@ -266,14 +324,43 @@ class GeminiUserKeyAiRepository(
             appendLine()
             appendLine("User question: $question")
         }
-        return callGeminiStreaming(
-            apiKey = apiKey,
-            payloadStr = buildFilePayload(payload, instruction, maxOutputTokens = 2048),
-            preferredCandidates = modelOption.restCandidates,
-            onStatusUpdate = onStatusUpdate,
-            onModelResolved = onModelResolved,
-            onChunk = onChunk
-        )
+        return when (modelOption.provider) {
+            AiProvider.OPENAI -> {
+                val textBody = payload.extractedOfficeText?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("Uploaded binary PDF chat needs a Gemini model, or scan/extract OCR text to chat with ChatGPT.")
+                externalProviders.streamOpenAi(
+                    keys = keyStore.getKeysFor(AiProvider.OPENAI),
+                    modelOption = modelOption,
+                    systemPrompt = "You are M-Scan's document assistant. Answer concisely in plain text.",
+                    userPrompt = "$instruction\n\nExtracted content from ${payload.fileName}:\n${textBody.take(18_000)}",
+                    maxTokens = 2048,
+                    onStatusUpdate = onStatusUpdate,
+                    onModelResolved = onModelResolved,
+                    onChunk = onChunk
+                )
+            }
+            AiProvider.CLAUDE -> {
+                val textBody = payload.extractedOfficeText?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("Uploaded binary PDF chat needs a Gemini model, or scan/extract OCR text to chat with Claude.")
+                externalProviders.streamClaude(
+                    keys = keyStore.getKeysFor(AiProvider.CLAUDE),
+                    modelOption = modelOption,
+                    systemPrompt = "You are M-Scan's document assistant. Answer concisely in plain text.",
+                    userPrompt = "$instruction\n\nExtracted content from ${payload.fileName}:\n${textBody.take(18_000)}",
+                    maxTokens = 2048,
+                    onStatusUpdate = onStatusUpdate,
+                    onModelResolved = onModelResolved,
+                    onChunk = onChunk
+                )
+            }
+            AiProvider.GEMINI -> callGeminiWithKeyRotation(
+                payloadStr = buildFilePayload(payload, instruction, maxOutputTokens = 2048),
+                preferredCandidates = modelOption.restCandidates,
+                onStatusUpdate = onStatusUpdate,
+                onModelResolved = onModelResolved,
+                onChunk = onChunk
+            )
+        }
     }
 
     suspend fun translateTextStreaming(
@@ -282,8 +369,9 @@ class GeminiUserKeyAiRepository(
         targetLanguageName: String,
         onChunk: (String) -> Unit
     ): String {
-        val apiKey = keyStore.getApiKey()
-            ?: throw IllegalStateException("Add your Gemini API key in Settings to translate text.")
+        if (!keyStore.hasAnyApiKey()) {
+            throw IllegalStateException("Add an API key in Settings (Gemini, ChatGPT, or Claude) to translate text.")
+        }
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return ""
         val prompt = buildString {
@@ -292,11 +380,28 @@ class GeminiUserKeyAiRepository(
             append("Return ONLY the translated text without quotes, labels, or explanations:\n\n")
             append(trimmed.take(6_000))
         }
-        return callGeminiStreaming(
-            apiKey = apiKey,
-            payloadStr = buildTextPayload(prompt, maxOutputTokens = 1024, disableThinking = true),
-            onChunk = onChunk
-        )
+        return when {
+            keyStore.hasKeyFor(AiProvider.GEMINI) -> callGeminiWithKeyRotation(
+                payloadStr = buildTextPayload(prompt, maxOutputTokens = 1024, disableThinking = true),
+                onChunk = onChunk
+            )
+            keyStore.hasKeyFor(AiProvider.OPENAI) -> externalProviders.streamOpenAi(
+                keys = keyStore.getKeysFor(AiProvider.OPENAI),
+                modelOption = AiModelOption.GPT_4_1_MINI,
+                systemPrompt = "You are an accurate translator. Output ONLY the translated text.",
+                userPrompt = prompt,
+                maxTokens = 1024,
+                onChunk = onChunk
+            )
+            else -> externalProviders.streamClaude(
+                keys = keyStore.getKeysFor(AiProvider.CLAUDE),
+                modelOption = AiModelOption.CLAUDE_3_5_HAIKU,
+                systemPrompt = "You are an accurate translator. Output ONLY the translated text.",
+                userPrompt = prompt,
+                maxTokens = 1024,
+                onChunk = onChunk
+            )
+        }
     }
 
     suspend fun transcribeAudioStreaming(
@@ -306,8 +411,9 @@ class GeminiUserKeyAiRepository(
         onProgress: (Float, String) -> Unit = { _, _ -> },
         onChunk: (String) -> Unit
     ): String {
-        val apiKey = keyStore.getApiKey()
-            ?: throw IllegalStateException("Add your Gemini API key in Settings to transcribe audio.")
+        if (!keyStore.hasKeyFor(AiProvider.GEMINI)) {
+            throw IllegalStateException("Add a free Gemini API key in Settings to transcribe audio.")
+        }
         if (audioBytes.isEmpty()) throw IllegalArgumentException("Audio recording is empty.")
         onProgress(0.32f, "Uploading audio to Gemini AI...")
         val instruction = buildString {
@@ -317,8 +423,7 @@ class GeminiUserKeyAiRepository(
             append("Return ONLY the transcript text with no markdown fences, emojis, or extra commentary.")
         }
         val payloadStr = buildInlinePayload(audioBytes, mimeType, instruction, maxOutputTokens = 4096)
-        val transcript = callGeminiStreaming(
-            apiKey = apiKey,
+        val transcript = callGeminiWithKeyRotation(
             payloadStr = payloadStr,
             onChunk = { partial ->
                 onChunk(partial)
@@ -455,16 +560,16 @@ class GeminiUserKeyAiRepository(
         jpegBytes: ByteArray,
         languageHint: String
     ): String {
-        val apiKey = keyStore.getApiKey()
-            ?: throw IllegalStateException("Add your Gemini API key token in Settings to use Khmer & AI Vision OCR.")
+        if (!keyStore.hasKeyFor(AiProvider.GEMINI)) {
+            throw IllegalStateException("Add a free Gemini API key in Settings to use Khmer & AI Vision OCR.")
+        }
 
         val instruction = buildString {
             append("Transcribe ALL visible text in this scanned document image verbatim with high accuracy. ")
             append("Preserve original scripts exactly (especially $languageHint, Khmer Unicode ភាសាខ្មែរ, English, numbers, punctuation, bullets, and line breaks). ")
             append("Do not translate, do not summarize, do not add markdown fences or commentary. Return ONLY the extracted text.")
         }
-        return callGeminiStreaming(
-            apiKey = apiKey,
+        return callGeminiWithKeyRotation(
             payloadStr = buildInlinePayload(jpegBytes, "image/jpeg", instruction, maxOutputTokens = 4096)
         ) {}
     }
@@ -543,6 +648,62 @@ class GeminiUserKeyAiRepository(
                 put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
             }
         }
+
+    /**
+     * Automatically rotates across ALL saved Gemini API keys (unlimited backup keys) whenever
+     * a key hits free-tier quota (HTTP 429), timeout, or rejection, prioritizing healthy keys first.
+     */
+    private suspend fun callGeminiWithKeyRotation(
+        payloadStr: String,
+        preferredCandidates: List<String> = emptyList(),
+        onStatusUpdate: (String) -> Unit = {},
+        onModelResolved: (String) -> Unit = {},
+        onChunk: (String) -> Unit
+    ): String {
+        val allGeminiKeys = keyStore.getKeysFor(AiProvider.GEMINI)
+        if (allGeminiKeys.isEmpty()) {
+            throw IllegalStateException("Add your Gemini API key in Settings to use Gemini models.")
+        }
+        val prioritizedKeys = AiModelHealthTracker.prioritizeHealthyKeys(allGeminiKeys, { it.id })
+        var lastError: Throwable? = null
+
+        for ((keyIndex, keyEntry) in prioritizedKeys.withIndex()) {
+            if (keyIndex > 0) {
+                onStatusUpdate("Key #${keyIndex} exhausted — rotating to ${keyEntry.label}…")
+            }
+            try {
+                val answer = callGeminiStreaming(
+                    apiKey = keyEntry.token,
+                    payloadStr = payloadStr,
+                    preferredCandidates = preferredCandidates,
+                    onStatusUpdate = onStatusUpdate,
+                    onModelResolved = { modelId ->
+                        onModelResolved("$modelId · Gemini")
+                    },
+                    onChunk = onChunk
+                )
+                AiModelHealthTracker.recordKeySuccess(keyEntry.id)
+                return answer
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                lastError = e
+                val lower = e.message.orEmpty().lowercase()
+                val isAuthErr = "invalid" in lower || "unauthorized" in lower || "401" in lower || "403" in lower
+                AiModelHealthTracker.recordKeyFailure(
+                    keyId = keyEntry.id,
+                    kind = if (isAuthErr) AiModelHealthTracker.FailureKind.UNAVAILABLE
+                    else AiModelHealthTracker.FailureKind.QUOTA_EXHAUSTED
+                )
+                if (keyIndex < prioritizedKeys.lastIndex) {
+                    val nextLabel = prioritizedKeys[keyIndex + 1].label
+                    val reason = if (isAuthErr) "Key rejected" else "Quota limit"
+                    onStatusUpdate("$reason on ${keyEntry.label} — switching to $nextLabel…")
+                    delay(180L)
+                }
+            }
+        }
+        throw lastError ?: IOException("All saved Gemini API keys reached their quota or timed out.")
+    }
 
     private suspend fun callGeminiStreaming(
         apiKey: String,

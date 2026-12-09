@@ -206,7 +206,7 @@ class PdfAndAiUnitTest {
     }
 
     @Test
-    fun `AiModelOption uses verified real models and safe ThinkingLevel per model`() {
+    fun `AiModelOption uses verified real models and safe AiThinkingDepth per model`() {
         val flash = com.example.core.ai.AiModelOption.GEMINI_3_8_FLASH
         val hydrogen = com.example.core.ai.AiModelOption.GEMINI_4_HYDROGEN
         val lite = com.example.core.ai.AiModelOption.GEMINI_3_5_FLASH_LITE
@@ -216,42 +216,42 @@ class PdfAndAiUnitTest {
         assertEquals("gemini-3.5-flash-lite", lite.id)
 
         // gemini-3.8-flash and gemini-4-hydrogen MUST NOT use MINIMAL (HTTP 400)
-        assertFalse(flash.thinkingLevelFor(deep = false) == com.google.firebase.ai.type.ThinkingLevel.MINIMAL)
-        assertFalse(hydrogen.thinkingLevelFor(deep = false) == com.google.firebase.ai.type.ThinkingLevel.MINIMAL)
-        assertEquals(com.google.firebase.ai.type.ThinkingLevel.HIGH, flash.thinkingLevelFor(deep = true))
-        assertEquals(com.google.firebase.ai.type.ThinkingLevel.HIGH, hydrogen.thinkingLevelFor(deep = true))
-        assertEquals(com.google.firebase.ai.type.ThinkingLevel.MINIMAL, lite.thinkingLevelFor(deep = false))
-        assertEquals(com.google.firebase.ai.type.ThinkingLevel.MEDIUM, lite.thinkingLevelFor(deep = true))
+        assertFalse(flash.thinkingLevelFor(deep = false) == com.example.core.ai.AiThinkingDepth.MINIMAL)
+        assertFalse(hydrogen.thinkingLevelFor(deep = false) == com.example.core.ai.AiThinkingDepth.MINIMAL)
+        assertEquals(com.example.core.ai.AiThinkingDepth.HIGH, flash.thinkingLevelFor(deep = true))
+        assertEquals(com.example.core.ai.AiThinkingDepth.HIGH, hydrogen.thinkingLevelFor(deep = true))
+        assertEquals(com.example.core.ai.AiThinkingDepth.MINIMAL, lite.thinkingLevelFor(deep = false))
+        assertEquals(com.example.core.ai.AiThinkingDepth.MEDIUM, lite.thinkingLevelFor(deep = true))
 
         assertEquals(hydrogen, com.example.core.ai.AiModelOption.fromStored("gemini-4-hydrogen"))
         assertEquals(flash, com.example.core.ai.AiModelOption.fromStored("nonexistent-model"))
     }
 
     @Test
-    fun `FirebaseAiLogicRepository formats uninitialized FirebaseApp and invalid App Check errors safely`() {
-        val initErr = IllegalStateException("Default FirebaseApp is not initialized in this process com.meyastra.mscan")
-        val initMsg = com.example.core.ai.FirebaseAiLogicRepository.formatFriendlyAiError(initErr)
-        assertTrue(initMsg.contains("Settings"))
-        assertTrue(com.example.core.ai.FirebaseAiLogicRepository.isSettingsRecoverableError(initErr))
+    fun `AiErrorFormatter formats missing or invalid API key and quota errors safely`() {
+        val missingErr = IllegalStateException("Add your Gemini API key in Settings to use AI features.")
+        val missingMsg = com.example.core.ai.AiErrorFormatter.formatFriendlyAiError(missingErr)
+        assertTrue(missingMsg.contains("Settings"))
+        assertTrue(com.example.core.ai.AiErrorFormatter.isSettingsRecoverableError(missingErr))
 
-        val appCheckErr = IllegalStateException("Firebase App Check token is invalid.")
-        val appCheckMsg = com.example.core.ai.FirebaseAiLogicRepository.formatFriendlyAiError(appCheckErr)
-        assertTrue(appCheckMsg.contains("Open Settings"))
-        assertTrue(com.example.core.ai.FirebaseAiLogicRepository.isSettingsRecoverableError(appCheckErr))
+        val invalidKeyErr = IllegalStateException("API key not valid (403).")
+        val invalidMsg = com.example.core.ai.AiErrorFormatter.formatFriendlyAiError(invalidKeyErr)
+        assertTrue(invalidMsg.contains("Open Settings"))
+        assertTrue(com.example.core.ai.AiErrorFormatter.isSettingsRecoverableError(invalidKeyErr))
     }
 
     @Test
-    fun `FirebaseAiLogicRepository treats high demand 503 spikes as transient failover and excludes auth errors`() {
+    fun `AiErrorFormatter treats high demand 503 and 429 spikes as transient failover and excludes invalid API key errors`() {
         val highDemand = RuntimeException(
             "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later."
         )
-        assertTrue(com.example.core.ai.FirebaseAiLogicRepository.isTransientAiFailure(highDemand))
+        assertTrue(com.example.core.ai.AiErrorFormatter.isTransientAiFailure(highDemand))
 
         val serviceUnavailable = RuntimeException("HTTP 503 Service Unavailable")
-        assertTrue(com.example.core.ai.FirebaseAiLogicRepository.isTransientAiFailure(serviceUnavailable))
+        assertTrue(com.example.core.ai.AiErrorFormatter.isTransientAiFailure(serviceUnavailable))
 
-        val appCheckErr = IllegalStateException("Firebase App Check token is invalid (403).")
-        assertFalse(com.example.core.ai.FirebaseAiLogicRepository.isTransientAiFailure(appCheckErr))
+        val invalidKeyErr = IllegalStateException("API key invalid (403).")
+        assertFalse(com.example.core.ai.AiErrorFormatter.isTransientAiFailure(invalidKeyErr))
     }
 
     @Test
@@ -406,6 +406,75 @@ class PdfAndAiUnitTest {
         assertTrue(compact.length <= 600)
         assertTrue(compact.contains("ACME INVOICE #INV-8821"))
         assertTrue(compact.contains("$1,450.00"))
+        tracker.clearAll()
+    }
+
+    @Test
+    fun `AiProvider detects key prefixes and filters models cleanly per configured provider`() {
+        assertEquals(
+            com.example.core.ai.AiProvider.GEMINI,
+            com.example.core.ai.AiProvider.detectFromKey("AIzaSyDummyExampleKey1234567890")
+        )
+        assertEquals(
+            com.example.core.ai.AiProvider.CLAUDE,
+            com.example.core.ai.AiProvider.detectFromKey("sk-ant-api03-example-key-1234567890")
+        )
+        assertEquals(
+            com.example.core.ai.AiProvider.OPENAI,
+            com.example.core.ai.AiProvider.detectFromKey("sk-proj-example-key-1234567890")
+        )
+
+        // Only OpenAI configured -> only GPT models shown, default resolves to GPT
+        val onlyGpt = com.example.core.ai.AiModelOption.forProviders(setOf(com.example.core.ai.AiProvider.OPENAI))
+        assertTrue(onlyGpt.isNotEmpty())
+        assertTrue(onlyGpt.all { it.provider == com.example.core.ai.AiProvider.OPENAI })
+        assertEquals(
+            com.example.core.ai.AiProvider.OPENAI,
+            com.example.core.ai.AiModelOption.resolveForProviders(
+                "gemini-3.8-flash",
+                setOf(com.example.core.ai.AiProvider.OPENAI)
+            ).provider
+        )
+
+        // Only Claude configured -> only Claude models shown, default resolves to Claude
+        val onlyClaude = com.example.core.ai.AiModelOption.forProviders(setOf(com.example.core.ai.AiProvider.CLAUDE))
+        assertTrue(onlyClaude.isNotEmpty())
+        assertTrue(onlyClaude.all { it.provider == com.example.core.ai.AiProvider.CLAUDE })
+        assertEquals(
+            com.example.core.ai.AiProvider.CLAUDE,
+            com.example.core.ai.AiModelOption.resolveForProviders(
+                "gemini-3.8-flash",
+                setOf(com.example.core.ai.AiProvider.CLAUDE)
+            ).provider
+        )
+
+        // All 3 configured -> all 9 models shown across Gemini, GPT, and Claude
+        val allModels = com.example.core.ai.AiModelOption.forProviders(
+            setOf(
+                com.example.core.ai.AiProvider.GEMINI,
+                com.example.core.ai.AiProvider.OPENAI,
+                com.example.core.ai.AiProvider.CLAUDE
+            )
+        )
+        assertEquals(9, allModels.size)
+        assertEquals(3, allModels.map { it.provider }.distinct().size)
+    }
+
+    @Test
+    fun `AiModelHealthTracker rotates exhausted backup API keys behind healthy keys`() {
+        val tracker = com.example.core.ai.AiModelHealthTracker
+        tracker.clearAll()
+        val t0 = 2_000_000L
+        val keys = listOf("key_1", "key_2", "key_3", "key_4")
+
+        tracker.recordKeyFailure("key_1", com.example.core.ai.AiModelHealthTracker.FailureKind.QUOTA_EXHAUSTED, nowMs = t0)
+        val rotated = tracker.prioritizeHealthyKeys(keys, { it }, nowMs = t0 + 3_000L)
+        assertEquals(listOf("key_2", "key_3", "key_4", "key_1"), rotated)
+
+        tracker.recordKeyFailure("key_2", com.example.core.ai.AiModelHealthTracker.FailureKind.QUOTA_EXHAUSTED, nowMs = t0 + 4_000L)
+        val rotated2 = tracker.prioritizeHealthyKeys(keys, { it }, nowMs = t0 + 5_000L)
+        assertEquals(listOf("key_3", "key_4", "key_1", "key_2"), rotated2)
+
         tracker.clearAll()
     }
 }

@@ -33,7 +33,7 @@
     <string name="update_verify_signature">Signing certificate matches installed app</string>
 
     <!-- AI Notice -->
-    <string name="ai_firebase_notice">Preview Mode: Live Gemini AI features require enabling Firebase AI Logic. Local structured analysis is shown below.</string>
+    <string name="ai_firebase_notice">Add your free Gemini API key in Settings to unlock live AI Hub features. Local text analysis is shown below.</string>
 
     <!-- Common -->
     <string name="action_done">Done</string>

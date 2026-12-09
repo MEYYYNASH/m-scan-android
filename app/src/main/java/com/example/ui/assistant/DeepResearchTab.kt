@@ -118,11 +118,11 @@ fun DeepResearchTab(
                         Icon(MScanIcons.Globe, null, tint = ext.actionAccent, modifier = Modifier.size(20.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Search-Grounded Gemini ready",
+                                text = "Gemini Deep Research",
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Text(
-                                text = "Runs automatically via Firebase AI Logic with Google Search. Add an API key in Settings to prioritize the deep-research agent when quota allows.",
+                                text = "Uses your personal Gemini API key from Settings. Add a free API key in Settings to run autonomous web research.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -6,15 +6,16 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.ai.AiChatMessage
+import com.example.core.ai.AiErrorFormatter
 import com.example.core.ai.AiModelHealthTracker
 import com.example.core.ai.AiModelOption
 import com.example.core.ai.AiProgressMath
+import com.example.core.ai.AiProvider
 import com.example.core.ai.AudioRecorderHelper
 import com.example.core.ai.DeepResearchClient
 import com.example.core.ai.DeepResearchUiState
 import com.example.core.ai.DocumentAiRepository
 import com.example.core.ai.DocumentAiSummary
-import com.example.core.ai.FirebaseAiLogicRepository
 import com.example.core.ai.GeminiUserKeyAiRepository
 import com.example.core.ai.LiveSessionMode
 import com.example.core.ai.LiveTranslationClient
@@ -47,6 +48,7 @@ import com.example.core.scanner.OcrEngine
 import com.example.core.scanner.ScanEditConfig
 import com.example.core.scanner.processor.CropEngine
 import com.example.core.scanner.processor.ScanQualityReport
+import com.example.core.security.ApiKeySummary
 import com.example.core.security.SecureApiKeyStore
 import com.example.core.storage.DeviceStorageOverview
 import com.example.core.storage.DocumentRepository
@@ -196,12 +198,11 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     val preferencesRepository = UserPreferencesRepository(application)
     val ocrEngine = OcrEngine()
     val apiKeyStore = SecureApiKeyStore(application)
-    val firebaseAiRepo = FirebaseAiLogicRepository()
     val userKeyAiRepo = GeminiUserKeyAiRepository(apiKeyStore)
-    val aiRepository: DocumentAiRepository = firebaseAiRepo
-    private val liveTranslationClient = LiveTranslationClient(application, firebaseAiRepo, userKeyAiRepo)
+    val aiRepository: DocumentAiRepository = userKeyAiRepo
+    private val liveTranslationClient = LiveTranslationClient(application, userKeyAiRepo)
     private val transcriptionRecorder = AudioRecorderHelper()
-    private val deepResearchClient = DeepResearchClient(firebaseAiRepo, userKeyAiRepo)
+    private val deepResearchClient = DeepResearchClient(userKeyAiRepo)
     val updateManager = UpdateManager(application)
     private val networkMonitor = NetworkMonitor(application)
 
@@ -212,6 +213,12 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
 
     private val _maskedApiKey = MutableStateFlow(apiKeyStore.getMaskedPreview())
     val maskedApiKey: StateFlow<String?> = _maskedApiKey.asStateFlow()
+
+    private val _savedApiKeys = MutableStateFlow(apiKeyStore.getKeySummaries())
+    val savedApiKeys: StateFlow<List<ApiKeySummary>> = _savedApiKeys.asStateFlow()
+
+    private val _configuredProviders = MutableStateFlow(apiKeyStore.getConfiguredProviders())
+    val configuredProviders: StateFlow<Set<AiProvider>> = _configuredProviders.asStateFlow()
 
     private val _isLibraryLoaded = MutableStateFlow(false)
     private val _isPreferencesLoaded = MutableStateFlow(false)
@@ -452,23 +459,59 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun addAiApiKey(provider: AiProvider, token: String) {
+        val cleaned = token.trim()
+        if (cleaned.isEmpty()) return
+        val added = apiKeyStore.addKey(provider, cleaned)
+        refreshApiKeyStates()
+        if (added) {
+            // Auto-align selected model if the current selection belongs to an unconfigured provider
+            val activeProviders = _configuredProviders.value
+            val currentModel = AiModelOption.fromStored(preferences.value.aiModelId)
+            val resolved = AiModelOption.resolveForProviders(preferences.value.aiModelId, activeProviders)
+            if (resolved != currentModel) {
+                setAiModel(resolved)
+            }
+            val countForProvider = _savedApiKeys.value.count { it.provider == provider }
+            emitIsland(TopIslandKind.SAVED, "${provider.displayName} key #$countForProvider added")
+        }
+    }
+
+    fun removeAiApiKey(keyId: String) {
+        apiKeyStore.removeKey(keyId)
+        refreshApiKeyStates()
+        val activeProviders = _configuredProviders.value
+        if (activeProviders.isNotEmpty()) {
+            val currentModel = AiModelOption.fromStored(preferences.value.aiModelId)
+            val resolved = AiModelOption.resolveForProviders(preferences.value.aiModelId, activeProviders)
+            if (resolved != currentModel) {
+                setAiModel(resolved)
+            }
+        }
+        emitIsland(TopIslandKind.SAVED, "API key removed")
+    }
+
     fun saveAiApiKey(token: String) {
         val cleaned = token.trim()
         if (cleaned.isEmpty()) {
             clearAiApiKey()
             return
         }
-        apiKeyStore.saveApiKey(cleaned)
-        _hasApiKey.value = apiKeyStore.hasApiKey()
-        _maskedApiKey.value = apiKeyStore.getMaskedPreview()
-        emitIsland(TopIslandKind.SAVED, "API key saved securely")
+        val detected = AiProvider.detectFromKey(cleaned) ?: AiProvider.GEMINI
+        addAiApiKey(detected, cleaned)
     }
 
     fun clearAiApiKey() {
         apiKeyStore.clearApiKey()
-        _hasApiKey.value = false
-        _maskedApiKey.value = null
-        emitIsland(TopIslandKind.SAVED, "API key removed")
+        refreshApiKeyStates()
+        emitIsland(TopIslandKind.SAVED, "All API keys removed")
+    }
+
+    private fun refreshApiKeyStates() {
+        _hasApiKey.value = apiKeyStore.hasApiKey()
+        _maskedApiKey.value = apiKeyStore.getMaskedPreview()
+        _savedApiKeys.value = apiKeyStore.getKeySummaries()
+        _configuredProviders.value = apiKeyStore.getConfiguredProviders()
     }
 
     fun setScanQuality(preset: QualityPreset) {
@@ -784,15 +827,11 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     ?: foldersWithStats.value.firstOrNull {
                         it.name.equals("My Scans", ignoreCase = true)
                     }?.id
-                val useAiVisionOcr = isOnline.value
+                val useAiVisionOcr = isOnline.value && apiKeyStore.hasKeyFor(AiProvider.GEMINI)
                 val autoOcrLang = if (useAiVisionOcr) "km" else "en"
                 val visionExtractor: (suspend (ByteArray) -> String)? = if (useAiVisionOcr) {
                     { jpeg ->
-                        if (apiKeyStore.hasApiKey()) {
-                            userKeyAiRepo.extractTextFromImage(jpeg, "Khmer and English")
-                        } else {
-                            firebaseAiRepo.extractTextFromImage(jpeg, "Khmer and English")
-                        }
+                        userKeyAiRepo.extractTextFromImage(jpeg, "Khmer and English")
                     }
                 } else {
                     null
@@ -1245,11 +1284,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                         throw IllegalStateException("Khmer AI Vision OCR requires an internet connection.")
                     }
                     { jpegBytes ->
-                        if (apiKeyStore.hasApiKey()) {
-                            userKeyAiRepo.extractTextFromImage(jpegBytes, "Khmer and English")
-                        } else {
-                            firebaseAiRepo.extractTextFromImage(jpegBytes, "Khmer and English")
-                        }
+                        userKeyAiRepo.extractTextFromImage(jpegBytes, "Khmer and English")
                     }
                 } else {
                     null
@@ -1447,16 +1482,8 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                         progressStage = "Scanning document text offline..."
                     )
                     com.example.core.ai.LocalPlaceholderAiRepository().analyzeDocument(doc.name, doc.ocrText)
-                } else if (apiKeyStore.hasApiKey()) {
-                    userKeyAiRepo.analyzeDocument(doc.name, doc.ocrText) { pct, stage ->
-                        val cur = _aiState.value
-                        _aiState.value = cur.copy(
-                            progressFraction = maxOf(cur.progressFraction, AiProgressMath.clampFraction(pct)),
-                            progressStage = stage
-                        )
-                    }
                 } else {
-                    firebaseAiRepo.analyzeDocument(doc.name, doc.ocrText) { pct, stage ->
+                    userKeyAiRepo.analyzeDocument(doc.name, doc.ocrText) { pct, stage ->
                         val cur = _aiState.value
                         _aiState.value = cur.copy(
                             progressFraction = maxOf(cur.progressFraction, AiProgressMath.clampFraction(pct)),
@@ -1480,7 +1507,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     isLoadingSummary = false,
                     progressFraction = 0f,
                     progressStage = "",
-                    error = FirebaseAiLogicRepository.formatFriendlyAiError(e)
+                    error = AiErrorFormatter.formatFriendlyAiError(e)
                 )
             }
         }
@@ -1682,11 +1709,14 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
-        val selectedModel = AiModelOption.fromStored(preferences.value.aiModelId)
+        val selectedModel = AiModelOption.resolveForProviders(
+            storedId = preferences.value.aiModelId,
+            configuredProviders = _configuredProviders.value
+        )
         val deepMode = preferences.value.aiDeepThinking
 
         val job = viewModelScope.launch {
-            // Ensure Room history for THIS file is hydrated before sending context to Gemini
+            // Ensure Room history for THIS file is hydrated before sending context to AI
             val priorHistory = if (fileId in _fileChatState.value.loadedFileIds) {
                 _fileChatState.value.chatsByFile[fileId].orEmpty()
             } else {
@@ -1728,6 +1758,10 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
             }
 
             try {
+                if (!apiKeyStore.hasApiKey()) {
+                    throw IllegalStateException("Add your API key in Settings (Gemini, ChatGPT, or Claude) to chat with your documents.")
+                }
+
                 val contextHistory = priorHistory.filterNot { it.isError }
                 val onChunk: (String) -> Unit = { partial ->
                     _fileChatState.update { cur ->
@@ -1744,38 +1778,6 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 var resolvedModelId = selectedModel.id
                 val onModelResolved: (String) -> Unit = { modelId ->
                     resolvedModelId = modelId
-                }
-
-                suspend fun runWithFirebase(
-                    modelOpt: AiModelOption = selectedModel,
-                    deep: Boolean = deepMode,
-                    hist: List<AiChatMessage> = contextHistory,
-                    overrideText: String? = null
-                ): String {
-                    return if (uploadedPayload != null && overrideText == null) {
-                        firebaseAiRepo.askAboutUploadedFileStreaming(
-                            payload = uploadedPayload,
-                            history = hist,
-                            question = question,
-                            modelOption = modelOpt,
-                            deepThinking = deep,
-                            onStatusUpdate = onStatusUpdate,
-                            onModelResolved = onModelResolved,
-                            onChunk = onChunk
-                        )
-                    } else {
-                        firebaseAiRepo.askQuestionStreaming(
-                            documentName = documentName,
-                            extractedText = overrideText ?: documentText,
-                            history = hist,
-                            question = question,
-                            modelOption = modelOpt,
-                            deepThinking = deep,
-                            onStatusUpdate = onStatusUpdate,
-                            onModelResolved = onModelResolved,
-                            onChunk = onChunk
-                        )
-                    }
                 }
 
                 suspend fun runWithUserKey(
@@ -1810,36 +1812,22 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
 
-                val hasUserKey = apiKeyStore.hasApiKey()
                 val sourceTextForRescue = documentText.ifBlank {
                     uploadedPayload?.extractedOfficeText.orEmpty()
                 }
                 var primaryError: Exception? = null
                 var reply: String? = null
 
-                // Tier 1: Primary backend with per-model timeout & quota auto-switching
+                // Tier 1: User API key with unlimited backup key rotation & model failover
                 try {
-                    reply = if (hasUserKey) runWithUserKey() else runWithFirebase()
+                    reply = runWithUserKey()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     primaryError = e
                 }
 
-                // Tier 2: Cross-backend failover (if user's free API key exhausted all models, try built-in AI)
-                if (reply == null && hasUserKey) {
-                    onStatusUpdate("API key busy — switching to built-in AI…")
-                    try {
-                        reply = runWithFirebase()
-                        primaryError = null
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        // Keep primaryError so user gets accurate guidance if built-in AI also fails
-                    }
-                }
-
-                // Tier 3: Compact-context fast rescue retry when huge documents cause timeouts or token limits
+                // Tier 2: Compact-context fast rescue retry when huge documents cause timeouts or token limits
                 if (reply == null && sourceTextForRescue.length > 1_200) {
                     onStatusUpdate("All models slow — retrying fast compact mode…")
                     val compactExcerpt = AiModelHealthTracker.buildSmartTrimmedExcerpt(
@@ -1847,22 +1835,18 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                         question = question,
                         maxChars = 4_200
                     )
+                    val fastRescueModel = when (selectedModel.provider) {
+                        AiProvider.OPENAI -> AiModelOption.GPT_4_1_MINI
+                        AiProvider.CLAUDE -> AiModelOption.CLAUDE_3_5_HAIKU
+                        AiProvider.GEMINI -> AiModelOption.GEMINI_3_5_FLASH_LITE
+                    }
                     try {
-                        reply = if (hasUserKey) {
-                            runWithUserKey(
-                                modelOpt = AiModelOption.GEMINI_3_5_FLASH_LITE,
-                                deep = false,
-                                hist = emptyList(),
-                                overrideText = compactExcerpt
-                            )
-                        } else {
-                            runWithFirebase(
-                                modelOpt = AiModelOption.GEMINI_3_5_FLASH_LITE,
-                                deep = false,
-                                hist = emptyList(),
-                                overrideText = compactExcerpt
-                            )
-                        }
+                        reply = runWithUserKey(
+                            modelOpt = fastRescueModel,
+                            deep = false,
+                            hist = emptyList(),
+                            overrideText = compactExcerpt
+                        )
                         primaryError = null
                     } catch (e: CancellationException) {
                         throw e
@@ -1909,10 +1893,10 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                         )
                     }
                 } else {
-                    // Tier 4: All cloud models timed out or exhausted quota -> instant on-device match + 1-tap Retry
+                    // Tier 3: All cloud models timed out or exhausted quota -> instant on-device match + 1-tap Retry
                     val err = primaryError ?: IllegalStateException("All AI models timed out. Please try again.")
-                    val recoverable = FirebaseAiLogicRepository.isSettingsRecoverableError(err)
-                    if (sourceTextForRescue.isNotBlank()) {
+                    val recoverable = AiErrorFormatter.isSettingsRecoverableError(err)
+                    if (sourceTextForRescue.isNotBlank() && !recoverable) {
                         val localMatch = com.example.core.ai.LocalPlaceholderAiRepository().askQuestion(
                             documentName = documentName,
                             extractedText = sourceTextForRescue,
@@ -1924,7 +1908,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                             isUser = false,
                             text = rescueText,
                             isError = false,
-                            showSettingsAction = recoverable,
+                            showSettingsAction = true,
                             modelName = "Offline quick match",
                             isFromHistory = false,
                             retryPrompt = question
@@ -1954,8 +1938,8 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 }
                 throw e
             } catch (e: Exception) {
-                val msg = FirebaseAiLogicRepository.formatFriendlyAiError(e)
-                val recoverable = FirebaseAiLogicRepository.isSettingsRecoverableError(e)
+                val msg = AiErrorFormatter.formatFriendlyAiError(e)
+                val recoverable = AiErrorFormatter.isSettingsRecoverableError(e)
                 val errMsg = AiChatMessage(
                     isUser = false,
                     text = msg,
@@ -2025,7 +2009,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 _fileChatState.update { it.copy(analyzingUploadedFileId = null) }
                 throw e
             } catch (e: Exception) {
-                val msg = FirebaseAiLogicRepository.formatFriendlyAiError(e)
+                val msg = AiErrorFormatter.formatFriendlyAiError(e)
                 _fileChatState.update { cur ->
                     cur.copy(
                         analyzingUploadedFileId = null,
@@ -2111,29 +2095,16 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
             try {
                 val srcName = "${source.label} (${source.nativeLabel})"
                 val dstName = "${target.label} (${target.nativeLabel})"
-                val result = if (apiKeyStore.hasApiKey()) {
-                    userKeyAiRepo.translateTextStreaming(
-                        text = trimmed,
-                        sourceLanguageName = srcName,
-                        targetLanguageName = dstName,
-                        onChunk = { partial ->
-                            _textTranslationState.value = _textTranslationState.value.copy(
-                                translatedText = partial
-                            )
-                        }
-                    )
-                } else {
-                    firebaseAiRepo.translateTextStreaming(
-                        text = trimmed,
-                        sourceLanguageName = srcName,
-                        targetLanguageName = dstName,
-                        onChunk = { partial ->
-                            _textTranslationState.value = _textTranslationState.value.copy(
-                                translatedText = partial
-                            )
-                        }
-                    )
-                }
+                val result = userKeyAiRepo.translateTextStreaming(
+                    text = trimmed,
+                    sourceLanguageName = srcName,
+                    targetLanguageName = dstName,
+                    onChunk = { partial ->
+                        _textTranslationState.value = _textTranslationState.value.copy(
+                            translatedText = partial
+                        )
+                    }
+                )
                 _textTranslationState.value = _textTranslationState.value.copy(
                     translatedText = result,
                     isTranslating = false,
@@ -2143,11 +2114,11 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
-                val msg = FirebaseAiLogicRepository.formatFriendlyAiError(e)
+                val msg = AiErrorFormatter.formatFriendlyAiError(e)
                 _textTranslationState.value = _textTranslationState.value.copy(
                     isTranslating = false,
                     error = msg,
-                    showSettingsAction = FirebaseAiLogicRepository.isSettingsRecoverableError(e)
+                    showSettingsAction = AiErrorFormatter.isSettingsRecoverableError(e)
                 )
             }
         }
@@ -2171,6 +2142,12 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
 
     fun startAudioTranscriptionRecording() {
         if (_audioTranscriptionState.value.isRecording) return
+        if (!apiKeyStore.hasKeyFor(AiProvider.GEMINI)) {
+            _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                error = "Add your free Gemini API key in Settings to use live audio transcription."
+            )
+            return
+        }
         _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
             sourceLabel = "Live microphone captions",
             isRecording = true,
@@ -2192,17 +2169,10 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 )
                 try {
                     val hint = _audioTranscriptionState.value.languageHint
-                    val caption = if (apiKeyStore.hasApiKey()) {
-                        userKeyAiRepo.transcribeLiveSegmentFast(
-                            wavBytes = segmentWav,
-                            languageHint = hint
-                        )
-                    } else {
-                        firebaseAiRepo.transcribeLiveSegmentFast(
-                            wavBytes = segmentWav,
-                            languageHint = hint
-                        )
-                    }
+                    val caption = userKeyAiRepo.transcribeLiveSegmentFast(
+                        wavBytes = segmentWav,
+                        languageHint = hint
+                    )
                     if (caption.isNotBlank()) {
                         val existing = _audioTranscriptionState.value.transcriptText.trim()
                         val joined = if (existing.isEmpty()) caption else "$existing\n$caption"
@@ -2214,7 +2184,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     throw ce
                 } catch (e: Exception) {
                     _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
-                        error = FirebaseAiLogicRepository.formatFriendlyAiError(e)
+                        error = AiErrorFormatter.formatFriendlyAiError(e)
                     )
                 } finally {
                     _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
@@ -2289,43 +2259,23 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 )
                 val wavBytes = transcriptionRecorder.getFullRecordedWavOrNull()
                     ?: throw IllegalStateException("No speech was detected in the recording.")
-                val transcript = if (apiKeyStore.hasApiKey()) {
-                    userKeyAiRepo.transcribeAudioStreaming(
-                        audioBytes = wavBytes,
-                        mimeType = "audio/wav",
-                        languageHint = _audioTranscriptionState.value.languageHint,
-                        onProgress = { pct, stage ->
-                            val cur = _audioTranscriptionState.value
-                            _audioTranscriptionState.value = cur.copy(
-                                transcribingProgress = maxOf(cur.transcribingProgress, AiProgressMath.clampFraction(pct)),
-                                transcribingStage = stage
-                            )
-                        },
-                        onChunk = { partial ->
-                            _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
-                                transcriptText = partial
-                            )
-                        }
-                    )
-                } else {
-                    firebaseAiRepo.transcribeAudioStreaming(
-                        audioBytes = wavBytes,
-                        mimeType = "audio/wav",
-                        languageHint = _audioTranscriptionState.value.languageHint,
-                        onProgress = { pct, stage ->
-                            val cur = _audioTranscriptionState.value
-                            _audioTranscriptionState.value = cur.copy(
-                                transcribingProgress = maxOf(cur.transcribingProgress, AiProgressMath.clampFraction(pct)),
-                                transcribingStage = stage
-                            )
-                        },
-                        onChunk = { partial ->
-                            _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
-                                transcriptText = partial
-                            )
-                        }
-                    )
-                }
+                val transcript = userKeyAiRepo.transcribeAudioStreaming(
+                    audioBytes = wavBytes,
+                    mimeType = "audio/wav",
+                    languageHint = _audioTranscriptionState.value.languageHint,
+                    onProgress = { pct, stage ->
+                        val cur = _audioTranscriptionState.value
+                        _audioTranscriptionState.value = cur.copy(
+                            transcribingProgress = maxOf(cur.transcribingProgress, AiProgressMath.clampFraction(pct)),
+                            transcribingStage = stage
+                        )
+                    },
+                    onChunk = { partial ->
+                        _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                            transcriptText = partial
+                        )
+                    }
+                )
                 tickerJob.cancel()
                 _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                     isTranscribing = false,
@@ -2340,7 +2290,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 throw e
             } catch (e: Exception) {
                 tickerJob.cancel()
-                val msg = FirebaseAiLogicRepository.formatFriendlyAiError(e)
+                val msg = AiErrorFormatter.formatFriendlyAiError(e)
                 _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                     isTranscribing = false,
                     transcribingProgress = 0f,
@@ -2391,43 +2341,23 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     transcribingProgress = maxOf(_audioTranscriptionState.value.transcribingProgress, 0.28f),
                     transcribingStage = "Preparing ${payload.fileName}..."
                 )
-                val transcript = if (apiKeyStore.hasApiKey()) {
-                    userKeyAiRepo.transcribeAudioStreaming(
-                        audioBytes = payload.bytes,
-                        mimeType = payload.mimeType,
-                        languageHint = _audioTranscriptionState.value.languageHint,
-                        onProgress = { pct, stage ->
-                            val cur = _audioTranscriptionState.value
-                            _audioTranscriptionState.value = cur.copy(
-                                transcribingProgress = maxOf(cur.transcribingProgress, AiProgressMath.clampFraction(pct)),
-                                transcribingStage = stage
-                            )
-                        },
-                        onChunk = { partial ->
-                            _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
-                                transcriptText = partial
-                            )
-                        }
-                    )
-                } else {
-                    firebaseAiRepo.transcribeAudioStreaming(
-                        audioBytes = payload.bytes,
-                        mimeType = payload.mimeType,
-                        languageHint = _audioTranscriptionState.value.languageHint,
-                        onProgress = { pct, stage ->
-                            val cur = _audioTranscriptionState.value
-                            _audioTranscriptionState.value = cur.copy(
-                                transcribingProgress = maxOf(cur.transcribingProgress, AiProgressMath.clampFraction(pct)),
-                                transcribingStage = stage
-                            )
-                        },
-                        onChunk = { partial ->
-                            _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
-                                transcriptText = partial
-                            )
-                        }
-                    )
-                }
+                val transcript = userKeyAiRepo.transcribeAudioStreaming(
+                    audioBytes = payload.bytes,
+                    mimeType = payload.mimeType,
+                    languageHint = _audioTranscriptionState.value.languageHint,
+                    onProgress = { pct, stage ->
+                        val cur = _audioTranscriptionState.value
+                        _audioTranscriptionState.value = cur.copy(
+                            transcribingProgress = maxOf(cur.transcribingProgress, AiProgressMath.clampFraction(pct)),
+                            transcribingStage = stage
+                        )
+                    },
+                    onChunk = { partial ->
+                        _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
+                            transcriptText = partial
+                        )
+                    }
+                )
                 tickerJob.cancel()
                 _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                     isTranscribing = false,
@@ -2441,7 +2371,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 throw e
             } catch (e: Exception) {
                 tickerJob.cancel()
-                val msg = FirebaseAiLogicRepository.formatFriendlyAiError(e)
+                val msg = AiErrorFormatter.formatFriendlyAiError(e)
                 _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                     isTranscribing = false,
                     transcribingProgress = 0f,
@@ -2482,45 +2412,24 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             try {
-                val reply = if (apiKeyStore.hasApiKey()) {
-                    userKeyAiRepo.replyToTranscriptStreaming(
-                        transcriptText = transcript,
-                        instruction = trimmedPrompt,
-                        languageHint = _audioTranscriptionState.value.languageHint,
-                        onChunk = { partial ->
-                            val cur = _audioTranscriptionState.value
-                            val pct = AiProgressMath.streamProgress(
-                                base = 0.34f,
-                                maxCap = 0.95f,
-                                charsReceived = partial.length,
-                                expectedChars = 700
-                            )
-                            _audioTranscriptionState.value = cur.copy(
-                                aiReplyText = partial,
-                                aiReplyProgress = maxOf(cur.aiReplyProgress, pct)
-                            )
-                        }
-                    )
-                } else {
-                    firebaseAiRepo.replyToTranscriptStreaming(
-                        transcriptText = transcript,
-                        instruction = trimmedPrompt,
-                        languageHint = _audioTranscriptionState.value.languageHint,
-                        onChunk = { partial ->
-                            val cur = _audioTranscriptionState.value
-                            val pct = AiProgressMath.streamProgress(
-                                base = 0.34f,
-                                maxCap = 0.95f,
-                                charsReceived = partial.length,
-                                expectedChars = 700
-                            )
-                            _audioTranscriptionState.value = cur.copy(
-                                aiReplyText = partial,
-                                aiReplyProgress = maxOf(cur.aiReplyProgress, pct)
-                            )
-                        }
-                    )
-                }
+                val reply = userKeyAiRepo.replyToTranscriptStreaming(
+                    transcriptText = transcript,
+                    instruction = trimmedPrompt,
+                    languageHint = _audioTranscriptionState.value.languageHint,
+                    onChunk = { partial ->
+                        val cur = _audioTranscriptionState.value
+                        val pct = AiProgressMath.streamProgress(
+                            base = 0.34f,
+                            maxCap = 0.95f,
+                            charsReceived = partial.length,
+                            expectedChars = 700
+                        )
+                        _audioTranscriptionState.value = cur.copy(
+                            aiReplyText = partial,
+                            aiReplyProgress = maxOf(cur.aiReplyProgress, pct)
+                        )
+                    }
+                )
                 tickerJob.cancel()
                 _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                     aiReplyText = reply,
@@ -2532,7 +2441,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 throw ce
             } catch (e: Exception) {
                 tickerJob.cancel()
-                val msg = e.localizedMessage ?: "AI reply failed."
+                val msg = AiErrorFormatter.formatFriendlyAiError(e)
                 _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                     isReplyingWithAi = false,
                     aiReplyProgress = 0f,

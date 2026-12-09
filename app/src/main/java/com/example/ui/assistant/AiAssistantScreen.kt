@@ -33,10 +33,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -44,10 +46,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -70,16 +77,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.ai.AiModelHealthTracker
 import com.example.core.ai.AiModelOption
 import com.example.ui.MScanAppViewModel
 import com.example.ui.components.GlassOfflineBanner
+import com.example.ui.components.MScanIcons
 import com.example.ui.components.pressScale
 import com.example.ui.theme.AiHubType
 import com.example.ui.theme.LocalAiHubColors
@@ -116,6 +127,13 @@ fun AiAssistantScreen(
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val chatState by viewModel.fileChatState.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val hasApiKey by viewModel.hasApiKey.collectAsStateWithLifecycle()
+    val configuredProviders by viewModel.configuredProviders.collectAsStateWithLifecycle()
+    val savedApiKeys by viewModel.savedApiKeys.collectAsStateWithLifecycle()
+    val keyCountByProvider = remember(savedApiKeys) {
+        savedApiKeys.groupingBy { it.provider }.eachCount()
+    }
+    val uriHandler = LocalUriHandler.current
 
     var activeTabName by rememberSaveable(initialTabKey) {
         mutableStateOf(AiHubTab.fromKey(initialTabKey).name)
@@ -187,7 +205,9 @@ fun AiAssistantScreen(
         othersAnswering || othersUnread
     }
 
-    val selectedModel = remember(prefs.aiModelId) { AiModelOption.fromStored(prefs.aiModelId) }
+    val selectedModel = remember(prefs.aiModelId, configuredProviders) {
+        AiModelOption.resolveForProviders(prefs.aiModelId, configuredProviders)
+    }
     val deepThinking = prefs.aiDeepThinking
 
     // Shared cycling busy status text for BOTH FloatingGlassTopBar and ChatComposer
@@ -456,6 +476,19 @@ fun AiAssistantScreen(
                             }
                         }
 
+                        if (!hasApiKey) {
+                            Box(modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) {
+                                AiHubApiKeySetupCard(
+                                    onGetFreeKey = {
+                                        runCatching {
+                                            uriHandler.openUri("https://aistudio.google.com/apikey")
+                                        }
+                                    },
+                                    onOpenSettings = onOpenSettings
+                                )
+                            }
+                        }
+
                         StaggeredIntroSlot(
                             index = 2,
                             active = shouldAnimateIntro,
@@ -666,6 +699,8 @@ fun AiAssistantScreen(
                         ModelMenu(
                             expanded = modelMenuOpen,
                             selectedModel = selectedModel,
+                            configuredProviders = configuredProviders,
+                            keyCountByProvider = keyCountByProvider,
                             coolingDownIds = coolingDownIds,
                             onSelectModel = { picked ->
                                 viewModel.setAiModel(picked)
@@ -794,5 +829,108 @@ private fun AiHubAmbientBackdrop(
             radius = orbRadius * (0.95f + 0.10f * drift),
             center = thirdCenter
         )
+    }
+}
+
+@Composable
+private fun AiHubApiKeySetupCard(
+    onGetFreeKey: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val colors = LocalAiHubColors.current
+    val shape = RoundedCornerShape(22.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.glassSurfaceFallback)
+            .border(1.dp, colors.teal.copy(alpha = 0.30f), shape)
+            .padding(14.dp)
+            .testTag("ai_hub_api_key_setup_card"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(colors.tealT),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = MScanIcons.Key,
+                    contentDescription = null,
+                    tint = colors.teal,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Connect Your AI API Key",
+                    style = AiHubType.title.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.ink
+                )
+                Text(
+                    text = "Free Gemini (unlimited backup keys) · ChatGPT · Claude — paste in Settings",
+                    style = AiHubType.subtitle.copy(fontSize = 11.5.sp),
+                    color = colors.sub
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = onGetFreeKey,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("ai_hub_get_free_api_key_btn"),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.teal,
+                    contentColor = colors.onAccent
+                ),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                Icon(
+                    imageVector = MScanIcons.Sparkle,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Get Free API Key",
+                    style = AiHubType.subtitle.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onAccent
+                )
+            }
+            OutlinedButton(
+                onClick = onOpenSettings,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("ai_hub_open_settings_key_btn"),
+                shape = RoundedCornerShape(14.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, colors.teal.copy(alpha = 0.45f)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Icon(
+                    imageVector = MScanIcons.Key,
+                    contentDescription = null,
+                    tint = colors.teal,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Settings",
+                    style = AiHubType.subtitle.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.teal
+                )
+            }
+        }
     }
 }
