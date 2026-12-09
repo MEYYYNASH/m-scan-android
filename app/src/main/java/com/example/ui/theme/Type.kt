@@ -117,6 +117,96 @@ object LibraryType {
     )
 }
 
+object AiHubType {
+    val title = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 21.sp,
+        lineHeight = 26.sp,
+        letterSpacing = (-0.01).em
+    )
+    val subtitle = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 13.sp,
+        lineHeight = 18.sp
+    )
+    val tab = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 18.sp
+    )
+    val fileChip = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 13.sp,
+        lineHeight = 17.sp
+    )
+    val message = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 15.sp,
+        lineHeight = 22.sp
+    )
+    val composer = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 17.sp,
+        lineHeight = 24.sp
+    )
+    val modelPill = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 16.sp,
+        lineHeight = 20.sp
+    )
+    val deepPill = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 15.sp,
+        lineHeight = 19.sp
+    )
+    val suggestionChip = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 14.sp,
+        lineHeight = 18.sp
+    )
+    val menuTitle = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 15.sp,
+        lineHeight = 19.sp
+    )
+    val menuSub = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 16.sp
+    )
+    val translateInput = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 19.sp,
+        lineHeight = 27.sp
+    )
+    val translateOutput = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 24.sp,
+        lineHeight = 32.sp
+    )
+    val timer = TextStyle(
+        fontFamily = FigtreeFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 34.sp,
+        lineHeight = 40.sp,
+        letterSpacing = 0.02.em,
+        fontFeatureSettings = "tnum"
+    )
+}
+
 val MScanWordmarkStyle = TextStyle(
     fontFamily = SpaceGroteskFontFamily,
     fontWeight = FontWeight.Bold,

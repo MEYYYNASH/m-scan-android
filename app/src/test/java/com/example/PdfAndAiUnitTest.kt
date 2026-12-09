@@ -203,4 +203,39 @@ class PdfAndAiUnitTest {
         assertTrue(com.example.core.pdf.PdfStampPreset.entries.any { it.label == "CONFIDENTIAL" })
         assertTrue(com.example.core.pdf.PdfStampPreset.entries.all { it.defaultColorHex.startsWith("#") && it.defaultColorHex.length == 7 })
     }
+
+    @Test
+    fun `AiModelOption uses verified real models and safe ThinkingLevel per model`() {
+        val flash = com.example.core.ai.AiModelOption.GEMINI_3_8_FLASH
+        val hydrogen = com.example.core.ai.AiModelOption.GEMINI_4_HYDROGEN
+        val lite = com.example.core.ai.AiModelOption.GEMINI_3_5_FLASH_LITE
+
+        assertEquals("gemini-3.8-flash", flash.id)
+        assertEquals("gemini-4-hydrogen", hydrogen.id)
+        assertEquals("gemini-3.5-flash-lite", lite.id)
+
+        // gemini-3.8-flash and gemini-4-hydrogen MUST NOT use MINIMAL (HTTP 400)
+        assertFalse(flash.thinkingLevelFor(deep = false) == com.google.firebase.ai.type.ThinkingLevel.MINIMAL)
+        assertFalse(hydrogen.thinkingLevelFor(deep = false) == com.google.firebase.ai.type.ThinkingLevel.MINIMAL)
+        assertEquals(com.google.firebase.ai.type.ThinkingLevel.HIGH, flash.thinkingLevelFor(deep = true))
+        assertEquals(com.google.firebase.ai.type.ThinkingLevel.HIGH, hydrogen.thinkingLevelFor(deep = true))
+        assertEquals(com.google.firebase.ai.type.ThinkingLevel.MINIMAL, lite.thinkingLevelFor(deep = false))
+        assertEquals(com.google.firebase.ai.type.ThinkingLevel.MEDIUM, lite.thinkingLevelFor(deep = true))
+
+        assertEquals(hydrogen, com.example.core.ai.AiModelOption.fromStored("gemini-4-hydrogen"))
+        assertEquals(flash, com.example.core.ai.AiModelOption.fromStored("nonexistent-model"))
+    }
+
+    @Test
+    fun `FirebaseAiLogicRepository formats uninitialized FirebaseApp and invalid App Check errors safely`() {
+        val initErr = IllegalStateException("Default FirebaseApp is not initialized in this process com.meyastra.mscan")
+        val initMsg = com.example.core.ai.FirebaseAiLogicRepository.formatFriendlyAiError(initErr)
+        assertTrue(initMsg.contains("Settings"))
+        assertTrue(com.example.core.ai.FirebaseAiLogicRepository.isSettingsRecoverableError(initErr))
+
+        val appCheckErr = IllegalStateException("Firebase App Check token is invalid.")
+        val appCheckMsg = com.example.core.ai.FirebaseAiLogicRepository.formatFriendlyAiError(appCheckErr)
+        assertTrue(appCheckMsg.contains("Open Settings"))
+        assertTrue(com.example.core.ai.FirebaseAiLogicRepository.isSettingsRecoverableError(appCheckErr))
+    }
 }

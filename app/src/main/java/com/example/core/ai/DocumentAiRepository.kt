@@ -30,7 +30,9 @@ data class AiChatMessage(
     val id: Long = System.nanoTime(),
     val isUser: Boolean,
     val text: String,
-    val timestampMs: Long = System.currentTimeMillis()
+    val timestampMs: Long = System.currentTimeMillis(),
+    val isError: Boolean = false,
+    val showSettingsAction: Boolean = false
 )
 
 /**
@@ -139,6 +141,8 @@ class GeminiUserKeyAiRepository(
         extractedText: String,
         history: List<AiChatMessage>,
         question: String,
+        modelOption: AiModelOption = AiModelOption.GEMINI_3_8_FLASH,
+        deepThinking: Boolean = false,
         onChunk: (String) -> Unit
     ): String {
         val apiKey = keyStore.getApiKey()
@@ -146,6 +150,9 @@ class GeminiUserKeyAiRepository(
 
         val contextBlock = buildString {
             appendLine("You are M-Scan's helpful document assistant. Answer concisely in clear plain text (no emojis). Support Khmer and English naturally.")
+            if (deepThinking) {
+                appendLine("Deep mode is enabled: verify every detail, date, and figure carefully before answering.")
+            }
             appendLine("Document name: $documentName")
             if (extractedText.isBlank()) {
                 appendLine("Document text: [No OCR text extracted yet. Mention running OCR if specific text is needed.]")
@@ -169,6 +176,7 @@ class GeminiUserKeyAiRepository(
         return callGeminiStreaming(
             apiKey = apiKey,
             payloadStr = buildTextPayload(contextBlock, maxOutputTokens = 2048),
+            preferredCandidates = modelOption.restCandidates,
             onChunk = onChunk
         )
     }
@@ -224,6 +232,8 @@ class GeminiUserKeyAiRepository(
         payload: UploadedDocumentPayload,
         history: List<AiChatMessage>,
         question: String,
+        modelOption: AiModelOption = AiModelOption.GEMINI_3_8_FLASH,
+        deepThinking: Boolean = false,
         onChunk: (String) -> Unit
     ): String {
         val apiKey = keyStore.getApiKey()
@@ -231,6 +241,9 @@ class GeminiUserKeyAiRepository(
         val instruction = buildString {
             appendLine("You are M-Scan's document assistant answering a question about \"${payload.fileName}\".")
             appendLine("Answer clearly grounded in the file content (plain text, no emojis). Support Khmer and English.")
+            if (deepThinking) {
+                appendLine("Deep mode is enabled: check dates, totals, and subtle clauses carefully before answering.")
+            }
             val recent = history.takeLast(6)
             if (recent.isNotEmpty()) {
                 appendLine()
@@ -245,6 +258,30 @@ class GeminiUserKeyAiRepository(
         return callGeminiStreaming(
             apiKey = apiKey,
             payloadStr = buildFilePayload(payload, instruction, maxOutputTokens = 2048),
+            preferredCandidates = modelOption.restCandidates,
+            onChunk = onChunk
+        )
+    }
+
+    suspend fun translateTextStreaming(
+        text: String,
+        sourceLanguageName: String,
+        targetLanguageName: String,
+        onChunk: (String) -> Unit
+    ): String {
+        val apiKey = keyStore.getApiKey()
+            ?: throw IllegalStateException("Add your Gemini API key in Settings to translate text.")
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return ""
+        val prompt = buildString {
+            append("Translate the following text from $sourceLanguageName to $targetLanguageName. ")
+            append("Preserve natural meaning, names, numbers, and script accurately (including Khmer Unicode). ")
+            append("Return ONLY the translated text without quotes, labels, or explanations:\n\n")
+            append(trimmed.take(6_000))
+        }
+        return callGeminiStreaming(
+            apiKey = apiKey,
+            payloadStr = buildTextPayload(prompt, maxOutputTokens = 1024, disableThinking = true),
             onChunk = onChunk
         )
     }
@@ -497,6 +534,7 @@ class GeminiUserKeyAiRepository(
     private suspend fun callGeminiStreaming(
         apiKey: String,
         payloadStr: String,
+        preferredCandidates: List<String> = emptyList(),
         onChunk: (String) -> Unit
     ): String = withContext(Dispatchers.IO) {
         val keyHash = apiKey.hashCode()
@@ -506,20 +544,24 @@ class GeminiUserKeyAiRepository(
         }
 
         val attempted = LinkedHashSet<String>()
-        val initialModel = cachedModelName ?: FALLBACK_CANDIDATES.first()
+        val initialModel = preferredCandidates.firstOrNull() ?: cachedModelName ?: FALLBACK_CANDIDATES.first()
 
         val firstAttempt = executeStreamGenerateContent(apiKey, initialModel, payloadStr, onChunk)
         attempted += initialModel
         when (firstAttempt) {
             is AttemptResult.Success -> {
-                cachedModelName = initialModel
+                if (preferredCandidates.isEmpty()) cachedModelName = initialModel
                 return@withContext firstAttempt.text
             }
             is AttemptResult.FatalError -> throw IOException(firstAttempt.message)
-            is AttemptResult.ModelUnavailable -> cachedModelName = null
+            is AttemptResult.ModelUnavailable -> {
+                if (initialModel == cachedModelName) cachedModelName = null
+            }
         }
 
         val candidates = LinkedHashSet<String>().apply {
+            addAll(preferredCandidates)
+            cachedModelName?.let { add(it) }
             addAll(discoverAvailableModels(apiKey))
             addAll(FALLBACK_CANDIDATES)
             removeAll(attempted)
@@ -529,7 +571,7 @@ class GeminiUserKeyAiRepository(
         for (model in candidates) {
             when (val attempt = executeStreamGenerateContent(apiKey, model, payloadStr, onChunk)) {
                 is AttemptResult.Success -> {
-                    cachedModelName = model
+                    if (preferredCandidates.isEmpty()) cachedModelName = model
                     return@withContext attempt.text
                 }
                 is AttemptResult.FatalError -> throw IOException(attempt.message)

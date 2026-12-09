@@ -43,7 +43,9 @@ data class UserPreferences(
     val includeBetaUpdates: Boolean = false,
     val lastUpdateCheckTimestamp: Long = 0L,
     val librarySortOption: String = "DATE_DESC",
-    val libraryGridView: Boolean = false
+    val libraryGridView: Boolean = false,
+    val aiModelId: String = "gemini-3.8-flash",
+    val aiDeepThinking: Boolean = false
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -66,6 +68,8 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check")
         val LIBRARY_SORT_OPTION = stringPreferencesKey("library_sort_option")
         val LIBRARY_GRID_VIEW = booleanPreferencesKey("library_grid_view")
+        val AI_MODEL_ID = stringPreferencesKey("ai_model_id")
+        val AI_DEEP_THINKING = booleanPreferencesKey("ai_deep_thinking")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.mScanDataStore.data
@@ -97,7 +101,9 @@ class UserPreferencesRepository(private val context: Context) {
             includeBetaUpdates = prefs[Keys.INCLUDE_BETA] ?: false,
             lastUpdateCheckTimestamp = prefs[Keys.LAST_UPDATE_CHECK] ?: 0L,
             librarySortOption = prefs[Keys.LIBRARY_SORT_OPTION] ?: "DATE_DESC",
-            libraryGridView = prefs[Keys.LIBRARY_GRID_VIEW] ?: false
+            libraryGridView = prefs[Keys.LIBRARY_GRID_VIEW] ?: false,
+            aiModelId = prefs[Keys.AI_MODEL_ID] ?: "gemini-3.8-flash",
+            aiDeepThinking = prefs[Keys.AI_DEEP_THINKING] ?: false
         )
     }
 
@@ -170,5 +176,13 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setLibraryGridView(isGrid: Boolean) {
         context.mScanDataStore.edit { it[Keys.LIBRARY_GRID_VIEW] = isGrid }
+    }
+
+    suspend fun setAiModelId(modelId: String) {
+        context.mScanDataStore.edit { it[Keys.AI_MODEL_ID] = modelId }
+    }
+
+    suspend fun setAiDeepThinking(enabled: Boolean) {
+        context.mScanDataStore.edit { it[Keys.AI_DEEP_THINKING] = enabled }
     }
 }

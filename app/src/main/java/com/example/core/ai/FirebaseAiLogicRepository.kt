@@ -2,6 +2,7 @@ package com.example.core.ai
 
 import android.util.Log
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -101,8 +102,16 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
         )
     }
 
-    private fun createGeneralModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-        Firebase.ai.generativeModel(
+    private fun ensureFirebaseInitialized() {
+        val ready = runCatching { FirebaseApp.getInstance() }.isSuccess
+        if (!ready) {
+            throw IllegalStateException(FIREBASE_NOT_INIT_MESSAGE)
+        }
+    }
+
+    private fun createGeneralModel(modelName: String, level: ThinkingLevel): GenerativeModel {
+        ensureFirebaseInitialized()
+        return Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
                 maxOutputTokens = 4096
@@ -111,13 +120,15 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
                 }
             }
         )
+    }
 
     private fun createFastGeneralModel(
         modelName: String,
         level: ThinkingLevel,
         maxTokens: Int = 320
-    ): GenerativeModel =
-        Firebase.ai.generativeModel(
+    ): GenerativeModel {
+        ensureFirebaseInitialized()
+        return Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
                 maxOutputTokens = maxTokens
@@ -126,22 +137,26 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
                 }
             }
         )
+    }
 
     private fun createStructuredModel(
         modelName: String,
         level: ThinkingLevel,
         schema: Schema
-    ): GenerativeModel = Firebase.ai.generativeModel(
-        modelName = modelName,
-        generationConfig = generationConfig {
-            responseMimeType = "application/json"
-            responseSchema = schema
-            maxOutputTokens = 4096
-            thinkingConfig = thinkingConfig {
-                thinkingLevel = level
+    ): GenerativeModel {
+        ensureFirebaseInitialized()
+        return Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = schema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
             }
-        }
-    )
+        )
+    }
 
     private val primaryModel by lazy {
         createGeneralModel("gemini-4-hydrogen", ThinkingLevel.LOW)
@@ -301,12 +316,22 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
         extractedText: String,
         history: List<AiChatMessage>,
         question: String,
+        modelOption: AiModelOption = AiModelOption.GEMINI_3_8_FLASH,
+        deepThinking: Boolean = false,
         onChunk: (String) -> Unit
     ): String {
+        ensureFirebaseInitialized()
+        val selectedPrimary = createGeneralModel(
+            modelName = modelOption.id,
+            level = modelOption.thinkingLevelFor(deepThinking)
+        )
         val chatHistory = buildList<Content> {
             val systemContext = buildString {
                 appendLine("You are M-Scan's document assistant. Answer concisely in clear plain text with no emojis.")
                 appendLine("Support both Khmer (ភាសាខ្មែរ) and English naturally based on the user's question.")
+                if (deepThinking) {
+                    appendLine("Deep mode is enabled: check dates, numbers, and subtle details carefully before answering.")
+                }
                 appendLine("Document name: $documentName")
                 if (extractedText.isBlank()) {
                     appendLine("Document text: [No OCR text extracted yet. Mention running OCR if exact wording is needed.]")
@@ -322,7 +347,7 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             }
         }
 
-        val reply = runWithFallback { model ->
+        val reply = runWithFallback(primary = selectedPrimary, fallback = fallbackModel) { model ->
             val chat = model.startChat(history = chatHistory)
             val accumulated = StringBuilder()
             chat.sendMessageStream(question).collect { chunk ->
@@ -400,13 +425,23 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
         payload: UploadedDocumentPayload,
         history: List<AiChatMessage>,
         question: String,
+        modelOption: AiModelOption = AiModelOption.GEMINI_3_8_FLASH,
+        deepThinking: Boolean = false,
         onChunk: (String) -> Unit
     ): String {
+        ensureFirebaseInitialized()
+        val selectedPrimary = createGeneralModel(
+            modelName = modelOption.id,
+            level = modelOption.thinkingLevelFor(deepThinking)
+        )
         val promptContent = buildFilePromptContent(
             payload = payload,
             instruction = buildString {
                 appendLine("You are M-Scan's document assistant answering a question about the uploaded file \"${payload.fileName}\".")
                 appendLine("Answer clearly and accurately grounded in the file content (plain text, no emojis). Support Khmer and English.")
+                if (deepThinking) {
+                    appendLine("Deep mode is enabled: verify every detail, figure, and clause thoroughly before answering.")
+                }
                 val recent = history.takeLast(6)
                 if (recent.isNotEmpty()) {
                     appendLine()
@@ -420,7 +455,7 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
             }
         )
 
-        val reply = runWithFallback { model ->
+        val reply = runWithFallback(primary = selectedPrimary, fallback = fallbackModel) { model ->
             val accumulated = StringBuilder()
             model.generateContentStream(promptContent).collect { chunk ->
                 val delta = chunk.text
@@ -812,6 +847,36 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
         return res.sourceTranscript to res.outputText
     }
 
+    suspend fun translateTextStreaming(
+        text: String,
+        sourceLanguageName: String,
+        targetLanguageName: String,
+        onChunk: (String) -> Unit
+    ): String {
+        ensureFirebaseInitialized()
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return ""
+        val prompt = buildString {
+            append("Translate the following text from $sourceLanguageName to $targetLanguageName. ")
+            append("Preserve natural meaning, names, numbers, and script accurately (including Khmer Unicode). ")
+            append("Return ONLY the translated text without quotes, labels, or explanations:\n\n")
+            append(trimmed.take(6_000))
+        }
+        val fastTranslator = createFastGeneralModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, maxTokens = 1024)
+        val fallbackTranslator = createFastGeneralModel("gemini-4-hydrogen", ThinkingLevel.LOW, maxTokens = 1024)
+        return runWithFallback(primary = fastTranslator, fallback = fallbackTranslator) { model ->
+            val accumulated = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    accumulated.append(delta)
+                    onChunk(accumulated.toString())
+                }
+            }
+            accumulated.toString().trim()
+        }
+    }
+
     private fun domainOf(url: String): String =
         url.removePrefix("https://").removePrefix("http://").substringBefore('/').removePrefix("www.")
 
@@ -848,6 +913,34 @@ class FirebaseAiLogicRepository : DocumentAiRepository {
         private const val TAG = "FirebaseAiLogicRepo"
         private const val PRIMARY_TIMEOUT_MS = 25_000L
         private const val FALLBACK_TIMEOUT_MS = 35_000L
+        const val FIREBASE_NOT_INIT_MESSAGE =
+            "Firebase AI is not initialized in this build. Open Settings to add a Gemini API key, or reinstall the signed release."
+
+        fun isSettingsRecoverableError(error: Throwable): Boolean {
+            val raw = (error.message.orEmpty() + " " + error.cause?.message.orEmpty()).lowercase()
+            return "default firebaseapp is not initialized" in raw ||
+                "firebase ai is not initialized" in raw ||
+                "app check" in raw ||
+                "token is invalid" in raw ||
+                "api key" in raw ||
+                "403" in raw ||
+                "401" in raw
+        }
+
+        fun formatFriendlyAiError(error: Throwable): String {
+            val raw = error.message.orEmpty()
+            val lower = (raw + " " + error.cause?.message.orEmpty()).lowercase()
+            return when {
+                "default firebaseapp is not initialized" in lower || "firebase ai is not initialized" in lower ->
+                    FIREBASE_NOT_INIT_MESSAGE
+                "app check" in lower || "token is invalid" in lower ->
+                    "Firebase App Check rejected this build's token (common on sideloaded or custom-signed APKs). Tap Open Settings to add your own Gemini API key token so Gemini works immediately."
+                error is TimeoutCancellationException || "timed out" in lower || "timeout" in lower ->
+                    "Gemini AI timed out. Check your internet connection and try again."
+                raw.isNotBlank() -> raw
+                else -> "Unable to reach Gemini AI right now. Please try again."
+            }
+        }
 
         private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
         private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")

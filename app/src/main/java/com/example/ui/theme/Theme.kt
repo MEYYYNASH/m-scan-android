@@ -239,12 +239,68 @@ private fun buildLibraryColorRoles(darkTheme: Boolean, accent: Color): LibraryCo
     }
 }
 
+@Immutable
+data class AiHubColorRoles(
+    val isDark: Boolean,
+    val bg1: Color,
+    val bg2: Color,
+    val card: Color,
+    val ink: Color,
+    val sub: Color,
+    val line: Color,
+    val teal: Color,
+    val tealT: Color,
+    val tealD: Color,
+    val user: Color,
+    val onUser: Color,
+    val blobAlpha: Float
+)
+
+private fun buildAiHubColorRoles(darkTheme: Boolean): AiHubColorRoles =
+    if (!darkTheme) {
+        AiHubColorRoles(
+            isDark = false,
+            bg1 = AiHubLightBg1,
+            bg2 = AiHubLightBg2,
+            card = AiHubLightCard,
+            ink = AiHubLightInk,
+            sub = AiHubLightSub,
+            line = AiHubLightLine,
+            teal = AiHubLightTeal,
+            tealT = AiHubLightTealT,
+            tealD = AiHubLightTealD,
+            user = AiHubLightUser,
+            onUser = AiHubLightOnUser,
+            blobAlpha = 0.50f
+        )
+    } else {
+        AiHubColorRoles(
+            isDark = true,
+            bg1 = AiHubDarkBg1,
+            bg2 = AiHubDarkBg2,
+            card = AiHubDarkCard,
+            ink = AiHubDarkInk,
+            sub = AiHubDarkSub,
+            line = AiHubDarkLine,
+            teal = AiHubDarkTeal,
+            tealT = AiHubDarkTealT,
+            tealD = AiHubDarkTealD,
+            user = AiHubDarkUser,
+            onUser = AiHubDarkOnUser,
+            blobAlpha = 0.22f
+        )
+    }
+
 val LocalMScanColors = staticCompositionLocalOf {
     buildExtendedColors(darkTheme = false, action = MScanAccentOrange, selected = MScanLime)
 }
 
 val LocalLibraryColors = staticCompositionLocalOf {
     buildLibraryColorRoles(darkTheme = false, accent = MScanAccentOrange)
+}
+
+val LocalAiHubColors = staticCompositionLocalOf {
+    buildAiHubColorRoles(darkTheme = false)
 }
 
 val LocalReducedMotion = staticCompositionLocalOf { false }
@@ -348,10 +404,14 @@ fun MScanTheme(
     val libraryColors = remember(darkTheme, actionColor) {
         buildLibraryColorRoles(darkTheme, actionColor)
     }
+    val aiHubColors = remember(darkTheme) {
+        buildAiHubColorRoles(darkTheme)
+    }
 
     CompositionLocalProvider(
         LocalMScanColors provides extended,
         LocalLibraryColors provides libraryColors,
+        LocalAiHubColors provides aiHubColors,
         LocalReducedMotion provides reducedMotion
     ) {
         MaterialTheme(

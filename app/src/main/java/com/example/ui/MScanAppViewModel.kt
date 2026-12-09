@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.ai.AiChatMessage
+import com.example.core.ai.AiModelOption
 import com.example.core.ai.AiProgressMath
 import com.example.core.ai.AudioRecorderHelper
 import com.example.core.ai.DeepResearchClient
@@ -151,6 +152,14 @@ data class AudioTranscriptionUiState(
     val isReplyingWithAi: Boolean = false,
     val aiReplyError: String? = null,
     val error: String? = null
+)
+
+data class TextTranslationUiState(
+    val sourceText: String = "",
+    val translatedText: String = "",
+    val isTranslating: Boolean = false,
+    val error: String? = null,
+    val showSettingsAction: Boolean = false
 )
 
 data class OcrUiState(
@@ -308,6 +317,10 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     val audioTranscriptionState: StateFlow<AudioTranscriptionUiState> = _audioTranscriptionState.asStateFlow()
     private var transcriptionMeterJob: Job? = null
     private var transcriptionTaskJob: Job? = null
+
+    private val _textTranslationState = MutableStateFlow(TextTranslationUiState())
+    val textTranslationState: StateFlow<TextTranslationUiState> = _textTranslationState.asStateFlow()
+    private var textTranslationJob: Job? = null
 
     private val _deepResearchState = MutableStateFlow(DeepResearchUiState())
     val deepResearchState: StateFlow<DeepResearchUiState> = _deepResearchState.asStateFlow()
@@ -1426,10 +1439,24 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     isLoadingSummary = false,
                     progressFraction = 0f,
                     progressStage = "",
-                    error = e.localizedMessage ?: "AI analysis failed"
+                    error = FirebaseAiLogicRepository.formatFriendlyAiError(e)
                 )
             }
         }
+    }
+
+    fun setAiModel(option: AiModelOption) {
+        viewModelScope.launch { preferencesRepository.setAiModelId(option.id) }
+    }
+
+    fun setAiDeepThinking(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAiDeepThinking(enabled) }
+    }
+
+    fun selectAiDocumentForChat(docId: Long?) {
+        if (_aiState.value.selectedDocumentId == docId) return
+        analyzeDocumentJob?.cancel()
+        _aiState.value = AiScreenState(selectedDocumentId = docId)
     }
 
     fun clearAiDocsError() {
@@ -1437,13 +1464,30 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         _uploadedFileAiState.value = _uploadedFileAiState.value.copy(error = null)
     }
 
-    fun askAiAboutDocument(doc: DocumentEntity, question: String) {
+    fun askAiAboutDocument(doc: DocumentEntity?, question: String) {
         val trimmed = question.trim()
-        if (trimmed.isEmpty() || !isOnline.value) return
+        if (trimmed.isEmpty()) return
+        if (!isOnline.value) {
+            val userMsg = AiChatMessage(isUser = true, text = trimmed)
+            val errMsg = AiChatMessage(
+                isUser = false,
+                text = "You are offline. Connect to the internet to ask Gemini AI.",
+                isError = true
+            )
+            _aiState.value = _aiState.value.copy(
+                chatMessages = _aiState.value.chatMessages + userMsg + errMsg
+            )
+            return
+        }
+        val selectedModel = AiModelOption.fromStored(preferences.value.aiModelId)
+        val deepMode = preferences.value.aiDeepThinking
+        val docName = doc?.name ?: "M-Scan Workspace"
+        val docText = doc?.ocrText.orEmpty()
         viewModelScope.launch {
             val userMsg = AiChatMessage(isUser = true, text = trimmed)
             val updatedHistory = _aiState.value.chatMessages + userMsg
             _aiState.value = _aiState.value.copy(
+                selectedDocumentId = doc?.id,
                 chatMessages = updatedHistory,
                 streamingAnswer = "",
                 isAnswering = true,
@@ -1452,20 +1496,24 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
             try {
                 val reply = if (apiKeyStore.hasApiKey()) {
                     userKeyAiRepo.askQuestionStreaming(
-                        documentName = doc.name,
-                        extractedText = doc.ocrText,
-                        history = updatedHistory.dropLast(1),
+                        documentName = docName,
+                        extractedText = docText,
+                        history = updatedHistory.dropLast(1).filterNot { it.isError },
                         question = trimmed,
+                        modelOption = selectedModel,
+                        deepThinking = deepMode,
                         onChunk = { partial ->
                             _aiState.value = _aiState.value.copy(streamingAnswer = partial)
                         }
                     )
                 } else {
                     firebaseAiRepo.askQuestionStreaming(
-                        documentName = doc.name,
-                        extractedText = doc.ocrText,
-                        history = updatedHistory.dropLast(1),
+                        documentName = docName,
+                        extractedText = docText,
+                        history = updatedHistory.dropLast(1).filterNot { it.isError },
                         question = trimmed,
+                        modelOption = selectedModel,
+                        deepThinking = deepMode,
                         onChunk = { partial ->
                             _aiState.value = _aiState.value.copy(streamingAnswer = partial)
                         }
@@ -1479,13 +1527,19 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val msg = e.localizedMessage ?: "Unable to reach Gemini AI"
+                val msg = FirebaseAiLogicRepository.formatFriendlyAiError(e)
+                val recoverable = FirebaseAiLogicRepository.isSettingsRecoverableError(e)
                 _aiState.value = _aiState.value.copy(
+                    chatMessages = updatedHistory + AiChatMessage(
+                        isUser = false,
+                        text = msg,
+                        isError = true,
+                        showSettingsAction = recoverable
+                    ),
                     streamingAnswer = "",
                     isAnswering = false,
-                    error = msg
+                    error = null
                 )
-                emitIsland(TopIslandKind.ERROR, msg)
             }
         }
     }
@@ -1560,7 +1614,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 throw e
             } catch (e: Exception) {
                 tickerJob.cancel()
-                val msg = e.localizedMessage ?: "Failed to analyze selected file."
+                val msg = FirebaseAiLogicRepository.formatFriendlyAiError(e)
                 _uploadedFileAiState.value = _uploadedFileAiState.value.copy(
                     isAnalyzing = false,
                     progressFraction = 0f,
@@ -1575,7 +1629,21 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
     fun askAboutUploadedFile(question: String) {
         val trimmed = question.trim()
         val payload = _uploadedFileAiState.value.payload ?: return
-        if (trimmed.isEmpty() || !isOnline.value) return
+        if (trimmed.isEmpty()) return
+        if (!isOnline.value) {
+            val userMsg = AiChatMessage(isUser = true, text = trimmed)
+            val errMsg = AiChatMessage(
+                isUser = false,
+                text = "You are offline. Connect to the internet to ask about ${payload.fileName}.",
+                isError = true
+            )
+            _uploadedFileAiState.value = _uploadedFileAiState.value.copy(
+                chatMessages = _uploadedFileAiState.value.chatMessages + userMsg + errMsg
+            )
+            return
+        }
+        val selectedModel = AiModelOption.fromStored(preferences.value.aiModelId)
+        val deepMode = preferences.value.aiDeepThinking
         viewModelScope.launch {
             val userMsg = AiChatMessage(isUser = true, text = trimmed)
             val updatedHistory = _uploadedFileAiState.value.chatMessages + userMsg
@@ -1589,8 +1657,10 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 val reply = if (apiKeyStore.hasApiKey()) {
                     userKeyAiRepo.askAboutUploadedFileStreaming(
                         payload = payload,
-                        history = updatedHistory.dropLast(1),
+                        history = updatedHistory.dropLast(1).filterNot { it.isError },
                         question = trimmed,
+                        modelOption = selectedModel,
+                        deepThinking = deepMode,
                         onChunk = { partial ->
                             _uploadedFileAiState.value = _uploadedFileAiState.value.copy(streamingAnswer = partial)
                         }
@@ -1598,8 +1668,10 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 } else {
                     firebaseAiRepo.askAboutUploadedFileStreaming(
                         payload = payload,
-                        history = updatedHistory.dropLast(1),
+                        history = updatedHistory.dropLast(1).filterNot { it.isError },
                         question = trimmed,
+                        modelOption = selectedModel,
+                        deepThinking = deepMode,
                         onChunk = { partial ->
                             _uploadedFileAiState.value = _uploadedFileAiState.value.copy(streamingAnswer = partial)
                         }
@@ -1613,13 +1685,19 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val msg = e.localizedMessage ?: "Unable to answer file question."
+                val msg = FirebaseAiLogicRepository.formatFriendlyAiError(e)
+                val recoverable = FirebaseAiLogicRepository.isSettingsRecoverableError(e)
                 _uploadedFileAiState.value = _uploadedFileAiState.value.copy(
+                    chatMessages = updatedHistory + AiChatMessage(
+                        isUser = false,
+                        text = msg,
+                        isError = true,
+                        showSettingsAction = recoverable
+                    ),
                     streamingAnswer = "",
                     isAnswering = false,
-                    error = msg
+                    error = null
                 )
-                emitIsland(TopIslandKind.ERROR, msg)
             }
         }
     }
@@ -1665,6 +1743,78 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
 
     fun clearLiveTranslationError() {
         liveTranslationClient.clearError()
+    }
+
+    fun translateInputText(
+        text: String,
+        source: TranslationLanguage,
+        target: TranslationLanguage,
+        immediate: Boolean = false
+    ) {
+        textTranslationJob?.cancel()
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            _textTranslationState.value = TextTranslationUiState(sourceText = text)
+            return
+        }
+        _textTranslationState.value = _textTranslationState.value.copy(
+            sourceText = text,
+            isTranslating = true,
+            error = null,
+            showSettingsAction = false
+        )
+        if (!isOnline.value) {
+            _textTranslationState.value = _textTranslationState.value.copy(
+                isTranslating = false,
+                error = "Connect to the internet to translate text with Gemini AI."
+            )
+            return
+        }
+        textTranslationJob = viewModelScope.launch {
+            if (!immediate) delay(420L)
+            try {
+                val srcName = "${source.label} (${source.nativeLabel})"
+                val dstName = "${target.label} (${target.nativeLabel})"
+                val result = if (apiKeyStore.hasApiKey()) {
+                    userKeyAiRepo.translateTextStreaming(
+                        text = trimmed,
+                        sourceLanguageName = srcName,
+                        targetLanguageName = dstName,
+                        onChunk = { partial ->
+                            _textTranslationState.value = _textTranslationState.value.copy(
+                                translatedText = partial
+                            )
+                        }
+                    )
+                } else {
+                    firebaseAiRepo.translateTextStreaming(
+                        text = trimmed,
+                        sourceLanguageName = srcName,
+                        targetLanguageName = dstName,
+                        onChunk = { partial ->
+                            _textTranslationState.value = _textTranslationState.value.copy(
+                                translatedText = partial
+                            )
+                        }
+                    )
+                }
+                _textTranslationState.value = _textTranslationState.value.copy(
+                    translatedText = result,
+                    isTranslating = false,
+                    error = null,
+                    showSettingsAction = false
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                val msg = FirebaseAiLogicRepository.formatFriendlyAiError(e)
+                _textTranslationState.value = _textTranslationState.value.copy(
+                    isTranslating = false,
+                    error = msg,
+                    showSettingsAction = FirebaseAiLogicRepository.isSettingsRecoverableError(e)
+                )
+            }
+        }
     }
 
     // --- AI Hub: Audio Transcription (Live VAD Captions + Inline AI Reply) ---
@@ -1728,7 +1878,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     throw ce
                 } catch (e: Exception) {
                     _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
-                        error = e.localizedMessage
+                        error = FirebaseAiLogicRepository.formatFriendlyAiError(e)
                     )
                 } finally {
                     _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
@@ -1854,7 +2004,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 throw e
             } catch (e: Exception) {
                 tickerJob.cancel()
-                val msg = e.localizedMessage ?: "Audio transcription failed."
+                val msg = FirebaseAiLogicRepository.formatFriendlyAiError(e)
                 _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                     isTranscribing = false,
                     transcribingProgress = 0f,
@@ -1955,7 +2105,7 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 throw e
             } catch (e: Exception) {
                 tickerJob.cancel()
-                val msg = e.localizedMessage ?: "Unable to transcribe audio file."
+                val msg = FirebaseAiLogicRepository.formatFriendlyAiError(e)
                 _audioTranscriptionState.value = _audioTranscriptionState.value.copy(
                     isTranscribing = false,
                     transcribingProgress = 0f,

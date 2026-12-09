@@ -1,68 +1,91 @@
 package com.example.ui.assistant
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.ai.AiModelOption
 import com.example.ui.MScanAppViewModel
 import com.example.ui.components.GlassOfflineBanner
-import com.example.ui.components.GlassSurface
-import com.example.ui.components.MScanIcons
 import com.example.ui.components.pressScale
-import com.example.ui.theme.LocalMScanColors
-import com.example.ui.theme.MScanRadii
+import com.example.ui.theme.AiAmbientBlobIndigo
+import com.example.ui.theme.AiAmbientBlobTeal
+import com.example.ui.theme.AiHubType
+import com.example.ui.theme.LocalAiHubColors
+import com.example.ui.theme.LocalReducedMotion
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-enum class AiHubTab(
-    val routeKey: String,
-    val label: String,
-    val icon: ImageVector,
-    val testTag: String
-) {
-    DOCS("docs", "Docs & Files", MScanIcons.Document, "ai_tab_docs"),
-    TRANSLATE("translate", "Live Translate", MScanIcons.Translate, "ai_tab_translate"),
-    TRANSCRIBE("transcribe", "Transcribe", MScanIcons.AudioWave, "ai_tab_transcribe"),
-    RESEARCH("research", "Deep Research", MScanIcons.Globe, "ai_tab_research");
-
-    companion object {
-        fun fromKey(key: String?): AiHubTab =
-            entries.firstOrNull { it.routeKey.equals(key, ignoreCase = true) } ?: DOCS
-    }
-}
-
+/**
+ * Redesigned AI Hub screen matching mscan-ai-chat-v2.html while preserving M-Scan's
+ * Firebase AI Logic calls, Room document catalog, DataStore preferences, and navigation contract.
+ */
 @Composable
 fun AiAssistantScreen(
     viewModel: MScanAppViewModel,
@@ -72,9 +95,16 @@ fun AiAssistantScreen(
     onOpenOcr: (Long) -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    val colors = LocalAiHubColors.current
+    val reducedMotion = LocalReducedMotion.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     val activeDocs by viewModel.activeDocuments.collectAsStateWithLifecycle()
+    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val aiState by viewModel.aiState.collectAsStateWithLifecycle()
+    val uploadedState by viewModel.uploadedFileAiState.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
-    val ext = LocalMScanColors.current
 
     var activeTabName by rememberSaveable(initialTabKey) {
         mutableStateOf(AiHubTab.fromKey(initialTabKey).name)
@@ -83,162 +113,400 @@ fun AiAssistantScreen(
         runCatching { AiHubTab.valueOf(activeTabName) }.getOrDefault(AiHubTab.DOCS)
     }
 
-    var selectedDocId by remember(initialDocumentId, activeDocs) {
-        mutableStateOf(initialDocumentId ?: activeDocs.firstOrNull()?.id)
+    var selectedDocId by rememberSaveable(initialDocumentId) {
+        mutableStateOf(initialDocumentId)
+    }
+    LaunchedEffect(activeDocs, selectedDocId) {
+        if (selectedDocId == null && activeDocs.isNotEmpty()) {
+            selectedDocId = activeDocs.first().id
+        }
+    }
+    val selectedDoc = remember(activeDocs, selectedDocId) {
+        activeDocs.firstOrNull { it.id == selectedDocId }
     }
 
-    val headerGradient = remember(ext.actionAccent, ext.isDark) {
-        Brush.verticalGradient(
-            colors = listOf(
-                ext.actionAccent.copy(alpha = if (ext.isDark) 0.11f else 0.06f),
-                Color.Transparent
-            )
-        )
+    val selectedModel = remember(prefs.aiModelId) { AiModelOption.fromStored(prefs.aiModelId) }
+    val deepThinking = prefs.aiDeepThinking
+
+    var promptText by rememberSaveable { mutableStateOf("") }
+    var modelMenuOpen by remember { mutableStateOf(false) }
+    var isVoiceListening by remember { mutableStateOf(false) }
+    var introPlayed by rememberSaveable { mutableStateOf(false) }
+
+    val isUsingUploaded = uploadedState.payload != null || uploadedState.isAnalyzing
+    val isBusy = if (isUsingUploaded) uploadedState.isAnswering else aiState.isAnswering
+
+    // Close the model menu on system Back before popping the AI Hub screen
+    BackHandler(enabled = modelMenuOpen) {
+        modelMenuOpen = false
     }
 
-    Column(
+    // Inline speech dictation into the composer field
+    val recognizerHolder = remember { mutableStateOf<SpeechRecognizer?>(null) }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { recognizerHolder.value?.destroy() }
+            recognizerHolder.value = null
+        }
+    }
+
+    fun stopDictation() {
+        runCatching { recognizerHolder.value?.stopListening() }
+        runCatching { recognizerHolder.value?.destroy() }
+        recognizerHolder.value = null
+        isVoiceListening = false
+    }
+
+    fun beginDictation() {
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            isVoiceListening = false
+            return
+        }
+        stopDictation()
+        val sr = SpeechRecognizer.createSpeechRecognizer(context)
+        recognizerHolder.value = sr
+        isVoiceListening = true
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) = Unit
+            override fun onBeginningOfSpeech() = Unit
+            override fun onRmsChanged(rmsdB: Float) = Unit
+            override fun onBufferReceived(buffer: ByteArray?) = Unit
+            override fun onEndOfSpeech() {
+                isVoiceListening = false
+            }
+            override fun onError(error: Int) {
+                stopDictation()
+            }
+            override fun onResults(results: Bundle?) {
+                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (spoken.isNotBlank()) promptText = spoken
+                stopDictation()
+            }
+            override fun onPartialResults(partialResults: Bundle?) {
+                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (partial.isNotBlank()) promptText = partial
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) = Unit
+        })
+        val voiceIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        }
+        runCatching { sr.startListening(voiceIntent) }.onFailure { stopDictation() }
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) beginDictation() else isVoiceListening = false
+    }
+
+    fun toggleVoiceInput() {
+        if (isVoiceListening) {
+            stopDictation()
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) beginDictation() else audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    fun sendCurrentPrompt() {
+        val text = promptText.trim()
+        if (text.isEmpty() || isBusy) return
+        promptText = ""
+        modelMenuOpen = false
+        if (isUsingUploaded) {
+            viewModel.askAboutUploadedFile(text)
+        } else {
+            viewModel.askAiAboutDocument(selectedDoc, text)
+        }
+    }
+
+    // One-time staggered rise-in animation on first load only (90ms step per section)
+    val shouldAnimateIntro = !introPlayed && !reducedMotion
+    LaunchedEffect(Unit) {
+        if (!introPlayed) {
+            delay(1050L)
+            introPlayed = true
+        }
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Transparent)
-            .navigationBarsPadding()
-            .imePadding()
+            .background(
+                Brush.verticalGradient(
+                    0.0f to colors.bg1,
+                    0.70f to colors.bg2,
+                    1.0f to colors.bg2
+                )
+            )
     ) {
-        // Unified AI Hub header + mode pill switcher
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(headerGradient)
-                .statusBarsPadding()
-                .padding(top = 10.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                GlassSurface(
-                    shape = MScanRadii.PillShape,
-                    strong = false,
-                    shadowElevation = 6.dp,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .pressScale(onClick = onBack)
-                        .testTag("ai_hub_back_btn")
-                ) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = MScanIcons.ArrowBack,
-                            contentDescription = "Back",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "AI Hub",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = when (activeTab) {
-                            AiHubTab.DOCS -> "Gemini AI · PDF & Office analyzer"
-                            AiHubTab.TRANSLATE -> "Live captions, translation & AI voice reply"
-                            AiHubTab.TRANSCRIBE -> "Real-time Khmer & English captions + AI reply"
-                            AiHubTab.RESEARCH -> "Deep Research & Search-Grounded Gemini"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+        // Drifting soft teal and indigo ambient orbs
+        AiHubAmbientBackdrop(blobAlpha = colors.blobAlpha)
 
-            // Glass mode pill bar
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 600.dp)
             ) {
-                items(AiHubTab.entries, key = { it.name }) { tab ->
-                    val selected = tab == activeTab
-                    GlassSurface(
-                        shape = MScanRadii.PillShape,
-                        strong = !selected,
-                        fillColor = if (selected) ext.actionAccent else null,
-                        borderColor = if (selected) Color.White.copy(alpha = 0.25f) else null,
-                        shadowElevation = if (selected) 8.dp else 4.dp,
+                // Header (--n:0)
+                StaggeredIntroSlot(index = 0, active = shouldAnimateIntro) {
+                    Row(
                         modifier = Modifier
-                            .height(48.dp)
-                            .pressScale { activeTabName = tab.name }
-                            .testTag(tab.testTag)
+                            .fillMaxWidth()
+                            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .height(48.dp)
-                                .padding(horizontal = 16.dp),
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(colors.card)
+                                .border(1.dp, colors.line, CircleShape)
+                                .pressScale(onClick = {
+                                    if (modelMenuOpen) modelMenuOpen = false else onBack()
+                                })
+                                .semantics { contentDescription = "Back" }
+                                .testTag("ai_hub_back_btn"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = tab.label,
-                                    tint = if (selected) ext.onActionAccent else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = tab.label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) ext.onActionAccent else MaterialTheme.colorScheme.onSurface
-                                )
-                            }
+                            Icon(
+                                imageVector = AiHubIcons.Back,
+                                contentDescription = null,
+                                tint = colors.ink,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "AI Hub",
+                                style = AiHubType.title,
+                                color = colors.ink
+                            )
+                            Text(
+                                text = "Gemini AI · PDF & Office analyzer",
+                                style = AiHubType.subtitle,
+                                color = colors.sub
+                            )
+                        }
+                    }
+                }
+
+                // Segmented 3-tab control (--n:1)
+                StaggeredIntroSlot(index = 1, active = shouldAnimateIntro) {
+                    AiSegmentedTabs(
+                        activeTab = activeTab,
+                        onSelectTab = { next ->
+                            modelMenuOpen = false
+                            activeTabName = next.name
+                        }
+                    )
+                }
+
+                if (!isOnline) {
+                    Box(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
+                        GlassOfflineBanner(
+                            message = "Offline. Connect to the internet to run Gemini AI."
+                        )
+                    }
+                }
+
+                // Active tab stage (--n:2)
+                StaggeredIntroSlot(
+                    index = 2,
+                    active = shouldAnimateIntro,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    AiTabStage(
+                        activeTab = activeTab,
+                        modifier = Modifier.fillMaxSize()
+                    ) { tab ->
+                        when (tab) {
+                            AiHubTab.DOCS -> AiDocsPanel(
+                                viewModel = viewModel,
+                                selectedDoc = selectedDoc,
+                                onSelectDoc = { selectedDocId = it },
+                                deepThinking = deepThinking,
+                                onOpenOcr = onOpenOcr,
+                                onOpenSettings = onOpenSettings
+                            )
+                            AiHubTab.TRANSLATE -> TranslatePanel(
+                                viewModel = viewModel,
+                                onOpenSettings = onOpenSettings
+                            )
+                            AiHubTab.TRANSCRIBE -> TranscribePanel(
+                                viewModel = viewModel,
+                                onOpenSettings = onOpenSettings
+                            )
+                        }
+                    }
+                }
+
+                // Bottom composer dock (--n:3) — slides down & fades out on Translate / Transcribe
+                AnimatedVisibility(
+                    visible = activeTab == AiHubTab.DOCS,
+                    enter = fadeIn(tween(if (reducedMotion) 0 else 350)) +
+                        slideInVertically(tween(if (reducedMotion) 0 else 500)) { (it * 1.4f).toInt() },
+                    exit = fadeOut(tween(if (reducedMotion) 0 else 300)) +
+                        slideOutVertically(tween(if (reducedMotion) 0 else 450)) { (it * 1.4f).toInt() }
+                ) {
+                    StaggeredIntroSlot(index = 3, active = shouldAnimateIntro) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 12.dp)
+                        ) {
+                            SuggestionChips(
+                                visible = !isBusy,
+                                onSelectSuggestion = { promptText = it }
+                            )
+                            ChatComposer(
+                                value = promptText,
+                                onValueChange = { promptText = it },
+                                selectedModel = selectedModel,
+                                modelMenuExpanded = modelMenuOpen,
+                                onToggleModelMenu = { modelMenuOpen = !modelMenuOpen },
+                                deepThinking = deepThinking,
+                                onToggleDeep = { viewModel.setAiDeepThinking(!deepThinking) },
+                                isBusy = isBusy,
+                                isListening = isVoiceListening,
+                                onSend = ::sendCurrentPrompt,
+                                onVoiceClick = ::toggleVoiceInput
+                            )
                         }
                     }
                 }
             }
-        }
 
-        if (!isOnline) {
-            Box(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
-                GlassOfflineBanner(
-                    message = "You are offline. Connect to the internet to run Gemini AI tools."
+            // Dismiss scrim + upward-anchored dark model picker popover
+            if (modelMenuOpen) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { modelMenuOpen = false }
+                        )
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 600.dp),
+                contentAlignment = Alignment.BottomStart
+            ) {
+                ModelMenu(
+                    expanded = modelMenuOpen && activeTab == AiHubTab.DOCS,
+                    selectedModel = selectedModel,
+                    onSelectModel = { picked ->
+                        viewModel.setAiModel(picked)
+                        scope.launch {
+                            delay(if (reducedMotion) 0L else 180L)
+                            modelMenuOpen = false
+                        }
+                    },
+                    modifier = Modifier
+                        .padding(start = 24.dp, bottom = 96.dp)
                 )
             }
         }
+    }
+}
 
-        when (activeTab) {
-            AiHubTab.DOCS -> AiDocsTab(
-                viewModel = viewModel,
-                selectedDocId = selectedDocId,
-                onSelectDocId = { selectedDocId = it },
-                onOpenOcr = onOpenOcr,
-                onOpenSettings = onOpenSettings,
-                modifier = Modifier.weight(1f)
-            )
-            AiHubTab.TRANSLATE -> LiveTranslateTab(
-                viewModel = viewModel,
-                onOpenSettings = onOpenSettings,
-                modifier = Modifier.weight(1f)
-            )
-            AiHubTab.TRANSCRIBE -> TranscribeAudioTab(
-                viewModel = viewModel,
-                onAskAiWithSavedDocument = { savedDocId ->
-                    selectedDocId = savedDocId
-                    viewModel.clearUploadedFileAnalysis()
-                    activeTabName = AiHubTab.DOCS.name
-                },
-                onOpenSettings = onOpenSettings,
-                modifier = Modifier.weight(1f)
-            )
-            AiHubTab.RESEARCH -> DeepResearchTab(
-                viewModel = viewModel,
-                onOpenSettings = onOpenSettings,
-                modifier = Modifier.weight(1f)
-            )
+@Composable
+private fun StaggeredIntroSlot(
+    index: Int,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val risePx = with(LocalDensity.current) { 26.dp.toPx() }
+    val progress = remember { Animatable(if (active) 0f else 1f) }
+    LaunchedEffect(active) {
+        if (active) {
+            delay(index * 90L)
+            progress.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
+        } else {
+            progress.snapTo(1f)
         }
+    }
+    Box(
+        modifier = modifier.graphicsLayer {
+            alpha = progress.value
+            translationY = (1f - progress.value) * risePx
+        }
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun AiHubAmbientBackdrop(blobAlpha: Float) {
+    val reducedMotion = LocalReducedMotion.current
+    val drift = if (reducedMotion) {
+        0f
+    } else {
+        val infinite = rememberInfiniteTransition(label = "ai_backdrop_drift")
+        val value by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(16_000, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "orb_drift"
+        )
+        value
+    }
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val orbRadius = 210.dp.toPx()
+        val dx = 54.dp.toPx() * drift
+        val dy = 44.dp.toPx() * drift
+
+        val tealCenter = Offset(x = -30.dp.toPx() + dx, y = 20.dp.toPx() + dy)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    AiAmbientBlobTeal.copy(alpha = blobAlpha * 0.65f),
+                    Color.Transparent
+                ),
+                center = tealCenter,
+                radius = orbRadius * (1f + 0.14f * drift)
+            ),
+            radius = orbRadius * (1f + 0.14f * drift),
+            center = tealCenter
+        )
+
+        val indigoCenter = Offset(
+            x = size.width + 20.dp.toPx() - dx,
+            y = size.height - 130.dp.toPx() - dy
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    AiAmbientBlobIndigo.copy(alpha = blobAlpha * 0.65f),
+                    Color.Transparent
+                ),
+                center = indigoCenter,
+                radius = orbRadius * (1.14f - 0.14f * drift)
+            ),
+            radius = orbRadius * (1.14f - 0.14f * drift),
+            center = indigoCenter
+        )
     }
 }
