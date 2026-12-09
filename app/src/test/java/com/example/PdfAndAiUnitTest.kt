@@ -355,5 +355,21 @@ class PdfAndAiUnitTest {
 
         val placeholders = com.example.ui.assistant.placeholdersForSelectedFile("Example1.pdf")
         assertTrue(placeholders.first().contains("Example1.pdf"))
+
+        val listModeState = com.example.ui.assistant.FileChatHubState(
+            selectedFileId = null,
+            unreadFileIds = setOf("doc:2")
+        )
+        assertEquals(emptyList<com.example.core.ai.AiChatMessage>(), listModeState.messagesFor(null))
+        assertTrue(listModeState.hasUnread("doc:2"))
+
+        val summary = com.example.core.database.ChatFileSummary(
+            fileId = "doc:2",
+            messageCount = 4,
+            lastMessageText = "Invoice total is $42.00",
+            lastMessageAt = 999L
+        )
+        assertEquals("doc:2", summary.fileId)
+        assertEquals(4, summary.messageCount)
     }
 }

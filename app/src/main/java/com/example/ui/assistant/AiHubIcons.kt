@@ -85,6 +85,14 @@ object AiHubIcons {
         }
     }
 
+    val ChevronRight: ImageVector by lazy {
+        strokeIcon("ai_chevron_right") {
+            path(stroke = stroke, strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(9f, 6f); lineTo(15f, 12f); lineTo(9f, 18f)
+            }
+        }
+    }
+
     val ArrowUp: ImageVector by lazy {
         strokeIcon("ai_arrow_up") {
             path(stroke = stroke, strokeLineWidth = 2.2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {

@@ -308,6 +308,9 @@ class DocumentRepository(
     fun observeChatMessages(fileId: String): Flow<List<ChatMessageEntity>> =
         chatMessageDao?.observeMessagesForFile(fileId) ?: flowOf(emptyList())
 
+    fun observeChatSummaries(): Flow<List<com.example.core.database.ChatFileSummary>> =
+        chatMessageDao?.observeChatSummaries() ?: flowOf(emptyList())
+
     suspend fun getChatMessages(fileId: String): List<ChatMessageEntity> =
         chatMessageDao?.getMessagesForFile(fileId).orEmpty()
 

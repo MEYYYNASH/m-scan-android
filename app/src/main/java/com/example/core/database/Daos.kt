@@ -222,10 +222,34 @@ interface SearchHistoryDao {
     suspend fun clearAll()
 }
 
+data class ChatFileSummary(
+    val fileId: String,
+    val messageCount: Int,
+    val lastMessageText: String,
+    val lastMessageAt: Long
+)
+
 @Dao
 interface ChatMessageDao {
     @Query("SELECT * FROM chat_messages WHERE fileId = :fileId ORDER BY createdAt ASC, id ASC")
     fun observeMessagesForFile(fileId: String): Flow<List<ChatMessageEntity>>
+
+    @Query(
+        """
+        SELECT m.fileId AS fileId,
+               counts.cnt AS messageCount,
+               m.text AS lastMessageText,
+               m.createdAt AS lastMessageAt
+        FROM chat_messages m
+        INNER JOIN (
+            SELECT fileId, COUNT(*) AS cnt, MAX(id) AS maxId
+            FROM chat_messages
+            GROUP BY fileId
+        ) counts ON m.fileId = counts.fileId AND m.id = counts.maxId
+        ORDER BY m.createdAt DESC
+        """
+    )
+    fun observeChatSummaries(): Flow<List<ChatFileSummary>>
 
     @Query("SELECT * FROM chat_messages WHERE fileId = :fileId ORDER BY createdAt ASC, id ASC")
     suspend fun getMessagesForFile(fileId: String): List<ChatMessageEntity>

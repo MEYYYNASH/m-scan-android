@@ -10,7 +10,7 @@ import android.speech.SpeechRecognizer
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -20,8 +20,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -61,7 +62,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -78,9 +78,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * AI Hub screen with fully isolated per-file conversations persisted in Room,
- * per-file unsent drafts, background answering with pulsing/unread chip indicators,
- * and adaptive Light/Dark + theme-colored UI.
+ * AI Hub screen with a clean 2-level Docs architecture:
+ * 1. Hub View (Docs list / Translate / Transcribe): pick any document cleanly from a list.
+ * 2. Focused File Chat: tapping a file opens a dedicated full-screen chat for ONLY that file —
+ *    zero other file chips or distractions, with isolated Room history, drafts, and background replies.
  */
 @Composable
 fun AiAssistantScreen(
@@ -108,7 +109,7 @@ fun AiAssistantScreen(
         runCatching { AiHubTab.valueOf(activeTabName) }.getOrDefault(AiHubTab.DOCS)
     }
 
-    // Apply explicit navigation target document once when launched from a specific document
+    // Apply explicit navigation target document once when launched directly from a PDF/scan
     var appliedInitialDocId by rememberSaveable { mutableStateOf<Long?>(null) }
     LaunchedEffect(initialDocumentId) {
         if (initialDocumentId != null && appliedInitialDocId != initialDocumentId) {
@@ -117,27 +118,30 @@ fun AiAssistantScreen(
         }
     }
 
-    // Keep selected file valid across library updates, deletion, rotation, and re-entry
-    val activeFileId = remember(chatState.selectedFileId, chatState.uploadedPayloads, activeDocs) {
-        val current = chatState.selectedFileId
-        val isValidUploaded = current != null &&
-            (current in chatState.uploadedPayloads || current == chatState.analyzingUploadedFileId)
-        val isValidLibraryDoc = current != null &&
-            activeDocs.any { ChatFileKey.forDocument(it.id) == current }
-        when {
-            isValidUploaded || isValidLibraryDoc -> current
-            activeDocs.isNotEmpty() -> ChatFileKey.forDocument(activeDocs.first().id)
-            chatState.uploadedPayloads.isNotEmpty() -> chatState.uploadedPayloads.keys.first()
-            else -> null
-        }
+    // Validate the currently open file chat (returns null if no file is opened or if it was deleted)
+    val activeFileId = remember(
+        chatState.selectedFileId,
+        chatState.uploadedPayloads,
+        chatState.analyzingUploadedFileId,
+        chatState.uploadedErrors,
+        activeDocs
+    ) {
+        val current = chatState.selectedFileId ?: return@remember null
+        val isValidUploaded = current in chatState.uploadedPayloads ||
+            current == chatState.analyzingUploadedFileId ||
+            current in chatState.uploadedErrors
+        val isValidLibraryDoc = activeDocs.any { ChatFileKey.forDocument(it.id) == current }
+        if (isValidUploaded || isValidLibraryDoc) current else null
     }
 
-    // Ensure Room history is loaded for the resolved active file
+    // Hydrate Room history whenever an opened file becomes active (e.g., after rotation or deep-link)
     LaunchedEffect(activeFileId) {
         if (activeFileId != null) {
             viewModel.selectChatFile(activeFileId)
         }
     }
+
+    val isInsideFileChat = activeTab == AiHubTab.DOCS && activeFileId != null
 
     val selectedDoc = remember(activeDocs, activeFileId) {
         val docId = ChatFileKey.parseDocumentId(activeFileId)
@@ -147,8 +151,22 @@ fun AiAssistantScreen(
         if (activeFileId != null) chatState.uploadedPayloads[activeFileId] else null
     }
     val activeFileName = selectedUploaded?.fileName ?: selectedDoc?.name
+    val activeFileSubtitle = remember(selectedUploaded, selectedDoc, chatState.analyzingUploadedFileId, activeFileId) {
+        when {
+            activeFileId != null && chatState.analyzingUploadedFileId == activeFileId -> "Loading document…"
+            selectedUploaded != null -> "Gemini AI · Uploaded file chat"
+            selectedDoc != null && selectedDoc.ocrText.isNotBlank() -> "Gemini AI · Extracted text ready"
+            selectedDoc != null -> "Gemini AI · Run OCR for best answers"
+            else -> "Gemini AI · Focused document chat"
+        }
+    }
     val promptText = chatState.draftFor(activeFileId)
     val isActiveFileBusy = chatState.isAnswering(activeFileId)
+    val hasBackgroundActivityElsewhere = remember(chatState.answeringFileIds, chatState.unreadFileIds, activeFileId) {
+        val othersAnswering = chatState.answeringFileIds.any { it != activeFileId }
+        val othersUnread = chatState.unreadFileIds.any { it != activeFileId }
+        othersAnswering || othersUnread
+    }
 
     val selectedModel = remember(prefs.aiModelId) { AiModelOption.fromStored(prefs.aiModelId) }
     val deepThinking = prefs.aiDeepThinking
@@ -164,12 +182,21 @@ fun AiAssistantScreen(
         placeholdersForSelectedFile(activeFileName)
     }
 
-    // Close the model menu on system Back before popping the AI Hub screen
-    BackHandler(enabled = modelMenuOpen) {
+    fun exitFocusedFileChat() {
         modelMenuOpen = false
+        viewModel.selectChatFile(null)
     }
 
-    // Inline speech dictation into the active file's composer draft
+    // Back priority: 1) close model menu, 2) return from focused file chat to Docs list
+    BackHandler(enabled = modelMenuOpen || isInsideFileChat) {
+        if (modelMenuOpen) {
+            modelMenuOpen = false
+        } else {
+            exitFocusedFileChat()
+        }
+    }
+
+    // Inline speech dictation scoped to the active file's composer draft
     val recognizerHolder = remember { mutableStateOf<SpeechRecognizer?>(null) }
     DisposableEffect(Unit) {
         onDispose {
@@ -254,7 +281,7 @@ fun AiAssistantScreen(
         }
     }
 
-    // One-time staggered rise-in animation on first load only (90ms step per section)
+    // One-time staggered rise-in animation on first load only
     val shouldAnimateIntro = !introPlayed && !reducedMotion
     LaunchedEffect(Unit) {
         if (!introPlayed) {
@@ -274,7 +301,6 @@ fun AiAssistantScreen(
                 )
             )
     ) {
-        // Drifting theme-tinted ambient orbs
         AiHubAmbientBackdrop(
             primaryOrb = colors.blobPrimary,
             secondaryOrb = colors.blobSecondary,
@@ -289,133 +315,188 @@ fun AiAssistantScreen(
                 .imePadding(),
             contentAlignment = Alignment.TopCenter
         ) {
-            Column(
+            val slideDistancePx = with(LocalDensity.current) { 36.dp.roundToPx() }
+            AnimatedContent(
+                targetState = isInsideFileChat,
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 600.dp)
-            ) {
-                // Header (--n:0)
-                StaggeredIntroSlot(index = 0, active = shouldAnimateIntro) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(colors.card)
-                                .border(1.dp, colors.line, CircleShape)
-                                .pressScale(onClick = {
-                                    if (modelMenuOpen) modelMenuOpen = false else onBack()
-                                })
-                                .semantics { contentDescription = "Back" }
-                                .testTag("ai_hub_back_btn"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = AiHubIcons.Back,
-                                contentDescription = null,
-                                tint = colors.ink,
-                                modifier = Modifier.size(22.dp)
+                    .widthIn(max = 600.dp),
+                transitionSpec = {
+                    if (reducedMotion) {
+                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    } else if (targetState) {
+                        // Entering focused single-file chat (slide in from right)
+                        (fadeIn(tween(260, easing = FastOutSlowInEasing)) +
+                            slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { slideDistancePx })
+                            .togetherWith(
+                                fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+                                    slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -slideDistancePx / 2 }
                             )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "AI Hub",
-                                style = AiHubType.title,
-                                color = colors.ink
+                    } else {
+                        // Returning to Docs file list (slide in from left)
+                        (fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -slideDistancePx / 2 })
+                            .togetherWith(
+                                fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+                                    slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { slideDistancePx }
                             )
-                            Text(
-                                text = "Gemini AI · PDF & Office analyzer",
-                                style = AiHubType.subtitle,
-                                color = colors.sub
-                            )
-                        }
                     }
-                }
-
-                // Segmented 3-tab control (--n:1)
-                StaggeredIntroSlot(index = 1, active = shouldAnimateIntro) {
-                    AiSegmentedTabs(
-                        activeTab = activeTab,
-                        onSelectTab = { next ->
-                            modelMenuOpen = false
-                            activeTabName = next.name
+                },
+                label = "ai_hub_level_transition"
+            ) { inFocusedChat ->
+                if (!inFocusedChat) {
+                    // LEVEL 1: AI Hub (Docs File List | Translate | Transcribe)
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        StaggeredIntroSlot(index = 0, active = shouldAnimateIntro) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.card)
+                                        .border(1.dp, colors.line, CircleShape)
+                                        .pressScale(onClick = onBack)
+                                        .semantics { contentDescription = "Back" }
+                                        .testTag("ai_hub_back_btn"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = AiHubIcons.Back,
+                                        contentDescription = null,
+                                        tint = colors.ink,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "AI Hub",
+                                        style = AiHubType.title,
+                                        color = colors.ink
+                                    )
+                                    Text(
+                                        text = "Gemini AI · PDF & Office analyzer",
+                                        style = AiHubType.subtitle,
+                                        color = colors.sub
+                                    )
+                                }
+                            }
                         }
-                    )
-                }
 
-                if (!isOnline) {
-                    Box(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
-                        GlassOfflineBanner(
-                            message = "Offline. Connect to the internet to run Gemini AI."
-                        )
-                    }
-                }
-
-                // Active tab stage (--n:2)
-                StaggeredIntroSlot(
-                    index = 2,
-                    active = shouldAnimateIntro,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    AiTabStage(
-                        activeTab = activeTab,
-                        modifier = Modifier.fillMaxSize()
-                    ) { tab ->
-                        when (tab) {
-                            AiHubTab.DOCS -> AiDocsPanel(
-                                viewModel = viewModel,
-                                activeFileId = activeFileId,
-                                onSelectFileId = { nextId ->
+                        StaggeredIntroSlot(index = 1, active = shouldAnimateIntro) {
+                            AiSegmentedTabs(
+                                activeTab = activeTab,
+                                onSelectTab = { next ->
                                     modelMenuOpen = false
-                                    viewModel.selectChatFile(nextId)
-                                },
-                                deepThinking = deepThinking,
-                                onOpenOcr = onOpenOcr,
-                                onOpenSettings = onOpenSettings
-                            )
-                            AiHubTab.TRANSLATE -> TranslatePanel(
-                                viewModel = viewModel,
-                                onOpenSettings = onOpenSettings
-                            )
-                            AiHubTab.TRANSCRIBE -> TranscribePanel(
-                                viewModel = viewModel,
-                                onOpenSettings = onOpenSettings
+                                    activeTabName = next.name
+                                }
                             )
                         }
-                    }
-                }
 
-                // Bottom composer dock (--n:3) — slides down & fades out on Translate / Transcribe
-                AnimatedVisibility(
-                    visible = activeTab == AiHubTab.DOCS,
-                    enter = fadeIn(tween(if (reducedMotion) 0 else 350)) +
-                        slideInVertically(tween(if (reducedMotion) 0 else 500)) { (it * 1.4f).toInt() },
-                    exit = fadeOut(tween(if (reducedMotion) 0 else 300)) +
-                        slideOutVertically(tween(if (reducedMotion) 0 else 450)) { (it * 1.4f).toInt() }
-                ) {
-                    StaggeredIntroSlot(index = 3, active = shouldAnimateIntro) {
+                        if (!isOnline) {
+                            Box(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
+                                GlassOfflineBanner(
+                                    message = "Offline. Connect to the internet to run Gemini AI."
+                                )
+                            }
+                        }
+
+                        StaggeredIntroSlot(
+                            index = 2,
+                            active = shouldAnimateIntro,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            AiTabStage(
+                                activeTab = activeTab,
+                                modifier = Modifier.fillMaxSize()
+                            ) { tab ->
+                                when (tab) {
+                                    AiHubTab.DOCS -> AiDocsFilePickerList(
+                                        viewModel = viewModel,
+                                        onOpenFileChat = { fileId ->
+                                            modelMenuOpen = false
+                                            viewModel.selectChatFile(fileId)
+                                        }
+                                    )
+                                    AiHubTab.TRANSLATE -> TranslatePanel(
+                                        viewModel = viewModel,
+                                        onOpenSettings = onOpenSettings
+                                    )
+                                    AiHubTab.TRANSCRIBE -> TranscribePanel(
+                                        viewModel = viewModel,
+                                        onOpenSettings = onOpenSettings
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // LEVEL 2: Dedicated Focused Single-File Chat (ONLY this file on screen)
+                    val openId = activeFileId
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        FocusedFileChatHeader(
+                            fileName = activeFileName ?: "Document",
+                            subtitle = activeFileSubtitle,
+                            hasMessages = chatState.messagesFor(openId).isNotEmpty(),
+                            showRunOcrAction = selectedDoc != null && selectedDoc.ocrText.isBlank(),
+                            hasBackgroundActivityElsewhere = hasBackgroundActivityElsewhere,
+                            onBackToList = ::exitFocusedFileChat,
+                            onRunOcr = { selectedDoc?.let { onOpenOcr(it.id) } },
+                            onClearChatConfirmed = {
+                                if (openId != null) viewModel.clearChatForFile(openId)
+                            }
+                        )
+
+                        if (!isOnline) {
+                            Box(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
+                                GlassOfflineBanner(
+                                    message = "Offline. Connect to the internet to run Gemini AI."
+                                )
+                            }
+                        }
+
+                        if (openId != null) {
+                            FocusedFileChatThread(
+                                fileId = openId,
+                                doc = selectedDoc,
+                                uploadedPayload = selectedUploaded,
+                                messages = chatState.messagesFor(openId),
+                                streamingAnswer = chatState.streamingFor(openId),
+                                isAnswering = isActiveFileBusy,
+                                isAnalyzingUpload = chatState.analyzingUploadedFileId == openId,
+                                uploadError = chatState.uploadedErrors[openId],
+                                deepThinking = deepThinking,
+                                onSaveNote = { targetName, text ->
+                                    val baseName = targetName.substringBeforeLast('.')
+                                    viewModel.saveAiTextToLibrary("${baseName}_AI_Note", text)
+                                },
+                                onOpenOcr = onOpenOcr,
+                                onOpenSettings = onOpenSettings,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 12.dp)
                         ) {
                             SuggestionChips(
-                                visible = !isActiveFileBusy && activeFileId != null,
+                                visible = !isActiveFileBusy && openId != null,
                                 suggestions = fileSuggestions,
                                 onSelectSuggestion = { suggestion ->
-                                    viewModel.updateChatDraft(activeFileId, suggestion)
+                                    viewModel.updateChatDraft(openId, suggestion)
                                 }
                             )
                             ChatComposer(
                                 value = promptText,
                                 onValueChange = { updated ->
-                                    viewModel.updateChatDraft(activeFileId, updated)
+                                    viewModel.updateChatDraft(openId, updated)
                                 },
                                 selectedModel = selectedModel,
                                 modelMenuExpanded = modelMenuOpen,
@@ -434,7 +515,7 @@ fun AiAssistantScreen(
             }
 
             // Dismiss scrim + upward-anchored model picker popover
-            if (modelMenuOpen) {
+            if (modelMenuOpen && isInsideFileChat) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -452,7 +533,7 @@ fun AiAssistantScreen(
                 contentAlignment = Alignment.BottomStart
             ) {
                 ModelMenu(
-                    expanded = modelMenuOpen && activeTab == AiHubTab.DOCS,
+                    expanded = modelMenuOpen && isInsideFileChat,
                     selectedModel = selectedModel,
                     onSelectModel = { picked ->
                         viewModel.setAiModel(picked)

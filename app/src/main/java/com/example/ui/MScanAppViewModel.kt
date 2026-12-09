@@ -313,6 +313,10 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
 
     private val _fileChatState = MutableStateFlow(FileChatHubState())
     val fileChatState: StateFlow<FileChatHubState> = _fileChatState.asStateFlow()
+    val chatSummaries: StateFlow<Map<String, com.example.core.database.ChatFileSummary>> =
+        repository.observeChatSummaries()
+            .map { rows -> rows.associateBy { it.fileId } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
     private var loadFileChatJob: Job? = null
     private val activeFileAskJobs = mutableMapOf<String, Job>()
 
