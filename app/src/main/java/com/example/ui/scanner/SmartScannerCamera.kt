@@ -139,16 +139,18 @@ enum class ScannerFlashMode(val label: String, val labelKm: String) {
 
 enum class ScannerCaptureMode(val label: String, val labelKm: String) {
     SINGLE("Single", "១ ទំព័រ"),
-    BATCH("Batch", "ច្រើនទំព័រ")
+    BATCH("Batch", "ច្រើនទំព័រ"),
+    ID_CARD("ID Card", "កាត ID")
 }
 
 /**
- * Module 1-3 SmartScanner Live Camera View with Continuous Multi-Page Batch Scanning & Live Thumbnail Previews:
+ * Module 1-3 SmartScanner Live Camera View with Continuous Multi-Page Batch Scanning,
+ * Guided ID Card Dual-Side A4 Mode, & Live Thumbnail Previews:
  * - Hardware-accelerated CameraX PreviewView + 60fps interpolated OpenCV quad overlay
  * - Alignment grid overlay toggle, tap-to-focus ring, exposure slider, pinch & preset zoom, flash & torch
+ * - Guided ID Card A4 Mode: ISO ID-1 viewfinder frame, Step 1/2 Front -> Step 2/2 Back flow with Front preview
  * - Continuous Multi-Page Batch Mode: auto-scrolling live thumbnail filmstrip with page badges, quality dots,
- *   batch filter preset selector (Magic Color / Original / B&W), and in-camera thumbnail preview lightbox
- *   (allowing instant inspection, reordering ← / →, retake, or jumping into Crop/Filter editor).
+ *   batch filter preset selector (Magic Color / Original / B&W), and in-camera thumbnail preview lightbox.
  */
 @Composable
 fun SmartScannerCamera(
@@ -156,6 +158,8 @@ fun SmartScannerCamera(
     storageManager: DocumentStorageManager,
     initialAutoCapture: Boolean,
     captureMode: ScannerCaptureMode,
+    idCardFrontDraft: ScannedPageDraft? = null,
+    onRetakeIdFront: () -> Unit = {},
     batchFilter: ScanFilter = ScanFilter.MAGIC_COLOR,
     onBatchFilterChange: (ScanFilter) -> Unit = {},
     onCaptureModeChange: (ScannerCaptureMode) -> Unit,
@@ -385,7 +389,9 @@ fun SmartScannerCamera(
                                 )
                             }
                             val decision = autoCaptureController.evaluate(
-                                autoCaptureEnabled = autoCaptureEnabled && previewModalIndex == null,
+                                autoCaptureEnabled = autoCaptureEnabled &&
+                                    captureMode != ScannerCaptureMode.ID_CARD &&
+                                    previewModalIndex == null,
                                 isCapturing = isCapturing,
                                 stability = stability,
                                 quality = detection.qualityReport,
@@ -397,7 +403,11 @@ fun SmartScannerCamera(
                                 frameState = stability.state
                                 latestQuality = detection.qualityReport
                                 captureDecision = decision
-                                if (decision.shouldCaptureNow && !isCapturing && previewModalIndex == null) {
+                                if (decision.shouldCaptureNow &&
+                                    captureMode != ScannerCaptureMode.ID_CARD &&
+                                    !isCapturing &&
+                                    previewModalIndex == null
+                                ) {
                                     triggerCapture(manual = false)
                                 }
                             }
@@ -433,15 +443,23 @@ fun SmartScannerCamera(
             }, ContextCompat.getMainExecutor(context))
         }
 
-        // FrameOverlay: 60fps interpolated OpenCV quadrilateral + alignment grid
-        FrameOverlayCanvas(
-            quad = previewQuad,
-            state = frameState,
-            isLocked = isFrameLocked,
-            showGrid = showAlignmentGrid,
-            focusPoint = focusTapPoint,
-            modifier = Modifier.fillMaxSize()
-        )
+        // FrameOverlay: ISO ID-1 guided frame for ID Card A4 mode, or live OpenCV quadrilateral
+        if (captureMode == ScannerCaptureMode.ID_CARD) {
+            IdCardGuideOverlay(
+                isCapturingBackSide = idCardFrontDraft != null,
+                focusPoint = focusTapPoint,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            FrameOverlayCanvas(
+                quad = previewQuad,
+                state = frameState,
+                isLocked = isFrameLocked,
+                showGrid = showAlignmentGrid,
+                focusPoint = focusTapPoint,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         // Subtle shutter flash overlay on page capture
         if (shutterFlashAlpha.value > 0.01f) {
@@ -668,7 +686,89 @@ fun SmartScannerCamera(
                 }
             }
 
-            if (captureMode == ScannerCaptureMode.BATCH) {
+            if (captureMode == ScannerCaptureMode.ID_CARD) {
+                val isStepTwo = idCardFrontDraft != null
+                val badgeBg = if (isStepTwo) Color(0xE610B981) else ext.actionAccent.copy(alpha = 0.94f)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(MScanRadii.PillShape)
+                            .background(badgeBg)
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                            .testTag("scanner_id_card_hud_badge"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = MScanIcons.IdCard,
+                            contentDescription = "ID Card A4 mode",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (!isStepTwo) {
+                                tr(
+                                    "ID Card 1/2 • Align FRONT side & tap shutter",
+                                    "អត្តសញ្ញាណប័ណ្ណ ១/២ • ដាក់ផ្នែកខាងមុខ រួចចុចថត"
+                                )
+                            } else {
+                                tr(
+                                    "ID Card 2/2 • Flip & capture BACK side",
+                                    "អត្តសញ្ញាណប័ណ្ណ ២/២ • បង្វិលថតផ្នែកខាងក្រោយ"
+                                )
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White
+                        )
+                    }
+
+                    if (idCardFrontDraft != null) {
+                        Row(
+                            modifier = Modifier
+                                .clip(MScanRadii.PillShape)
+                                .background(Color(0xCC111314))
+                                .border(1.dp, Color(0xFF34D399).copy(alpha = 0.65f), MScanRadii.PillShape)
+                                .padding(start = 6.dp, end = 10.dp, top = 4.dp, bottom = 4.dp)
+                                .testTag("scanner_id_front_preview_chip"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AsyncImage(
+                                model = idCardFrontDraft.rawFile,
+                                contentDescription = "Captured front ID side",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(width = 40.dp, height = 26.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                            )
+                            Text(
+                                text = tr("Front saved ✓", "បានថតផ្នែកមុខ ✓"),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color(0xFF34D399)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(MScanRadii.PillShape)
+                                    .background(Color.White.copy(alpha = 0.16f))
+                                    .clickable { onRetakeIdFront() }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    .testTag("scanner_id_retake_front"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = tr("Retake", "ថតម្តងទៀត"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (captureMode == ScannerCaptureMode.BATCH) {
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
@@ -920,11 +1020,11 @@ fun SmartScannerCamera(
                 }
             }
 
-            // Single vs Batch mode selector strip + Default Batch Filter pill
+            // Single / Batch / ID Card mode selector strip + Default Batch Filter pill
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp),
+                    .padding(horizontal = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -934,7 +1034,7 @@ fun SmartScannerCamera(
                         .background(Color.White.copy(alpha = 0.12f))
                         .border(1.dp, Color.White.copy(alpha = 0.18f), MScanRadii.PillShape)
                         .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     ScannerCaptureMode.entries.forEach { mode ->
                         val active = captureMode == mode
@@ -944,28 +1044,36 @@ fun SmartScannerCamera(
                                 .clip(MScanRadii.PillShape)
                                 .background(if (active) ext.selectedTint else Color.Transparent)
                                 .clickable { onCaptureModeChange(mode) }
-                                .padding(horizontal = 14.dp)
+                                .padding(horizontal = 10.dp)
                                 .testTag("scanner_mode_${mode.name.lowercase()}"),
                             contentAlignment = Alignment.Center
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                if (mode == ScannerCaptureMode.BATCH) {
-                                    Icon(
+                                when (mode) {
+                                    ScannerCaptureMode.BATCH -> Icon(
                                         imageVector = MScanIcons.BatchScan,
                                         contentDescription = null,
                                         tint = if (active) ext.onSelectedTint else Color.White,
                                         modifier = Modifier.size(13.dp)
                                     )
+                                    ScannerCaptureMode.ID_CARD -> Icon(
+                                        imageVector = MScanIcons.IdCard,
+                                        contentDescription = null,
+                                        tint = if (active) ext.onSelectedTint else Color.White,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    else -> Unit
                                 }
                                 Text(
                                     text = if (isKhmer) mode.labelKm else mode.label,
-                                    style = MaterialTheme.typography.labelMedium.copy(
+                                    style = MaterialTheme.typography.labelSmall.copy(
                                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
                                     ),
-                                    color = if (active) ext.onSelectedTint else Color.White
+                                    color = if (active) ext.onSelectedTint else Color.White,
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -1557,6 +1665,120 @@ private fun FrameOverlayCanvas(
         focusPoint?.let { fp ->
             drawCircle(
                 color = MScanAccentOrange,
+                radius = 28.dp.toPx(),
+                center = fp,
+                style = Stroke(width = 2.dp.toPx())
+            )
+        }
+    }
+}
+
+@Composable
+private fun IdCardGuideOverlay(
+    isCapturingBackSide: Boolean,
+    focusPoint: Offset?,
+    modifier: Modifier = Modifier
+) {
+    val accent = if (isCapturingBackSide) Color(0xFF34D399) else MScanAccentOrange
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+
+        val id1Ratio = 1.586f
+        val frameW = (w * 0.86f).coerceAtMost((h * 0.44f) * id1Ratio)
+        val frameH = frameW / id1Ratio
+        val left = (w - frameW) * 0.5f
+        val top = (h * 0.46f) - (frameH * 0.5f)
+        val right = left + frameW
+        val bottom = top + frameH
+        val cornerR = 18.dp.toPx()
+
+        // Dim outer area around the ISO ID-1 card frame using even-odd path
+        val maskPath = Path().apply {
+            addRect(androidx.compose.ui.geometry.Rect(0f, 0f, w, h))
+            addRoundRect(
+                androidx.compose.ui.geometry.RoundRect(
+                    left = left,
+                    top = top,
+                    right = right,
+                    bottom = bottom,
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerR, cornerR)
+                )
+            )
+            fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
+        }
+        drawPath(maskPath, color = Color.Black.copy(alpha = 0.48f))
+
+        // Crisp translucent white card border
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.55f),
+            topLeft = Offset(left, top),
+            size = androidx.compose.ui.geometry.Size(frameW, frameH),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerR, cornerR),
+            style = Stroke(width = 1.5.dp.toPx())
+        )
+
+        // Subtle alignment guide inside the card (photo box on Front, stripe/lines on Back)
+        if (!isCapturingBackSide) {
+            val photoSize = frameH * 0.42f
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.24f),
+                topLeft = Offset(left + frameW * 0.07f, top + frameH * 0.26f),
+                size = androidx.compose.ui.geometry.Size(photoSize * 0.82f, photoSize),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                style = Stroke(width = 1.3.dp.toPx())
+            )
+            val lineStartX = left + frameW * 0.36f
+            val lineEndX = right - frameW * 0.09f
+            listOf(0.34f, 0.49f, 0.64f).forEachIndexed { idx, yFrac ->
+                val endX = if (idx == 2) lineStartX + (lineEndX - lineStartX) * 0.68f else lineEndX
+                drawLine(
+                    color = Color.White.copy(alpha = 0.22f),
+                    start = Offset(lineStartX, top + frameH * yFrac),
+                    end = Offset(endX, top + frameH * yFrac),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+        } else {
+            // Back side guide: top bar + MRZ / info lines at bottom
+            drawRect(
+                color = Color.White.copy(alpha = 0.16f),
+                topLeft = Offset(left + frameW * 0.04f, top + frameH * 0.16f),
+                size = androidx.compose.ui.geometry.Size(frameW * 0.92f, frameH * 0.14f)
+            )
+            listOf(0.68f, 0.79f).forEach { yFrac ->
+                drawLine(
+                    color = Color.White.copy(alpha = 0.24f),
+                    start = Offset(left + frameW * 0.08f, top + frameH * yFrac),
+                    end = Offset(right - frameW * 0.08f, top + frameH * yFrac),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+
+        // Accent glowing corner brackets
+        val bLen = 26.dp.toPx()
+        val stroke = 3.5.dp.toPx()
+        // Top-Left
+        drawLine(accent, Offset(left, top + bLen), Offset(left, top + cornerR * 0.35f), stroke, StrokeCap.Round)
+        drawLine(accent, Offset(left + cornerR * 0.35f, top), Offset(left + bLen, top), stroke, StrokeCap.Round)
+        // Top-Right
+        drawLine(accent, Offset(right - bLen, top), Offset(right - cornerR * 0.35f, top), stroke, StrokeCap.Round)
+        drawLine(accent, Offset(right, top + cornerR * 0.35f), Offset(right, top + bLen), stroke, StrokeCap.Round)
+        // Bottom-Right
+        drawLine(accent, Offset(right, bottom - bLen), Offset(right, bottom - cornerR * 0.35f), stroke, StrokeCap.Round)
+        drawLine(accent, Offset(right - cornerR * 0.35f, bottom), Offset(right - bLen, bottom), stroke, StrokeCap.Round)
+        // Bottom-Left
+        drawLine(accent, Offset(left + bLen, bottom), Offset(left + cornerR * 0.35f, bottom), stroke, StrokeCap.Round)
+        drawLine(accent, Offset(left, bottom - cornerR * 0.35f), Offset(left, bottom - bLen), stroke, StrokeCap.Round)
+
+        focusPoint?.let { fp ->
+            drawCircle(
+                color = accent,
                 radius = 28.dp.toPx(),
                 center = fp,
                 style = Stroke(width = 2.dp.toPx())

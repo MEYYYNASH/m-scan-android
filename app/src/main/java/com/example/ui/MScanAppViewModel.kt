@@ -1652,6 +1652,31 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /**
+     * Runs quick on-device OCR on the first scanned page and returns an instant
+     * smart filename + tag suggestion without requiring network access.
+     */
+    suspend fun suggestSmartNameForPage(
+        pageFile: File,
+        pageCount: Int,
+        isIdCardMode: Boolean
+    ): com.example.core.scanner.SmartNamingSuggestion {
+        val quickText = if (isIdCardMode) {
+            runCatching {
+                ocrEngine.recognizeFile(pageFile, isPdf = false, languageCode = "en").text
+            }.getOrDefault("")
+        } else {
+            runCatching {
+                ocrEngine.recognizeFile(pageFile, isPdf = false, languageCode = "en").text
+            }.getOrDefault("")
+        }
+        return com.example.core.scanner.SmartDocumentNamer.suggestFromText(
+            ocrText = quickText,
+            pageCount = pageCount,
+            isIdCardMode = isIdCardMode
+        )
+    }
+
     // --- AI Hub: Library Documents & Uploaded Office/PDF Files ---
     fun analyzeDocumentWithAi(doc: DocumentEntity) {
         analyzeDocumentJob?.cancel()

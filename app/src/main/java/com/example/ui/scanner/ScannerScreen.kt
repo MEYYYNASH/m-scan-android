@@ -52,6 +52,7 @@ import com.example.core.scanner.ScanFilter
 import com.example.core.scanner.photo.BatchImportProgress
 import com.example.core.scanner.photo.BatchImporter
 import com.example.core.scanner.processor.CropEngine
+import com.example.core.scanner.processor.IdCardCompositeEngine
 import com.example.ui.MScanAppViewModel
 import com.example.ui.ScannedPageDraft
 import com.example.ui.components.GlassSurface
@@ -75,6 +76,7 @@ import kotlinx.coroutines.withContext
 fun ScannerScreen(
     viewModel: MScanAppViewModel,
     startPhotoImport: Boolean = false,
+    startIdCardMode: Boolean = false,
     onBack: () -> Unit,
     onDocumentSaved: (Long) -> Unit
 ) {
@@ -102,8 +104,13 @@ fun ScannerScreen(
     }
 
     val pages = remember { mutableStateListOf<ScannedPageDraft>() }
-    // Default to BATCH mode so users can scan multi-page documents continuously with live thumbnails
-    var captureMode by remember { mutableStateOf(ScannerCaptureMode.BATCH) }
+    // Support direct launch into ID Card A4 mode or default to continuous multi-page Batch mode
+    var captureMode by remember(startIdCardMode) {
+        mutableStateOf(if (startIdCardMode) ScannerCaptureMode.ID_CARD else ScannerCaptureMode.BATCH)
+    }
+    var idCardFrontDraft by remember { mutableStateOf<ScannedPageDraft?>(null) }
+    var isComposingIdCard by remember { mutableStateOf(false) }
+    var isCurrentDocIdCard by remember { mutableStateOf(startIdCardMode) }
     var defaultBatchFilter by remember(prefs.autoEnhanceEnabled) {
         mutableStateOf(if (prefs.autoEnhanceEnabled) ScanFilter.MAGIC_COLOR else ScanFilter.ORIGINAL)
     }
@@ -180,6 +187,17 @@ fun ScannerScreen(
                 selectedIndex = safeIndex,
                 availableTags = availableTags,
                 initialShowExportDialog = openExportOnEntry,
+                isIdCardComposite = isCurrentDocIdCard,
+                onSuggestSmartName = {
+                    val firstFile = pages.firstOrNull()?.rawFile
+                    if (firstFile != null) {
+                        viewModel.suggestSmartNameForPage(
+                            pageFile = firstFile,
+                            pageCount = pages.size,
+                            isIdCardMode = isCurrentDocIdCard
+                        )
+                    } else null
+                },
                 exportProgress = exportProgress,
                 onSelectPage = { selectedPageIndex = it },
                 onUpdateConfig = { newConfig ->
@@ -294,23 +312,121 @@ fun ScannerScreen(
                 storageManager = viewModel.storageManager,
                 initialAutoCapture = prefs.autoCaptureEnabled,
                 captureMode = captureMode,
+                idCardFrontDraft = idCardFrontDraft,
+                onRetakeIdFront = {
+                    idCardFrontDraft = null
+                    viewModel.postStatusMessage(
+                        if (isKhmer) "ថតផ្នែកខាងមុខអត្តសញ្ញាណប័ណ្ណម្តងទៀត"
+                        else "Retake front side of ID card"
+                    )
+                },
                 batchFilter = defaultBatchFilter,
                 onBatchFilterChange = { nextFilter ->
                     defaultBatchFilter = nextFilter
                 },
                 onCaptureModeChange = { nextMode ->
                     captureMode = nextMode
+                    if (nextMode != ScannerCaptureMode.ID_CARD) {
+                        idCardFrontDraft = null
+                    }
                     viewModel.postStatusMessage(
-                        if (nextMode == ScannerCaptureMode.BATCH) {
-                            if (isKhmer) "បានបើកមុខងារស្កេនច្រើនទំព័រជាប់គ្នា (Batch)"
-                            else "Batch scanning mode enabled — capture pages sequentially"
-                        } else {
-                            if (isKhmer) "បានបើកមុខងារស្កេនមួយទំព័រ (Single)"
-                            else "Single page mode enabled"
+                        when (nextMode) {
+                            ScannerCaptureMode.ID_CARD ->
+                                if (isKhmer) "ស្កេនអត្តសញ្ញាណប័ណ្ណ មុខ-ក្រោយ លើ ១ ទំព័រ A4"
+                                else "ID Card A4 mode — capture Front then Back side"
+                            ScannerCaptureMode.BATCH ->
+                                if (isKhmer) "បានបើកមុខងារស្កេនច្រើនទំព័រជាប់គ្នា (Batch)"
+                                else "Batch scanning mode enabled — capture pages sequentially"
+                            ScannerCaptureMode.SINGLE ->
+                                if (isKhmer) "បានបើកមុខងារស្កេនមួយទំព័រ (Single)"
+                                else "Single page mode enabled"
                         }
                     )
                 },
                 onCapturedFile = { outFile, liveQuad, liveQuality ->
+                    if (captureMode == ScannerCaptureMode.ID_CARD) {
+                        val existingFront = idCardFrontDraft
+                        if (existingFront == null) {
+                            // Step 1/2: Save Front side and prompt user to flip card
+                            scope.launch {
+                                val dims = withContext(Dispatchers.IO) {
+                                    ImageProcessor.readImageDimensions(outFile)
+                                }
+                                val guideQuad = IdCardCompositeEngine.defaultGuideCropQuad(dims.first, dims.second)
+                                idCardFrontDraft = ScannedPageDraft(
+                                    rawFile = outFile,
+                                    config = ScanEditConfig(
+                                        filter = ScanFilter.COLOR,
+                                        cropQuad = guideQuad,
+                                        removeShadows = true
+                                    ),
+                                    qualityReport = liveQuality,
+                                    isFromGallery = false
+                                )
+                                viewModel.postStatusMessage(
+                                    if (isKhmer) "បានថតផ្នែកខាងមុខ! សូមបង្វិលកាត រួចថតផ្នែកខាងក្រោយ"
+                                    else "Front captured! Flip card and snap the Back side"
+                                )
+                            }
+                        } else {
+                            // Step 2/2: Stitch Front & Back cleanly onto a single print-ready A4 sheet
+                            isComposingIdCard = true
+                            scope.launch {
+                                try {
+                                    val backDims = withContext(Dispatchers.IO) {
+                                        ImageProcessor.readImageDimensions(outFile)
+                                    }
+                                    val backConfig = ScanEditConfig(
+                                        filter = ScanFilter.COLOR,
+                                        cropQuad = IdCardCompositeEngine.defaultGuideCropQuad(backDims.first, backDims.second),
+                                        removeShadows = true
+                                    )
+                                    val sheetFile = viewModel.storageManager.createTargetFile(
+                                        "id_card_a4",
+                                        "jpg",
+                                        viewModel.storageManager.scansDir
+                                    )
+                                    IdCardCompositeEngine.composeDualSideA4Sheet(
+                                        frontFile = existingFront.rawFile,
+                                        frontConfig = existingFront.config,
+                                        backFile = outFile,
+                                        backConfig = backConfig,
+                                        outputFile = sheetFile
+                                    )
+                                    val compositeDraft = ScannedPageDraft(
+                                        rawFile = sheetFile,
+                                        config = ScanEditConfig(
+                                            filter = ScanFilter.ORIGINAL,
+                                            cropQuad = IdCardCompositeEngine.fullBleedQuad(),
+                                            removeShadows = false
+                                        ),
+                                        qualityReport = liveQuality,
+                                        isFromGallery = false
+                                    )
+                                    pages.add(compositeDraft)
+                                    selectedPageIndex = pages.lastIndex
+                                    idCardFrontDraft = null
+                                    isCurrentDocIdCard = true
+                                    openExportOnEntry = false
+                                    inEditorMode = true
+                                    viewModel.postStatusMessage(
+                                        if (isKhmer) "បានផ្គុំអត្តសញ្ញាណប័ណ្ណ មុខ-ក្រោយ លើទំព័រ A4 រួចរាល់!"
+                                        else "ID Card Front & Back arranged on A4 sheet!"
+                                    )
+                                } catch (e: Exception) {
+                                    viewModel.postStatusMessage(
+                                        if (isKhmer) "មិនអាចផ្គុំកាតបានទេ សូមសាកល្បងម្តងទៀត"
+                                        else "Could not compose ID Card sheet: ${e.localizedMessage ?: "error"}"
+                                    )
+                                } finally {
+                                    isComposingIdCard = false
+                                }
+                            }
+                        }
+                        return@SmartScannerCamera
+                    }
+
+                    isCurrentDocIdCard = false
                     val draft = ScannedPageDraft(
                         rawFile = outFile,
                         config = ScanEditConfig(
@@ -467,6 +583,48 @@ fun ScannerScreen(
                         ) {
                             Text(tr("Cancel", "បោះបង់"))
                         }
+                    }
+                }
+            }
+        }
+
+        if (isComposingIdCard) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center
+            ) {
+                GlassSurface(
+                    shape = MScanRadii.CardShape,
+                    strong = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 32.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(22.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = tr("Creating A4 ID Sheet", "កំពុងផ្គុំទំព័រ A4 អត្តសញ្ញាណប័ណ្ណ"),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = tr(
+                                "Aligning Front & Back sides cleanly onto 1 print-ready A4 page…",
+                                "កំពុងតម្រឹមផ្នែកខាងមុខ និងខាងក្រោយលើទំព័រ A4 តែមួយ…"
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LinearProgressIndicator(
+                            color = ext.actionAccent,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(MScanRadii.PillShape)
+                        )
                     }
                 }
             }

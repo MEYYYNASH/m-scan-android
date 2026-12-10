@@ -1208,4 +1208,30 @@ object MScanIcons {
             }
         }
     }
+
+    val IdCard: ImageVector by lazy {
+        strokeIcon("IdCard") {
+            strokePath {
+                moveTo(4.5f, 5.5f)
+                horizontalLineTo(19.5f)
+                curveTo(20.6f, 5.5f, 21.5f, 6.4f, 21.5f, 7.5f)
+                verticalLineTo(16.5f)
+                curveTo(21.5f, 17.6f, 20.6f, 18.5f, 19.5f, 18.5f)
+                horizontalLineTo(4.5f)
+                curveTo(3.4f, 18.5f, 2.5f, 17.6f, 2.5f, 16.5f)
+                verticalLineTo(7.5f)
+                curveTo(2.5f, 6.4f, 3.4f, 5.5f, 4.5f, 5.5f)
+                close()
+                moveTo(8.2f, 9.2f)
+                arcTo(1.7f, 1.7f, 0f, true, true, 8.19f, 9.2f)
+                moveTo(5.6f, 15.2f)
+                curveTo(5.8f, 13.7f, 6.9f, 13f, 8.2f, 13f)
+                curveTo(9.5f, 13f, 10.6f, 13.7f, 10.8f, 15.2f)
+                moveTo(13.5f, 10f)
+                horizontalLineTo(18.5f)
+                moveTo(13.5f, 13.8f)
+                horizontalLineTo(17.2f)
+            }
+        }
+    }
 }

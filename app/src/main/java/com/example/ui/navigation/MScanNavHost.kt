@@ -72,7 +72,7 @@ object MScanRoutes {
     const val MAIN_TABS = "main_tabs"
     const val HOME = "home"
     const val SEARCH = "search"
-    const val SCANNER = "scanner?photoImport={photoImport}"
+    const val SCANNER = "scanner?photoImport={photoImport}&idCard={idCard}"
     const val FILES = "files"
     const val PROFILE = "profile"
     const val READER = "reader/{documentId}"
@@ -80,7 +80,8 @@ object MScanRoutes {
     const val ASSISTANT = "assistant?documentId={documentId}&tab={tab}"
     const val PDF_STUDIO = "pdf_studio?mode={mode}&documentId={documentId}"
 
-    fun scanner(photoImport: Boolean = false) = "scanner?photoImport=$photoImport"
+    fun scanner(photoImport: Boolean = false, idCard: Boolean = false) =
+        "scanner?photoImport=$photoImport&idCard=$idCard"
     fun reader(docId: Long) = "reader/$docId"
     fun ocr(docId: Long? = null) = if (docId != null) "ocr?documentId=$docId" else "ocr"
     fun assistant(docId: Long? = null, tab: String = "docs"): String =
@@ -265,7 +266,8 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                             ) {
                                 HomeScreen(
                                     viewModel = viewModel,
-                                    onOpenScanner = { navController.navigate(MScanRoutes.scanner(false)) },
+                                    onOpenScanner = { navController.navigate(MScanRoutes.scanner(false, false)) },
+                                    onOpenIdCardScanner = { navController.navigate(MScanRoutes.scanner(false, true)) },
                                     onOpenSearch = { selectTab(BottomNavTab.SEARCH) },
                                     onOpenFiles = { folderId ->
                                         selectTab(BottomNavTab.FILES, folderId = folderId, applyFolder = true)
@@ -337,6 +339,10 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                             navArgument("photoImport") {
                                 type = NavType.BoolType
                                 defaultValue = false
+                            },
+                            navArgument("idCard") {
+                                type = NavType.BoolType
+                                defaultValue = false
                             }
                         ),
                         enterTransition = { detailEnter() },
@@ -345,6 +351,7 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                         popExitTransition = { detailPopExit() }
                     ) { entry ->
                         val startPhoto = entry.arguments?.getBoolean("photoImport") ?: false
+                        val startIdCard = entry.arguments?.getBoolean("idCard") ?: false
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -353,6 +360,7 @@ fun MScanRootApp(viewModel: MScanAppViewModel) {
                             ScannerScreen(
                                 viewModel = viewModel,
                                 startPhotoImport = startPhoto,
+                                startIdCardMode = startIdCard,
                                 onBack = { navController.popBackStack() },
                                 onDocumentSaved = { docId ->
                                     navController.popBackStack()

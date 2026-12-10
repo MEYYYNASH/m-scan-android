@@ -76,6 +76,8 @@ import com.example.core.scanner.ImageProcessor
 import com.example.core.scanner.NormalizedQuad
 import com.example.core.scanner.ScanEditConfig
 import com.example.core.scanner.ScanFilter
+import com.example.core.scanner.SmartDocumentNamer
+import com.example.core.scanner.SmartNamingSuggestion
 import com.example.core.scanner.processor.CropEngine
 import com.example.ui.ScanExportProgress
 import com.example.ui.ScannedPageDraft
@@ -84,8 +86,11 @@ import com.example.ui.components.MScanIcons
 import com.example.ui.components.MScanSpringSwitch
 import com.example.ui.components.TagSelectorSection
 import com.example.ui.components.pressScale
+import com.example.ui.theme.AppLanguage
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalMScanColors
 import com.example.ui.theme.MScanRadii
+import com.example.ui.theme.tr
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntOffset
@@ -119,6 +124,8 @@ fun ScanEditorScreen(
     selectedIndex: Int,
     availableTags: List<String> = TagMetadata.DEFAULT_SUGGESTED_TAGS,
     initialShowExportDialog: Boolean = false,
+    isIdCardComposite: Boolean = false,
+    onSuggestSmartName: (suspend () -> SmartNamingSuggestion?)? = null,
     exportProgress: ScanExportProgress?,
     onSelectPage: (Int) -> Unit,
     onUpdateConfig: (ScanEditConfig) -> Unit,
@@ -819,12 +826,14 @@ fun ScanEditorScreen(
         }
     }
 
-    // Module 9: ExportHandler Dialog (PDF + Page Size, JPG, PNG, Tags, OCR, Progress + Cancel)
+    // Module 9: ExportHandler Dialog (PDF + Page Size, JPG, PNG, Tags, Smart Naming, OCR, Progress + Cancel)
     if (showExportDialog || exportProgress != null) {
         ExportScanDialog(
             pageCount = pages.size,
             overlayCount = placedOverlays.size,
             availableTags = availableTags,
+            isIdCardComposite = isIdCardComposite,
+            onSuggestSmartName = onSuggestSmartName,
             exportProgress = exportProgress,
             onDismiss = { if (exportProgress == null) showExportDialog = false },
             onExport = { title, format, pageSize, autoOcr, tags ->
@@ -1064,28 +1073,59 @@ private fun ExportScanDialog(
     pageCount: Int,
     overlayCount: Int = 0,
     availableTags: List<String>,
+    isIdCardComposite: Boolean = false,
+    onSuggestSmartName: (suspend () -> SmartNamingSuggestion?)? = null,
     exportProgress: ScanExportProgress?,
     onDismiss: () -> Unit,
     onExport: (title: String, format: DocumentFileType, pageSize: PdfPageSize, runAutoOcr: Boolean, tags: List<String>) -> Unit,
     onCancelExport: () -> Unit
 ) {
     val ext = LocalMScanColors.current
-    val defaultTitle = remember(pageCount) {
-        val prefix = if (pageCount > 1) "MScan_Batch" else "MScan"
-        "${prefix}_${java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US).format(java.util.Date())}"
+    val isKhmer = LocalAppLanguage.current == AppLanguage.KHMER
+    val defaultTitle = remember(pageCount, isIdCardComposite) {
+        if (isIdCardComposite) {
+            "ID_Card_${SmartDocumentNamer.todayDateStamp()}"
+        } else {
+            val prefix = if (pageCount > 1) "MScan_Batch" else "MScan"
+            "${prefix}_${java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US).format(java.util.Date())}"
+        }
     }
     var docTitle by remember { mutableStateOf(defaultTitle) }
     var format by remember { mutableStateOf(DocumentFileType.PDF) }
     var pageSize by remember { mutableStateOf(PdfPageSize.A4) }
     var runAutoOcr by remember { mutableStateOf(true) }
-    var selectedTags by remember { mutableStateOf<List<String>>(emptyList()) }
+    var selectedTags by remember {
+        mutableStateOf<List<String>>(if (isIdCardComposite) listOf("ID", "Personal") else emptyList())
+    }
+    var smartSuggestion by remember { mutableStateOf<SmartNamingSuggestion?>(null) }
+    var isDetectingSmartName by remember { mutableStateOf(onSuggestSmartName != null) }
+    var smartSuggestionApplied by remember { mutableStateOf(isIdCardComposite) }
+
+    LaunchedEffect(onSuggestSmartName) {
+        if (onSuggestSmartName != null) {
+            isDetectingSmartName = true
+            val result = runCatching { onSuggestSmartName.invoke() }.getOrNull()
+            smartSuggestion = result
+            if (isIdCardComposite && result != null && result.isConfidentMatch) {
+                docTitle = result.title
+                selectedTags = (selectedTags + result.suggestedTags).distinct()
+                smartSuggestionApplied = true
+            }
+            isDetectingSmartName = false
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = MScanRadii.CardShape,
         title = {
             Text(
-                text = if (exportProgress != null) "Exporting scan..." else if (pageCount > 1) "Export $pageCount-page batch" else "Export scanned document",
+                text = when {
+                    exportProgress != null -> tr("Exporting scan...", "កំពុងរក្សាទុក...")
+                    isIdCardComposite -> tr("Save ID Card A4 Sheet", "រក្សាទុកអត្តសញ្ញាណប័ណ្ណ A4")
+                    pageCount > 1 -> tr("Export $pageCount-page batch", "រក្សាទុក $pageCount ទំព័រ")
+                    else -> tr("Export scanned document", "រក្សាទុកឯកសារស្កេន")
+                },
                 style = MaterialTheme.typography.titleLarge
             )
         },
@@ -1113,8 +1153,11 @@ private fun ExportScanDialog(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (pageCount > 1 || overlayCount > 0) {
+                    if (pageCount > 1 || overlayCount > 0 || isIdCardComposite) {
                         val summaryParts = buildList {
+                            if (isIdCardComposite) {
+                                add(tr("Front & Back combined on 1 print-ready A4 page", "មុខ-ក្រោយ ផ្គុំរួចលើ ១ ទំព័រ A4"))
+                            }
                             if (pageCount > 1 && format == DocumentFileType.PDF) {
                                 add("Combining $pageCount pages into 1 multi-page PDF")
                             }
@@ -1141,12 +1184,118 @@ private fun ExportScanDialog(
 
                     OutlinedTextField(
                         value = docTitle,
-                        onValueChange = { docTitle = it },
-                        label = { Text("Document name") },
+                        onValueChange = {
+                            docTitle = it
+                            smartSuggestionApplied = false
+                        },
+                        label = { Text(tr("Document name", "ឈ្មោះឯកសារ")) },
                         singleLine = true,
                         shape = MScanRadii.SmallShape,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("export_doc_name_input")
                     )
+
+                    // Auto Smart Naming & Tag Suggestions Banner
+                    if (isDetectingSmartName) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MScanRadii.SmallShape)
+                                .background(ext.glassSurface)
+                                .border(1.dp, ext.glassBorder, MScanRadii.SmallShape)
+                                .padding(horizontal = 12.dp, vertical = 9.dp)
+                                .testTag("export_smart_name_loading"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = ext.actionAccent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = tr("Detecting smart name & tags…", "កំពុងណែនាំឈ្មោះ និង Tag ស្វ័យប្រវត្តិ…"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else if (smartSuggestion != null && smartSuggestion!!.isConfidentMatch) {
+                        val suggestion = smartSuggestion!!
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MScanRadii.SmallShape)
+                                .background(ext.actionAccent.copy(alpha = 0.10f))
+                                .border(1.dp, ext.actionAccent.copy(alpha = 0.32f), MScanRadii.SmallShape)
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("export_smart_name_card"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = MScanIcons.Sparkle,
+                                contentDescription = "Smart suggestion",
+                                tint = ext.actionAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = tr(
+                                        "Smart Name · ${suggestion.categoryEn}",
+                                        "ឈ្មោះស្វ័យប្រវត្តិ · ${suggestion.categoryKm}"
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = ext.actionAccent
+                                )
+                                Text(
+                                    text = suggestion.title,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (suggestion.suggestedTags.isNotEmpty()) {
+                                    Text(
+                                        text = tr("Tags: ", "Tag: ") + suggestion.suggestedTags.joinToString(", "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .clip(MScanRadii.PillShape)
+                                    .background(if (smartSuggestionApplied) Color(0xFF10B981) else ext.actionAccent)
+                                    .clickable {
+                                        docTitle = suggestion.title
+                                        if (suggestion.suggestedTags.isNotEmpty()) {
+                                            selectedTags = (selectedTags + suggestion.suggestedTags).distinct()
+                                        }
+                                        smartSuggestionApplied = true
+                                    }
+                                    .padding(horizontal = 12.dp)
+                                    .testTag("export_apply_smart_name_btn"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (smartSuggestionApplied) {
+                                        if (isKhmer) "បានប្រើ ✓" else "Applied ✓"
+                                    } else {
+                                        if (isKhmer) "ប្រើឈ្មោះនេះ" else "Apply"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
 
                     Text("Export format", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

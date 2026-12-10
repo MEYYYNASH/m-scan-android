@@ -4,7 +4,9 @@ import com.example.core.pdf.PdfPageSize
 import com.example.core.scanner.FrameDetectionState
 import com.example.core.scanner.ScanEditConfig
 import com.example.core.scanner.ScanFilter
+import com.example.core.scanner.SmartDocumentNamer
 import com.example.core.scanner.processor.CornerDetector
+import com.example.core.scanner.processor.IdCardCompositeEngine
 import com.example.core.scanner.processor.QualityIssueKind
 import com.example.core.scanner.processor.ScanQualityReport
 import com.example.core.scanner.smart.AutoCaptureController
@@ -137,5 +139,69 @@ class SmartScannerUnitTest {
             ),
             ScanFilter.editorFilters
         )
+    }
+
+    @Test
+    fun `id card composite engine computes balanced non-overlapping ISO ID-1 slots on A4`() {
+        val layout = IdCardCompositeEngine.computeA4DualCardLayout()
+        assertEquals(IdCardCompositeEngine.A4_WIDTH_PX, layout.pageWidth)
+        assertEquals(IdCardCompositeEngine.A4_HEIGHT_PX, layout.pageHeight)
+
+        // Front sits strictly inside top half, Back strictly inside bottom half
+        assertTrue(layout.frontRect.left > 0f && layout.frontRect.right < layout.pageWidth)
+        assertTrue(layout.frontRect.top > 0f && layout.frontRect.bottom < layout.dividerY)
+        assertTrue(layout.backRect.top > layout.dividerY && layout.backRect.bottom < layout.pageHeight)
+        assertEquals(layout.frontRect.width, layout.backRect.width, 0.5f)
+        assertEquals(layout.frontRect.height, layout.backRect.height, 0.5f)
+
+        // Exact ISO/IEC 7810 ID-1 aspect ratio (~1.586:1)
+        val ratio = layout.frontRect.width / layout.frontRect.height
+        assertEquals(IdCardCompositeEngine.ID1_ASPECT_RATIO, ratio, 0.01f)
+    }
+
+    @Test
+    fun `smart document namer classifies English and Khmer receipts, ID cards, invoices, and contracts`() {
+        val stamp = "2026-12-10"
+
+        val idMode = SmartDocumentNamer.suggestFromText("", pageCount = 1, isIdCardMode = true, dateStamp = stamp)
+        assertEquals("ID_Card_2026-12-10", idMode.title)
+        assertTrue("ID" in idMode.suggestedTags)
+        assertTrue(idMode.isConfidentMatch)
+
+        val abaReceipt = SmartDocumentNamer.suggestFromText(
+            "ABA Bank\nTransfer Successful\nTotal USD 24.50\nTrx ID 981274",
+            dateStamp = stamp
+        )
+        assertEquals("ABA_Receipt_2026-12-10", abaReceipt.title)
+        assertTrue("Receipt" in abaReceipt.suggestedTags)
+        assertTrue("Finance" in abaReceipt.suggestedTags)
+
+        val khmerReceipt = SmartDocumentNamer.suggestFromText(
+            "វិក្កយបត្រ\nសរុប 45,000 KHR\nបង់ប្រាក់រួច",
+            dateStamp = stamp
+        )
+        assertEquals("Receipt_2026-12-10", khmerReceipt.title)
+        assertTrue("Receipt" in khmerReceipt.suggestedTags)
+
+        val khmerContract = SmartDocumentNamer.suggestFromText(
+            "កិច្ចសន្យាជួលផ្ទះ\nភាគី ក និង ភាគី ខ",
+            dateStamp = stamp
+        )
+        assertEquals("Contract_2026-12-10", khmerContract.title)
+        assertTrue("Contract" in khmerContract.suggestedTags)
+
+        val invoice = SmartDocumentNamer.suggestFromText(
+            "TAX INVOICE #INV-2026-08\nBill To: M-Scan Co.\nAmount Due: $120.00",
+            dateStamp = stamp
+        )
+        assertEquals("Invoice_2026-12-10", invoice.title)
+        assertTrue("Invoice" in invoice.suggestedTags)
+
+        val passport = SmartDocumentNamer.suggestFromText(
+            "KINGDOM OF CAMBODIA\nPASSPORT\nលិខិតឆ្លងដែន",
+            dateStamp = stamp
+        )
+        assertEquals("Passport_2026-12-10", passport.title)
+        assertTrue("ID" in passport.suggestedTags)
     }
 }

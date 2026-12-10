@@ -80,6 +80,7 @@ private data class DocumentToolItem(
 fun HomeScreen(
     viewModel: MScanAppViewModel,
     onOpenScanner: () -> Unit,
+    onOpenIdCardScanner: () -> Unit = onOpenScanner,
     onOpenSearch: () -> Unit,
     onOpenFiles: (Long?) -> Unit,
     onOpenDocument: (Long) -> Unit,
@@ -116,6 +117,14 @@ fun HomeScreen(
 
     val documentTools = remember(documents, isKhmer) {
         listOf(
+            DocumentToolItem(
+                title = if (isKhmer) "អត្តសញ្ញាណប័ណ្ណ A4" else "ID Card A4",
+                subtitle = if (isKhmer) "មុខ-ក្រោយ លើ ១ ទំព័រ" else "Front & back on A4",
+                icon = MScanIcons.IdCard,
+                tag = "qa_id_card_a4"
+            ) {
+                onOpenIdCardScanner()
+            },
             DocumentToolItem(
                 title = if (isKhmer) "បកប្រែផ្ទាល់" else "Live translate",
                 subtitle = if (isKhmer) "ខ្មែរ និង English" else "Khmer & English",
