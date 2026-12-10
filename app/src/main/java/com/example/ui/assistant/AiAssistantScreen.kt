@@ -649,7 +649,7 @@ fun AiAssistantScreen(
                             .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)
                     ) {
                         SuggestionChips(
-                            visible = !isActiveFileBusy && openId != null,
+                            visible = !isActiveFileBusy && !modelMenuOpen && openId != null,
                             suggestions = fileSuggestions,
                             onSelectSuggestion = { suggestion ->
                                 viewModel.updateChatDraft(openId, suggestion)

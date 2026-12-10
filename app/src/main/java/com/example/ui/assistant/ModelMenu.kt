@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -143,19 +144,38 @@ fun ModelMenu(
 
     if (!expanded && alpha <= 0.01f) return
 
-    val menuShape = RoundedCornerShape(24.dp)
+    val menuShape = RoundedCornerShape(28.dp)
     val surfaceMod = if (supportsBackdropBlur && hazeState != null) {
         Modifier
             .clip(menuShape)
             .hazeEffect(state = hazeState) {
                 blurRadius = 22.dp
-                tints = listOf(HazeTint(colors.composerMenuBg.copy(alpha = 0.86f)))
-                fallbackTint = HazeTint(colors.composerMenuBg)
+                tints = listOf(HazeTint(colors.composerSurface))
+                fallbackTint = HazeTint(colors.composerSurfaceFallback)
             }
     } else {
         Modifier
             .clip(menuShape)
-            .background(colors.composerMenuBg)
+            .background(colors.composerSurfaceFallback)
+    }
+    val glassSheenBrush = remember(colors.isDark) {
+        if (colors.isDark) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.08f),
+                    Color.Transparent,
+                    Color.Black.copy(alpha = 0.06f)
+                )
+            )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.30f),
+                    Color.White.copy(alpha = 0.06f),
+                    Color.Transparent
+                )
+            )
+        }
     }
 
     val headerText = remember(effectiveProviders, activeFilter, keyCountByProvider) {
@@ -171,7 +191,7 @@ fun ModelMenu(
 
     Box(
         modifier = modifier
-            .width(304.dp)
+            .width(308.dp)
             .graphicsLayer {
                 transformOrigin = TransformOrigin(0.08f, 1f)
                 scaleX = scale
@@ -179,18 +199,23 @@ fun ModelMenu(
                 translationY = slideY
                 this.alpha = alpha
             }
-            .shadow(
-                elevation = if (colors.isDark) 24.dp else 18.dp,
-                shape = menuShape,
-                ambientColor = colors.glassShadow,
-                spotColor = colors.glassShadow
-            )
-            .then(surfaceMod)
-            .border(1.dp, colors.glassBorder, menuShape)
-            .padding(8.dp)
-            .testTag("ai_model_menu")
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(
+                    elevation = if (colors.isDark) 18.dp else 14.dp,
+                    shape = menuShape,
+                    ambientColor = colors.glassShadow,
+                    spotColor = colors.glassShadow
+                )
+                .then(surfaceMod)
+                .background(glassSheenBrush)
+                .border(1.dp, colors.composerBorder, menuShape)
+                .padding(10.dp)
+                .testTag("ai_model_menu")
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = headerText,
                 style = AiHubType.badge.copy(
@@ -252,6 +277,7 @@ fun ModelMenu(
                 }
             }
         }
+        }
     }
 }
 
@@ -307,7 +333,11 @@ private fun ModelMenuRow(
         label = "model_row_press"
     )
     val rowBg by animateColorAsState(
-        targetValue = if (isSelected) colors.composerMenuHover else Color.Transparent,
+        targetValue = if (isSelected) {
+            colors.composerMenuHover.copy(alpha = if (colors.isDark) 0.56f else 0.52f)
+        } else {
+            Color.Transparent
+        },
         animationSpec = tween(if (reducedMotion) 0 else 220),
         label = "model_row_bg"
     )
