@@ -70,16 +70,18 @@ import kotlinx.coroutines.delay
  */
 fun aiProviderBrandColor(provider: AiProvider, fallbackAccent: Color): Color = when (provider) {
     AiProvider.GEMINI -> fallbackAccent
+    AiProvider.GROQ -> Color(0xFF7C3AED)
+    AiProvider.OPENROUTER -> Color(0xFF0284C7)
     AiProvider.OPENAI -> Color(0xFF10A37F)
     AiProvider.CLAUDE -> Color(0xFFD97706)
 }
 
 /**
  * Floating frosted-glass Multi-Provider Model Popover:
- * - When ONLY 1 provider has keys (e.g., ChatGPT only or Claude only), displays ONLY that
- *   provider's models cleanly without clutter.
- * - When 2+ providers have keys (e.g., Gemini + ChatGPT + Claude), shows instant filter chips
- *   (All | Gemini | GPT | Claude) and displays every model with a colored provider tag badge.
+ * - When ONLY 1 provider has keys (e.g., Groq only, OpenRouter only, ChatGPT only, or Claude only),
+ *   displays ONLY that provider's models cleanly without clutter.
+ * - When 2+ providers have keys, shows instant filter chips (All | Gemini | Groq | OpenRouter | GPT | Claude)
+ *   and displays every model with a colored provider tag badge.
  */
 @Composable
 fun ModelMenu(

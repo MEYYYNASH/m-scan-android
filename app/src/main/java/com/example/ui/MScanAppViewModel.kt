@@ -2094,6 +2094,8 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                     )
                     val rescueProvider = providerOrder.firstOrNull() ?: selectedModel.provider
                     val fastRescueModel = when (rescueProvider) {
+                        AiProvider.GROQ -> AiModelOption.GROQ_LLAMA_3_1_8B
+                        AiProvider.OPENROUTER -> AiModelOption.OPENROUTER_GEMMA_3_FREE
                         AiProvider.OPENAI -> AiModelOption.GPT_4_1_MINI
                         AiProvider.CLAUDE -> AiModelOption.CLAUDE_3_5_HAIKU
                         AiProvider.GEMINI -> AiModelOption.GEMINI_3_5_FLASH_LITE

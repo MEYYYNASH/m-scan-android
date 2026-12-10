@@ -416,12 +416,44 @@ class PdfAndAiUnitTest {
             com.example.core.ai.AiProvider.detectFromKey("AIzaSyDummyExampleKey1234567890")
         )
         assertEquals(
+            com.example.core.ai.AiProvider.GROQ,
+            com.example.core.ai.AiProvider.detectFromKey("gsk_DummyGroqFreeOpenSourceKey1234567890")
+        )
+        assertEquals(
+            com.example.core.ai.AiProvider.OPENROUTER,
+            com.example.core.ai.AiProvider.detectFromKey("sk-or-v1-dummy-openrouter-key-1234567890")
+        )
+        assertEquals(
             com.example.core.ai.AiProvider.CLAUDE,
             com.example.core.ai.AiProvider.detectFromKey("sk-ant-api03-example-key-1234567890")
         )
         assertEquals(
             com.example.core.ai.AiProvider.OPENAI,
             com.example.core.ai.AiProvider.detectFromKey("sk-proj-example-key-1234567890")
+        )
+
+        // Only Groq configured -> only Groq free open-source models shown
+        val onlyGroq = com.example.core.ai.AiModelOption.forProviders(setOf(com.example.core.ai.AiProvider.GROQ))
+        assertEquals(3, onlyGroq.size)
+        assertTrue(onlyGroq.all { it.provider == com.example.core.ai.AiProvider.GROQ })
+        assertEquals(
+            com.example.core.ai.AiModelOption.GROQ_LLAMA_3_3_70B,
+            com.example.core.ai.AiModelOption.resolveForProviders(
+                "gemini-3.8-flash",
+                setOf(com.example.core.ai.AiProvider.GROQ)
+            )
+        )
+
+        // Only OpenRouter configured -> only OpenRouter :free models shown
+        val onlyOpenRouter = com.example.core.ai.AiModelOption.forProviders(setOf(com.example.core.ai.AiProvider.OPENROUTER))
+        assertEquals(3, onlyOpenRouter.size)
+        assertTrue(onlyOpenRouter.all { it.provider == com.example.core.ai.AiProvider.OPENROUTER })
+        assertEquals(
+            com.example.core.ai.AiModelOption.OPENROUTER_LLAMA_3_3_FREE,
+            com.example.core.ai.AiModelOption.resolveForProviders(
+                "gemini-3.8-flash",
+                setOf(com.example.core.ai.AiProvider.OPENROUTER)
+            )
         )
 
         // Only OpenAI configured -> only GPT models shown, default resolves to GPT
@@ -448,16 +480,12 @@ class PdfAndAiUnitTest {
             ).provider
         )
 
-        // All 3 configured -> all 9 models shown across Gemini, GPT, and Claude
+        // All 5 configured -> all 15 models shown across Gemini, Groq, OpenRouter, GPT, and Claude
         val allModels = com.example.core.ai.AiModelOption.forProviders(
-            setOf(
-                com.example.core.ai.AiProvider.GEMINI,
-                com.example.core.ai.AiProvider.OPENAI,
-                com.example.core.ai.AiProvider.CLAUDE
-            )
+            com.example.core.ai.AiProvider.entries.toSet()
         )
-        assertEquals(9, allModels.size)
-        assertEquals(3, allModels.map { it.provider }.distinct().size)
+        assertEquals(15, allModels.size)
+        assertEquals(5, allModels.map { it.provider }.distinct().size)
     }
 
     @Test

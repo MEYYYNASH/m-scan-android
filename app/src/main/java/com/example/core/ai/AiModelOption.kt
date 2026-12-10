@@ -20,6 +20,22 @@ enum class AiProvider(
         keyHint = "AIza…",
         isFreeTierAvailable = true
     ),
+    GROQ(
+        id = "groq",
+        displayName = "Groq",
+        shortTag = "Groq",
+        keyUrl = "https://console.groq.com/keys",
+        keyHint = "gsk_…",
+        isFreeTierAvailable = true
+    ),
+    OPENROUTER(
+        id = "openrouter",
+        displayName = "OpenRouter",
+        shortTag = "OpenRouter",
+        keyUrl = "https://openrouter.ai/keys",
+        keyHint = "sk-or-…",
+        isFreeTierAvailable = true
+    ),
     OPENAI(
         id = "openai",
         displayName = "ChatGPT",
@@ -47,11 +63,15 @@ enum class AiProvider(
 
         /**
          * Auto-detects the AI provider from standard API key prefixes when pasted.
+         * Checks `sk-ant-` and `sk-or-` BEFORE generic `sk-` so Claude & OpenRouter
+         * keys are never misclassified as OpenAI.
          */
         fun detectFromKey(rawKey: String): AiProvider? {
             val k = rawKey.trim()
             return when {
                 k.startsWith("sk-ant-", ignoreCase = true) -> CLAUDE
+                k.startsWith("sk-or-", ignoreCase = true) -> OPENROUTER
+                k.startsWith("gsk_", ignoreCase = true) -> GROQ
                 k.startsWith("AIza") -> GEMINI
                 k.startsWith("sk-", ignoreCase = true) -> OPENAI
                 else -> null
@@ -115,6 +135,84 @@ enum class AiModelOption(
         defaultThinking = AiThinkingDepth.MINIMAL,
         deepThinking = AiThinkingDepth.MEDIUM,
         restCandidates = listOf("gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash")
+    ),
+
+    // --- Groq (Free Open-Source Cloud Inference) ---
+    GROQ_LLAMA_3_3_70B(
+        id = "llama-3.3-70b-versatile",
+        displayName = "Llama 3.3 70B",
+        subtitle = "Free open-source · ultra-fast",
+        provider = AiProvider.GROQ,
+        tierTag = "SMART",
+        defaultThinking = AiThinkingDepth.LOW,
+        deepThinking = AiThinkingDepth.HIGH,
+        restCandidates = listOf("llama-3.3-70b-versatile", "qwen/qwen3-32b", "llama-3.1-8b-instant")
+    ),
+    GROQ_LLAMA_3_1_8B(
+        id = "llama-3.1-8b-instant",
+        displayName = "Llama 3.1 8B",
+        subtitle = "Free open-source · instant replies",
+        provider = AiProvider.GROQ,
+        tierTag = "FAST",
+        defaultThinking = AiThinkingDepth.MINIMAL,
+        deepThinking = AiThinkingDepth.MEDIUM,
+        restCandidates = listOf("llama-3.1-8b-instant", "llama-3.3-70b-versatile")
+    ),
+    GROQ_QWEN_3_32B(
+        id = "qwen/qwen3-32b",
+        displayName = "Qwen 3 32B",
+        subtitle = "Free open-source · multilingual & reasoning",
+        provider = AiProvider.GROQ,
+        tierTag = "PRO",
+        defaultThinking = AiThinkingDepth.MEDIUM,
+        deepThinking = AiThinkingDepth.HIGH,
+        restCandidates = listOf("qwen/qwen3-32b", "llama-3.3-70b-versatile", "llama-3.1-8b-instant")
+    ),
+
+    // --- OpenRouter (Free Open-Source :free Models) ---
+    OPENROUTER_LLAMA_3_3_FREE(
+        id = "meta-llama/llama-3.3-70b-instruct:free",
+        displayName = "Llama 3.3 70B Free",
+        subtitle = "Free open-source · balanced",
+        provider = AiProvider.OPENROUTER,
+        tierTag = "SMART",
+        defaultThinking = AiThinkingDepth.LOW,
+        deepThinking = AiThinkingDepth.HIGH,
+        restCandidates = listOf(
+            "meta-llama/llama-3.3-70b-instruct:free",
+            "google/gemma-3-27b-it:free",
+            "deepseek/deepseek-r1-0528:free",
+            "openrouter/free"
+        )
+    ),
+    OPENROUTER_DEEPSEEK_R1_FREE(
+        id = "deepseek/deepseek-r1-0528:free",
+        displayName = "DeepSeek R1 Free",
+        subtitle = "Free open-source · deep reasoning",
+        provider = AiProvider.OPENROUTER,
+        tierTag = "PRO",
+        defaultThinking = AiThinkingDepth.MEDIUM,
+        deepThinking = AiThinkingDepth.HIGH,
+        restCandidates = listOf(
+            "deepseek/deepseek-r1-0528:free",
+            "deepseek/deepseek-r1:free",
+            "meta-llama/llama-3.3-70b-instruct:free",
+            "openrouter/free"
+        )
+    ),
+    OPENROUTER_GEMMA_3_FREE(
+        id = "google/gemma-3-27b-it:free",
+        displayName = "Gemma 3 27B Free",
+        subtitle = "Free open-source · fast & Khmer-friendly",
+        provider = AiProvider.OPENROUTER,
+        tierTag = "FAST",
+        defaultThinking = AiThinkingDepth.MINIMAL,
+        deepThinking = AiThinkingDepth.MEDIUM,
+        restCandidates = listOf(
+            "google/gemma-3-27b-it:free",
+            "meta-llama/llama-3.3-70b-instruct:free",
+            "openrouter/free"
+        )
     ),
 
     // --- OpenAI ChatGPT ---
@@ -219,6 +317,8 @@ enum class AiModelOption(
             }
             return when {
                 AiProvider.GEMINI in configuredProviders -> GEMINI_3_8_FLASH
+                AiProvider.GROQ in configuredProviders -> GROQ_LLAMA_3_3_70B
+                AiProvider.OPENROUTER in configuredProviders -> OPENROUTER_LLAMA_3_3_FREE
                 AiProvider.OPENAI in configuredProviders -> GPT_4_1_MINI
                 AiProvider.CLAUDE in configuredProviders -> CLAUDE_SONNET_4
                 else -> GEMINI_3_8_FLASH

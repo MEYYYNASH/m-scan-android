@@ -132,6 +132,22 @@ class GeminiUserKeyAiRepository(
                 payloadStr = buildTextPayload(prompt, maxOutputTokens = 2048),
                 onChunk = streamProgress
             )
+            keyStore.hasKeyFor(AiProvider.GROQ) -> externalProviders.streamGroq(
+                keys = keyStore.getKeysFor(AiProvider.GROQ),
+                modelOption = AiModelOption.GROQ_LLAMA_3_3_70B,
+                systemPrompt = "You are M-Scan's document analyst. Reply with strict valid JSON only.",
+                userPrompt = prompt,
+                maxTokens = 2048,
+                onChunk = streamProgress
+            )
+            keyStore.hasKeyFor(AiProvider.OPENROUTER) -> externalProviders.streamOpenRouter(
+                keys = keyStore.getKeysFor(AiProvider.OPENROUTER),
+                modelOption = AiModelOption.OPENROUTER_LLAMA_3_3_FREE,
+                systemPrompt = "You are M-Scan's document analyst. Reply with strict valid JSON only.",
+                userPrompt = prompt,
+                maxTokens = 2048,
+                onChunk = streamProgress
+            )
             keyStore.hasKeyFor(AiProvider.OPENAI) -> externalProviders.streamOpenAi(
                 keys = keyStore.getKeysFor(AiProvider.OPENAI),
                 modelOption = AiModelOption.GPT_4_1_MINI,
@@ -208,6 +224,30 @@ class GeminiUserKeyAiRepository(
         }
 
         return when (modelOption.provider) {
+            AiProvider.GROQ -> externalProviders.streamGroq(
+                keys = keyStore.getKeysFor(AiProvider.GROQ),
+                modelOption = modelOption,
+                systemPrompt = systemInstruction,
+                userPrompt = userContext,
+                maxTokens = 2048,
+                candidateModels = resolvedCandidates,
+                timeoutSeconds = timeoutSeconds,
+                onStatusUpdate = onStatusUpdate,
+                onModelResolved = onModelResolved,
+                onChunk = onChunk
+            )
+            AiProvider.OPENROUTER -> externalProviders.streamOpenRouter(
+                keys = keyStore.getKeysFor(AiProvider.OPENROUTER),
+                modelOption = modelOption,
+                systemPrompt = systemInstruction,
+                userPrompt = userContext,
+                maxTokens = 2048,
+                candidateModels = resolvedCandidates,
+                timeoutSeconds = timeoutSeconds,
+                onStatusUpdate = onStatusUpdate,
+                onModelResolved = onModelResolved,
+                onChunk = onChunk
+            )
             AiProvider.OPENAI -> externalProviders.streamOpenAi(
                 keys = keyStore.getKeysFor(AiProvider.OPENAI),
                 modelOption = modelOption,
@@ -249,7 +289,7 @@ class GeminiUserKeyAiRepository(
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): UploadedFileAnalysis {
         if (!keyStore.hasAnyApiKey()) {
-            throw IllegalStateException("Add an API key in Settings (Gemini, ChatGPT, or Claude).")
+            throw IllegalStateException("Add a free API key in Settings (Gemini, Groq, OpenRouter, ChatGPT, or Claude).")
         }
         onProgress(0.42f, "Sending ${payload.fileName} to AI...")
 
@@ -279,6 +319,24 @@ class GeminiUserKeyAiRepository(
                 payloadStr = buildFilePayload(payload, instruction, maxOutputTokens = 3072),
                 onChunk = streamProgress
             )
+            !payload.extractedOfficeText.isNullOrBlank() && keyStore.hasKeyFor(AiProvider.GROQ) ->
+                externalProviders.streamGroq(
+                    keys = keyStore.getKeysFor(AiProvider.GROQ),
+                    modelOption = AiModelOption.GROQ_LLAMA_3_3_70B,
+                    systemPrompt = "You are M-Scan's document analyst. Reply with strict valid JSON only.",
+                    userPrompt = "$instruction\n\nContent from ${payload.fileName}:\n${payload.extractedOfficeText}",
+                    maxTokens = 3072,
+                    onChunk = streamProgress
+                )
+            !payload.extractedOfficeText.isNullOrBlank() && keyStore.hasKeyFor(AiProvider.OPENROUTER) ->
+                externalProviders.streamOpenRouter(
+                    keys = keyStore.getKeysFor(AiProvider.OPENROUTER),
+                    modelOption = AiModelOption.OPENROUTER_LLAMA_3_3_FREE,
+                    systemPrompt = "You are M-Scan's document analyst. Reply with strict valid JSON only.",
+                    userPrompt = "$instruction\n\nContent from ${payload.fileName}:\n${payload.extractedOfficeText}",
+                    maxTokens = 3072,
+                    onChunk = streamProgress
+                )
             !payload.extractedOfficeText.isNullOrBlank() && keyStore.hasKeyFor(AiProvider.OPENAI) ->
                 externalProviders.streamOpenAi(
                     keys = keyStore.getKeysFor(AiProvider.OPENAI),
@@ -297,7 +355,7 @@ class GeminiUserKeyAiRepository(
                     maxTokens = 3072,
                     onChunk = streamProgress
                 )
-            else -> throw IllegalStateException("Direct PDF file analysis requires a Gemini API key in Settings (or upload DOCX/TXT/CSV for ChatGPT & Claude).")
+            else -> throw IllegalStateException("Direct PDF file analysis requires a free Gemini API key in Settings (or upload DOCX/TXT/CSV for Groq, OpenRouter, ChatGPT, or Claude).")
         }
         onProgress(0.96f, "Formatting structured report...")
         val obj = JSONObject(extractJsonBody(raw))
@@ -348,6 +406,38 @@ class GeminiUserKeyAiRepository(
             listOf(candidateModels.firstOrNull() ?: modelOption.restCandidates.firstOrNull() ?: modelOption.id)
         }
         return when (modelOption.provider) {
+            AiProvider.GROQ -> {
+                val textBody = payload.extractedOfficeText?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("Uploaded binary PDF chat needs a Gemini model, or scan/extract OCR text to chat with Groq.")
+                externalProviders.streamGroq(
+                    keys = keyStore.getKeysFor(AiProvider.GROQ),
+                    modelOption = modelOption,
+                    systemPrompt = "You are M-Scan's document assistant. Answer concisely in plain text.",
+                    userPrompt = "$instruction\n\nExtracted content from ${payload.fileName}:\n${textBody.take(18_000)}",
+                    maxTokens = 2048,
+                    candidateModels = resolvedCandidates,
+                    timeoutSeconds = timeoutSeconds,
+                    onStatusUpdate = onStatusUpdate,
+                    onModelResolved = onModelResolved,
+                    onChunk = onChunk
+                )
+            }
+            AiProvider.OPENROUTER -> {
+                val textBody = payload.extractedOfficeText?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("Uploaded binary PDF chat needs a Gemini model, or scan/extract OCR text to chat with OpenRouter.")
+                externalProviders.streamOpenRouter(
+                    keys = keyStore.getKeysFor(AiProvider.OPENROUTER),
+                    modelOption = modelOption,
+                    systemPrompt = "You are M-Scan's document assistant. Answer concisely in plain text.",
+                    userPrompt = "$instruction\n\nExtracted content from ${payload.fileName}:\n${textBody.take(18_000)}",
+                    maxTokens = 2048,
+                    candidateModels = resolvedCandidates,
+                    timeoutSeconds = timeoutSeconds,
+                    onStatusUpdate = onStatusUpdate,
+                    onModelResolved = onModelResolved,
+                    onChunk = onChunk
+                )
+            }
             AiProvider.OPENAI -> {
                 val textBody = payload.extractedOfficeText?.takeIf { it.isNotBlank() }
                     ?: throw IllegalStateException("Uploaded binary PDF chat needs a Gemini model, or scan/extract OCR text to chat with ChatGPT.")
@@ -399,7 +489,7 @@ class GeminiUserKeyAiRepository(
         onChunk: (String) -> Unit
     ): String {
         if (!keyStore.hasAnyApiKey()) {
-            throw IllegalStateException("Add an API key in Settings (Gemini, ChatGPT, or Claude) to translate text.")
+            throw IllegalStateException("Add a free API key in Settings (Gemini, Groq, OpenRouter, ChatGPT, or Claude) to translate text.")
         }
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return ""
@@ -412,6 +502,22 @@ class GeminiUserKeyAiRepository(
         return when {
             keyStore.hasKeyFor(AiProvider.GEMINI) -> callGeminiWithKeyRotation(
                 payloadStr = buildTextPayload(prompt, maxOutputTokens = 1024, disableThinking = true),
+                onChunk = onChunk
+            )
+            keyStore.hasKeyFor(AiProvider.GROQ) -> externalProviders.streamGroq(
+                keys = keyStore.getKeysFor(AiProvider.GROQ),
+                modelOption = AiModelOption.GROQ_LLAMA_3_3_70B,
+                systemPrompt = "You are an accurate translator. Output ONLY the translated text.",
+                userPrompt = prompt,
+                maxTokens = 1024,
+                onChunk = onChunk
+            )
+            keyStore.hasKeyFor(AiProvider.OPENROUTER) -> externalProviders.streamOpenRouter(
+                keys = keyStore.getKeysFor(AiProvider.OPENROUTER),
+                modelOption = AiModelOption.OPENROUTER_GEMMA_3_FREE,
+                systemPrompt = "You are an accurate translator. Output ONLY the translated text.",
+                userPrompt = prompt,
+                maxTokens = 1024,
                 onChunk = onChunk
             )
             keyStore.hasKeyFor(AiProvider.OPENAI) -> externalProviders.streamOpenAi(

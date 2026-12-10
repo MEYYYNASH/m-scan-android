@@ -341,26 +341,25 @@ fun ProfileSettingsScreen(
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = tr(
-                            "Add unlimited backup keys (Gemini, ChatGPT, or Claude) using one clean input. When Key #1 reaches quota, M-Scan rotates automatically to your next key. Keys stay AES-256 encrypted on your device.",
-                            "អាចបញ្ចូល API Key បម្រុងមិនកំណត់ចំនួន (Gemini, ChatGPT ឬ Claude) ក្នុងប្រអប់តែមួយ។ ពេល Key #1 អស់ Quota កម្មវិធីនឹងប្ដូរទៅ Key បន្ទាប់ដោយស្វ័យប្រវត្តិ។"
+                            "Add unlimited backup keys (Gemini, free open-source Groq & OpenRouter, ChatGPT, or Claude) using one clean input. When Key #1 reaches quota, M-Scan rotates automatically to your next key. Keys stay AES-256 encrypted on your device.",
+                            "អាចបញ្ចូល API Key បម្រុងមិនកំណត់ចំនួន (Gemini, Open-Source ឥតគិតថ្លៃ Groq & OpenRouter, ChatGPT ឬ Claude) ក្នុងប្រអប់តែមួយ។ ពេល Key #1 អស់ Quota កម្មវិធីនឹងប្ដូរទៅ Key បន្ទាប់ដោយស្វ័យប្រវត្តិ។"
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     Spacer(Modifier.height(12.dp))
-                    // Provider selector chips (single input box works for Gemini, ChatGPT, and Claude)
-                    Row(
+                    // Scrollable provider selector chips with FREE badge for free-tier & open-source providers
+                    LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        AiProvider.entries.forEach { provider ->
+                        items(AiProvider.entries, key = { it.id }) { provider ->
                             val isSelected = selectedProvider == provider
                             val count = providerCounts[provider] ?: 0
                             val chipAccent = providerTagColor(provider, ext.actionAccent)
-                            Box(
+                            Row(
                                 modifier = Modifier
-                                    .weight(1f)
                                     .height(48.dp)
                                     .clip(MScanRadii.PillShape)
                                     .background(if (isSelected) chipAccent else ext.glassEdge)
@@ -370,8 +369,10 @@ fun ProfileSettingsScreen(
                                         MScanRadii.PillShape
                                     )
                                     .pressScale { selectedProvider = provider }
+                                    .padding(horizontal = 14.dp)
                                     .testTag("settings_provider_chip_${provider.id}"),
-                                contentAlignment = Alignment.Center
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
                                     text = if (count > 0) "${provider.displayName} ($count)" else provider.displayName,
@@ -381,6 +382,26 @@ fun ProfileSettingsScreen(
                                     color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1
                                 )
+                                if (provider.isFreeTierAvailable) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(MScanRadii.PillShape)
+                                            .background(
+                                                if (isSelected) Color.White.copy(alpha = 0.22f)
+                                                else chipAccent.copy(alpha = 0.14f)
+                                            )
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "FREE",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = if (isSelected) Color.White else chipAccent,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -677,6 +698,14 @@ fun ProfileSettingsScreen(
                                     "How to get a free Gemini API key (3 steps)",
                                     "របៀបយក Gemini API Key ដោយឥតគិតថ្លៃ (៣ ជំហាន)"
                                 )
+                                AiProvider.GROQ -> tr(
+                                    "How to get a free Groq open-source API key (3 steps)",
+                                    "របៀបយក Groq API Key (Open-Source ឥតគិតថ្លៃ ៣ ជំហាន)"
+                                )
+                                AiProvider.OPENROUTER -> tr(
+                                    "How to get a free OpenRouter open-source API key (3 steps)",
+                                    "របៀបយក OpenRouter API Key (Open-Source ឥតគិតថ្លៃ ៣ ជំហាន)"
+                                )
                                 AiProvider.OPENAI -> tr(
                                     "How to get a ChatGPT (OpenAI) API key (3 steps)",
                                     "របៀបយក ChatGPT (OpenAI) API Key (៣ ជំហាន)"
@@ -690,6 +719,14 @@ fun ProfileSettingsScreen(
                                 AiProvider.GEMINI -> tr(
                                     "2. Sign in with Google, tap \"Create API key\", and copy your key (AIza…). Add multiple keys for auto-rotation.",
                                     "2. ចូលគណនី Google ចុច \"Create API key\" ហើយចម្លង Key (AIza…)។ អាចបន្ថែមច្រើន Key ដើម្បីប្ដូរស្វ័យប្រវត្តិ។"
+                                )
+                                AiProvider.GROQ -> tr(
+                                    "2. Sign in to Groq Console (free), tap \"Create API Key\", and copy your key (gsk_…). Unlocks free Llama 3.3 70B & Qwen 3 32B.",
+                                    "2. ចូលគណនី Groq Console (ឥតគិតថ្លៃ) ចុច \"Create API Key\" រួចចម្លង Key (gsk_…)។ ប្រើបាន Llama 3.3 70B និង Qwen 3 32B ឥតគិតថ្លៃ។"
+                                )
+                                AiProvider.OPENROUTER -> tr(
+                                    "2. Sign in to OpenRouter (free), tap \"Create Key\", and copy your key (sk-or-…). Unlocks free Llama 3.3, DeepSeek R1 & Gemma 3.",
+                                    "2. ចូលគណនី OpenRouter (ឥតគិតថ្លៃ) ចុច \"Create Key\" រួចចម្លង Key (sk-or-…)។ ប្រើបាន Llama 3.3, DeepSeek R1 និង Gemma 3 ឥតគិតថ្លៃ។"
                                 )
                                 AiProvider.OPENAI -> tr(
                                     "2. Sign in to OpenAI Platform, tap \"Create new secret key\", and copy your key (sk-…).",
@@ -705,6 +742,14 @@ fun ProfileSettingsScreen(
                                     "Get Free API Key (Google AI Studio)",
                                     "យក Free API Key (Google AI Studio)"
                                 )
+                                AiProvider.GROQ -> tr(
+                                    "Get Free Open-Source Key (Groq)",
+                                    "យក Free Open-Source Key (Groq)"
+                                )
+                                AiProvider.OPENROUTER -> tr(
+                                    "Get Free Open-Source Key (OpenRouter)",
+                                    "យក Free Open-Source Key (OpenRouter)"
+                                )
                                 AiProvider.OPENAI -> tr(
                                     "Get ChatGPT API Key (OpenAI)",
                                     "យក ChatGPT API Key (OpenAI)"
@@ -718,6 +763,14 @@ fun ProfileSettingsScreen(
                                 AiProvider.GEMINI -> tr(
                                     "Tip: Google's free tier has per-minute/daily limits — add 2+ keys above to rotate automatically. Avoid uploading sensitive personal IDs on a free-tier key.",
                                     "គន្លឹះ៖ គណនីឥតគិតថ្លៃមានកំណត់ក្នុង ១ នាទី/១ ថ្ងៃ — សូមបញ្ចូល 2+ Key ខាងលើដើម្បីប្ដូរស្វ័យប្រវត្តិ។"
+                                )
+                                AiProvider.GROQ -> tr(
+                                    "Free open-source models (Llama 3.3 70B, Llama 3.1 8B, Qwen 3 32B) with ultra-fast speed and no credit card needed. Add 2+ keys above for backup rotation.",
+                                    "ម៉ូដែល Open-Source ឥតគិតថ្លៃ (Llama 3.3 70B, Llama 3.1 8B, Qwen 3 32B) ឆ្លើយលឿនខ្លាំង មិនបាច់ដាក់កាតធនាគារ។ អាចបន្ថែម 2+ Key ដើម្បីប្ដូរស្វ័យប្រវត្តិ។"
+                                )
+                                AiProvider.OPENROUTER -> tr(
+                                    "Uses OpenRouter's free open-source (:free) models (Llama 3.3, DeepSeek R1, Gemma 3) with zero billing required. Auto-failover switches seamlessly if one model is busy.",
+                                    "ប្រើម៉ូដែល Open-Source (:free) របស់ OpenRouter (Llama 3.3, DeepSeek R1, Gemma 3) ដោយឥតគិតថ្លៃ មិនបាច់បង់ប្រាក់។ ពេលម៉ូដែលមួយរវល់ កម្មវិធីនឹងប្ដូរស្វ័យប្រវត្តិ។"
                                 )
                                 AiProvider.OPENAI -> tr(
                                     "Note: OpenAI API requires prepaid API credits (separate from ChatGPT Plus). ChatGPT models appear automatically in Chat AI.",
@@ -850,8 +903,8 @@ fun ProfileSettingsScreen(
 
                     GlassSettingToggleRow(
                         title = tr(
-                            "Cross-provider failover (Gemini ↔ ChatGPT ↔ Claude)",
-                            "ប្ដូរឆ្លងក្រុមហ៊ុន AI (Gemini ↔ ChatGPT ↔ Claude)"
+                            "Cross-provider failover (Gemini ↔ Groq ↔ OpenRouter ↔ GPT ↔ Claude)",
+                            "ប្ដូរឆ្លងក្រុមហ៊ុន AI (Gemini ↔ Groq ↔ OpenRouter ↔ GPT ↔ Claude)"
                         ),
                         subtitle = tr(
                             "If all keys & models for the current provider fail, switch to your other saved provider keys",
@@ -1794,6 +1847,8 @@ private fun GlassSettingToggleRow(
 
 private fun providerTagColor(provider: AiProvider, fallbackAccent: Color): Color = when (provider) {
     AiProvider.GEMINI -> fallbackAccent
+    AiProvider.GROQ -> Color(0xFF7C3AED)
+    AiProvider.OPENROUTER -> Color(0xFF0284C7)
     AiProvider.OPENAI -> Color(0xFF10A37F)
     AiProvider.CLAUDE -> Color(0xFFD97706)
 }

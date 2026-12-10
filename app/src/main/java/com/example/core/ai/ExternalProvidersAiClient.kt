@@ -15,9 +15,9 @@ import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 
 /**
- * Direct REST + SSE streaming client for OpenAI (ChatGPT) and Anthropic (Claude) APIs,
- * featuring automatic unlimited backup API key rotation on HTTP 429 / quota / auth failures
- * and automatic model failover across each provider's candidate models.
+ * Direct REST + SSE streaming client for OpenAI-compatible providers (ChatGPT, Groq, OpenRouter)
+ * and Anthropic (Claude) APIs, featuring automatic unlimited backup API key rotation on
+ * HTTP 429 / quota / auth failures and automatic model failover across candidate models.
  *
  * API keys are transmitted strictly in HTTPS headers (`Authorization: Bearer` / `x-api-key`)
  * and never logged or placed in URLs.
@@ -47,15 +47,114 @@ class ExternalProvidersAiClient(
         onStatusUpdate: (String) -> Unit = {},
         onModelResolved: (String) -> Unit = {},
         onChunk: (String) -> Unit
+    ): String = streamOpenAiCompatible(
+        providerName = "ChatGPT",
+        providerShortTag = "GPT",
+        endpointUrl = OPENAI_CHAT_URL,
+        extraHeaders = emptyMap(),
+        keys = keys,
+        modelOption = modelOption,
+        systemPrompt = systemPrompt,
+        userPrompt = userPrompt,
+        maxTokens = maxTokens,
+        candidateModels = candidateModels,
+        timeoutSeconds = timeoutSeconds,
+        onStatusUpdate = onStatusUpdate,
+        onModelResolved = onModelResolved,
+        onChunk = onChunk
+    )
+
+    /**
+     * Streams a chat completion from Groq (free open-source Llama 3.3 / Qwen 3 inference)
+     * across all saved Groq keys & fallback models.
+     */
+    suspend fun streamGroq(
+        keys: List<StoredApiKeyEntry>,
+        modelOption: AiModelOption,
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int = 2048,
+        candidateModels: List<String> = modelOption.restCandidates,
+        timeoutSeconds: Int = 20,
+        onStatusUpdate: (String) -> Unit = {},
+        onModelResolved: (String) -> Unit = {},
+        onChunk: (String) -> Unit
+    ): String = streamOpenAiCompatible(
+        providerName = "Groq",
+        providerShortTag = "Groq",
+        endpointUrl = GROQ_CHAT_URL,
+        extraHeaders = emptyMap(),
+        keys = keys,
+        modelOption = modelOption,
+        systemPrompt = systemPrompt,
+        userPrompt = userPrompt,
+        maxTokens = maxTokens,
+        candidateModels = candidateModels,
+        timeoutSeconds = timeoutSeconds,
+        onStatusUpdate = onStatusUpdate,
+        onModelResolved = onModelResolved,
+        onChunk = onChunk
+    )
+
+    /**
+     * Streams a chat completion from OpenRouter (free open-source `:free` models: Llama 3.3,
+     * DeepSeek R1, Gemma 3) across all saved OpenRouter keys & fallback models.
+     */
+    suspend fun streamOpenRouter(
+        keys: List<StoredApiKeyEntry>,
+        modelOption: AiModelOption,
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int = 2048,
+        candidateModels: List<String> = modelOption.restCandidates,
+        timeoutSeconds: Int = 20,
+        onStatusUpdate: (String) -> Unit = {},
+        onModelResolved: (String) -> Unit = {},
+        onChunk: (String) -> Unit
+    ): String = streamOpenAiCompatible(
+        providerName = "OpenRouter",
+        providerShortTag = "OpenRouter",
+        endpointUrl = OPENROUTER_CHAT_URL,
+        extraHeaders = mapOf(
+            "HTTP-Referer" to OPENROUTER_REFERER,
+            "X-Title" to OPENROUTER_TITLE
+        ),
+        keys = keys,
+        modelOption = modelOption,
+        systemPrompt = systemPrompt,
+        userPrompt = userPrompt,
+        maxTokens = maxTokens,
+        candidateModels = candidateModels,
+        timeoutSeconds = timeoutSeconds,
+        onStatusUpdate = onStatusUpdate,
+        onModelResolved = onModelResolved,
+        onChunk = onChunk
+    )
+
+    private suspend fun streamOpenAiCompatible(
+        providerName: String,
+        providerShortTag: String,
+        endpointUrl: String,
+        extraHeaders: Map<String, String>,
+        keys: List<StoredApiKeyEntry>,
+        modelOption: AiModelOption,
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int,
+        candidateModels: List<String>,
+        timeoutSeconds: Int,
+        onStatusUpdate: (String) -> Unit,
+        onModelResolved: (String) -> Unit,
+        onChunk: (String) -> Unit
     ): String = withContext(Dispatchers.IO) {
         if (keys.isEmpty()) {
-            throw IllegalStateException("Add your ChatGPT (OpenAI) API key in Settings to use ${modelOption.displayName}.")
+            throw IllegalStateException("Add your $providerName API key in Settings to use ${modelOption.displayName}.")
         }
         val prioritizedKeys = AiModelHealthTracker.prioritizeHealthyKeys(keys, { it.id })
         val prioritizedModels = AiModelHealthTracker.prioritizeHealthy(
             candidateModels.ifEmpty { modelOption.restCandidates }
         )
-        var lastError = "Unable to reach ChatGPT API right now."
+        var lastError = "Unable to reach $providerName API right now."
 
         for ((keyIdx, keyEntry) in prioritizedKeys.withIndex()) {
             if (keyIdx > 0) {
@@ -67,7 +166,10 @@ class ExternalProvidersAiClient(
                     onStatusUpdate("Switching to ${AiModelHealthTracker.formatModelDisplayName(modelId)}…")
                 }
                 when (
-                    val attempt = executeOpenAiStream(
+                    val attempt = executeOpenAiCompatibleStream(
+                        providerName = providerName,
+                        endpointUrl = endpointUrl,
+                        extraHeaders = extraHeaders,
                         apiKey = keyEntry.token,
                         modelId = modelId,
                         systemPrompt = systemPrompt,
@@ -80,7 +182,7 @@ class ExternalProvidersAiClient(
                     is StreamAttempt.Success -> {
                         AiModelHealthTracker.recordKeySuccess(keyEntry.id)
                         AiModelHealthTracker.recordSuccess(modelId)
-                        onModelResolved("$modelId · GPT")
+                        onModelResolved("$modelId · $providerShortTag")
                         return@withContext attempt.text
                     }
                     is StreamAttempt.KeyQuotaOrAuth -> {
@@ -197,7 +299,10 @@ class ExternalProvidersAiClient(
         throw IOException(lastError)
     }
 
-    private fun executeOpenAiStream(
+    private fun executeOpenAiCompatibleStream(
+        providerName: String,
+        endpointUrl: String,
+        extraHeaders: Map<String, String>,
         apiKey: String,
         modelId: String,
         systemPrompt: String,
@@ -228,10 +333,14 @@ class ExternalProvidersAiClient(
             )
         }.toString()
 
-        val request = Request.Builder()
-            .url(OPENAI_CHAT_URL)
+        val requestBuilder = Request.Builder()
+            .url(endpointUrl)
             .header("Authorization", "Bearer $apiKey")
             .header("Content-Type", "application/json")
+        extraHeaders.forEach { (headerName, headerValue) ->
+            requestBuilder.header(headerName, headerValue)
+        }
+        val request = requestBuilder
             .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
@@ -243,14 +352,14 @@ class ExternalProvidersAiClient(
             callClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     return@use classifyProviderHttpError(
-                        providerName = "ChatGPT",
+                        providerName = providerName,
                         modelId = modelId,
                         code = response.code,
                         rawBody = response.body?.string().orEmpty()
                     )
                 }
                 val source = response.body?.source()
-                    ?: return@use StreamAttempt.Fatal("Empty response stream from ChatGPT.")
+                    ?: return@use StreamAttempt.Fatal("Empty response stream from $providerName.")
                 val accumulated = StringBuilder()
                 while (!source.exhausted()) {
                     val line = source.readUtf8Line() ?: break
@@ -258,31 +367,40 @@ class ExternalProvidersAiClient(
                     val data = line.removePrefix("data:").trim()
                     if (data.isEmpty() || data == "[DONE]") continue
                     val delta = runCatching {
-                        JSONObject(data)
+                        val deltaObj = JSONObject(data)
                             .optJSONArray("choices")
                             ?.optJSONObject(0)
                             ?.optJSONObject("delta")
-                            ?.optString("content")
+                        deltaObj?.optString("content").orEmpty()
                     }.getOrNull().orEmpty()
                     if (delta.isNotEmpty()) {
                         accumulated.append(delta)
                         onChunk(accumulated.toString())
                     }
                 }
-                val finalText = accumulated.toString().trim()
+                val finalText = stripThinkingBlocks(accumulated.toString()).trim()
                 if (finalText.isEmpty()) {
-                    StreamAttempt.Transient("ChatGPT returned an empty response.")
+                    StreamAttempt.Transient("$providerName returned an empty response.")
                 } else {
                     StreamAttempt.Success(finalText)
                 }
             }
         } catch (_: SocketTimeoutException) {
-            StreamAttempt.Transient("ChatGPT model $modelId timed out.")
+            StreamAttempt.Transient("$providerName model $modelId timed out.")
         } catch (_: InterruptedIOException) {
-            StreamAttempt.Transient("ChatGPT model $modelId timed out while streaming.")
+            StreamAttempt.Transient("$providerName model $modelId timed out while streaming.")
         } catch (e: IOException) {
-            StreamAttempt.Transient(e.message?.ifBlank { null } ?: "Network error reaching ChatGPT.")
+            StreamAttempt.Transient(e.message?.ifBlank { null } ?: "Network error reaching $providerName.")
         }
+    }
+
+    /**
+     * Strips `<think>...</think>` scratchpad tags emitted by reasoning open-source models
+     * like Qwen 3 or DeepSeek R1 so users receive clean final answers.
+     */
+    private fun stripThinkingBlocks(raw: String): String {
+        val cleaned = THINK_BLOCK_REGEX.replace(raw, "").trim()
+        return cleaned.ifEmpty { raw }
     }
 
     private fun executeClaudeStream(
@@ -407,8 +525,13 @@ class ExternalProvidersAiClient(
 
     companion object {
         private const val OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
+        private const val GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
+        private const val OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
+        private const val OPENROUTER_REFERER = "https://github.com/MEYYYNASH/m-scan-android"
+        private const val OPENROUTER_TITLE = "M-Scan"
         private const val ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
         private const val ANTHROPIC_VERSION = "2023-06-01"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val THINK_BLOCK_REGEX = Regex("<think>[\\s\\S]*?</think>\\s*", RegexOption.IGNORE_CASE)
     }
 }

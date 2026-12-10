@@ -154,17 +154,21 @@ object AiModelHealthTracker {
     }
 
     fun formatModelDisplayName(rawModelId: String): String {
-        val clean = normalizeId(rawModelId)
-        AiModelOption.entries.firstOrNull { it.id.equals(clean, ignoreCase = true) }?.let {
-            return it.displayName
-        }
-        return clean.split("-")
+        val parts = rawModelId.split(" · ", limit = 2)
+        val clean = normalizeId(parts.first())
+        val suffix = parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+        val matched = AiModelOption.entries.firstOrNull { it.id.equals(clean, ignoreCase = true) }?.displayName
+        val baseName = matched ?: clean
+            .substringAfterLast('/')
+            .removeSuffix(":free")
+            .split("-")
             .filter { it.isNotBlank() }
             .joinToString(" ") { part ->
                 if (part.firstOrNull()?.isDigit() == true) part
                 else part.replaceFirstChar(Char::titlecase)
             }
             .ifBlank { rawModelId }
+        return if (suffix != null) "$baseName · $suffix" else baseName
     }
 
     /**
