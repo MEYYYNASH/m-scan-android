@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -46,8 +47,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -128,6 +131,45 @@ fun MessageBubble(
         }
     }
 
+    val aiGlassFillBrush = remember(colors.isDark) {
+        if (colors.isDark) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xCC2A221D),
+                    Color(0xBF221B17)
+                )
+            )
+        } else {
+            // Warm sand-linen tinted glass (~8% softer than pure white, zero muddy gray)
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xDCF6EDE4),
+                    Color(0xCEEEE0D3)
+                )
+            )
+        }
+    }
+    val aiGlassRimBrush = remember(colors.isDark) {
+        if (colors.isDark) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.22f),
+                    Color.White.copy(alpha = 0.08f)
+                )
+            )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.80f),
+                    Color(0x307A5640)
+                )
+            )
+        }
+    }
+    val formattedAssistantText = remember(text, isUser, colors.ink, colors.tealD) {
+        if (isUser) null else formatAssistantMarkdown(text, colors.ink, colors.tealD)
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -144,19 +186,35 @@ fun MessageBubble(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 310.dp)
-                .clip(shape)
-                .background(if (isUser) colors.user else colors.card)
+                .widthIn(max = 316.dp)
                 .then(
-                    if (isUser) Modifier
-                    else Modifier.border(1.dp, colors.line, shape)
+                    if (isUser) {
+                        Modifier
+                            .clip(shape)
+                            .background(colors.user)
+                    } else {
+                        Modifier
+                            .shadow(
+                                elevation = if (colors.isDark) 8.dp else 6.dp,
+                                shape = shape,
+                                ambientColor = colors.glassShadow,
+                                spotColor = colors.glassShadow
+                            )
+                            .clip(shape)
+                            .background(aiGlassFillBrush)
+                            .border(1.dp, aiGlassRimBrush, shape)
+                    }
                 )
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = 16.dp, vertical = 13.dp)
         ) {
             if (isStreaming) {
                 Text(
                     text = buildAnnotatedString {
-                        append(text)
+                        if (formattedAssistantText != null) {
+                            append(formattedAssistantText)
+                        } else {
+                            append(text)
+                        }
                         withStyle(
                             SpanStyle(
                                 color = colors.teal.copy(alpha = cursorAlpha),
@@ -169,6 +227,12 @@ fun MessageBubble(
                     style = AiHubType.message,
                     color = colors.ink
                 )
+            } else if (!isUser && formattedAssistantText != null) {
+                Text(
+                    text = formattedAssistantText,
+                    style = AiHubType.message,
+                    color = colors.ink
+                )
             } else {
                 Text(
                     text = text,
@@ -178,19 +242,39 @@ fun MessageBubble(
             }
 
             if (!isUser && !isStreaming && !modelBadge.isNullOrBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = modelBadge,
-                    style = AiHubType.badge.copy(
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Medium
-                    ),
-                    color = colors.sub
-                )
+                Spacer(Modifier.height(9.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(
+                            if (colors.isDark) Color.White.copy(alpha = 0.08f)
+                            else Color(0x147A5640)
+                        )
+                        .padding(horizontal = 9.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = modelBadge,
+                        style = AiHubType.badge.copy(
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = colors.sub
+                    )
+                }
             }
 
             if (!isUser && !isStreaming && (showActions || showSettingsAction || showRetryAction)) {
                 Spacer(Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(
+                            if (colors.isDark) Color.White.copy(alpha = 0.09f)
+                            else Color(0x1C7A5640)
+                        )
+                )
+                Spacer(Modifier.height(4.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -286,10 +370,20 @@ private fun StaggeredBubbleActionButton(
             modifier = Modifier
                 .height(34.dp)
                 .clip(CircleShape)
-                .background(if (highlighted) colors.teal else Color.Transparent)
+                .background(
+                    when {
+                        highlighted -> colors.teal
+                        colors.isDark -> Color.White.copy(alpha = 0.08f)
+                        else -> Color.White.copy(alpha = 0.52f)
+                    }
+                )
                 .border(
                     width = 1.dp,
-                    color = if (highlighted) colors.teal else colors.line,
+                    color = when {
+                        highlighted -> colors.teal
+                        colors.isDark -> colors.line
+                        else -> Color(0x287A5640)
+                    },
                     shape = CircleShape
                 )
                 .padding(horizontal = 12.dp),
@@ -370,15 +464,35 @@ fun ThinkingStatusBubble(
 
     val displayText = liveStatusText?.takeIf { it.isNotBlank() } ?: steps[stepIndex]
     val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 6.dp)
+    val thinkingFill = remember(colors.isDark) {
+        if (colors.isDark) {
+            Brush.verticalGradient(listOf(Color(0xCC2A221D), Color(0xBF221B17)))
+        } else {
+            Brush.verticalGradient(listOf(Color(0xDCF6EDE4), Color(0xCEEEE0D3)))
+        }
+    }
+    val thinkingRim = remember(colors.isDark) {
+        if (colors.isDark) {
+            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.08f)))
+        } else {
+            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.80f), Color(0x307A5640)))
+        }
+    }
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Start
     ) {
         Box(
             modifier = Modifier
+                .shadow(
+                    elevation = if (colors.isDark) 6.dp else 4.dp,
+                    shape = shape,
+                    ambientColor = colors.glassShadow,
+                    spotColor = colors.glassShadow
+                )
                 .clip(shape)
-                .background(colors.card)
-                .border(1.dp, colors.line, shape)
+                .background(thinkingFill)
+                .border(1.dp, thinkingRim, shape)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             val brush = Brush.linearGradient(
@@ -395,5 +509,79 @@ fun ThinkingStatusBubble(
                 color = if (reducedMotion) colors.sub else Color.Unspecified
             )
         }
+    }
+}
+
+/**
+ * Lightweight inline markdown renderer for AI responses so `**bold**`, `` `code` ``,
+ * `# Headings`, and `- bullets` display with crisp editorial hierarchy instead of raw syntax.
+ */
+internal fun formatAssistantMarkdown(
+    raw: String,
+    inkColor: Color,
+    accentColor: Color
+): AnnotatedString = buildAnnotatedString {
+    val lines = raw.split('\n')
+    lines.forEachIndexed { lineIdx, originalLine ->
+        val trimmedStart = originalLine.trimStart()
+        val leadingSpaces = originalLine.length - trimmedStart.length
+        val indent = if (leadingSpaces >= 2) "  " else ""
+
+        when {
+            trimmedStart.startsWith("### ") || trimmedStart.startsWith("## ") || trimmedStart.startsWith("# ") -> {
+                val headingBody = trimmedStart.dropWhile { it == '#' }.trimStart()
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = inkColor)) {
+                    appendInlineSpans(headingBody, accentColor)
+                }
+            }
+            trimmedStart.startsWith("- ") || trimmedStart.startsWith("* ") -> {
+                append(indent)
+                withStyle(SpanStyle(color = accentColor, fontWeight = FontWeight.Bold)) {
+                    append("• ")
+                }
+                appendInlineSpans(trimmedStart.drop(2), accentColor)
+            }
+            else -> {
+                appendInlineSpans(originalLine, accentColor)
+            }
+        }
+        if (lineIdx < lines.lastIndex) {
+            append('\n')
+        }
+    }
+}
+
+private fun AnnotatedString.Builder.appendInlineSpans(line: String, accentColor: Color) {
+    var i = 0
+    val n = line.length
+    while (i < n) {
+        if (i + 1 < n && line[i] == '*' && line[i + 1] == '*') {
+            val end = line.indexOf("**", startIndex = i + 2)
+            if (end > i + 2) {
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                    append(line.substring(i + 2, end))
+                }
+                i = end + 2
+                continue
+            }
+        }
+        if (line[i] == '`') {
+            val end = line.indexOf('`', startIndex = i + 1)
+            if (end > i + 1) {
+                withStyle(
+                    SpanStyle(
+                        fontFamily = FontFamily.Monospace,
+                        color = accentColor,
+                        fontWeight = FontWeight.Medium
+                    )
+                ) {
+                    append(line.substring(i + 1, end))
+                }
+                i = end + 1
+                continue
+            }
+        }
+        append(line[i])
+        i++
     }
 }

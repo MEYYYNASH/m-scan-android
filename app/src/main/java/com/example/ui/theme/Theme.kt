@@ -331,7 +331,7 @@ private fun buildAiHubColorRoles(
             isDark = false,
             bg1 = Color(0xFFF9E2D3),
             bg2 = Color(0xFFFBF1E9),
-            card = Color(0xCCFFFFFF),
+            card = Color(0xCCF3E9DF),
             ink = Color(0xFF2A2420),
             sub = Color(0xFF6B5F55),
             line = Color(0xBFFFFFFF),
