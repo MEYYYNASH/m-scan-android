@@ -1,29 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- 120x120 monoline document mark scaled to 60dp (page glyph = 64% of visible 72dp square) centered inside 66dp safe zone -->
-    <group
-        android:translateX="24"
-        android:translateY="24"
-        android:scaleX="0.50"
-        android:scaleY="0.50">
-        <path
-            android:fillColor="#FF5A36"
-            android:pathData="M72,14 L94,36 H72 Z" />
-        <path
-            android:strokeColor="#F8FAFC"
-            android:strokeWidth="6.5"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M72,14 H30 V106 H94 V36 L72,14" />
-        <path
-            android:strokeColor="#F8FAFC"
-            android:strokeWidth="6.5"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M44,86 V58 M44,68 a9,9 0 0,1 18,0 V86 M62,68 a9,9 0 0,1 18,0 V86" />
-    </group>
-</vector>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="66dp"
+        android:height="66dp"
+        android:drawable="@drawable/app_icon_a_monogram_1796915741299"
+        android:gravity="center" />
+</layer-list>

@@ -287,6 +287,21 @@ class DocumentRepository(
         }
     }
 
+    suspend fun refreshImageDocumentAfterCrop(id: Long): Boolean {
+        val doc = documentDao.getDocumentById(id) ?: return false
+        val targetFile = File(doc.filePath)
+        if (!targetFile.exists()) return false
+        val newThumb = storageManager.generateThumbnail(targetFile, doc.typeEnum)
+        documentDao.updateDocument(
+            doc.copy(
+                fileSizeBytes = targetFile.length(),
+                thumbnailPath = newThumb?.absolutePath ?: doc.thumbnailPath,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+        return true
+    }
+
     suspend fun moveToTrash(id: Long) {
         documentDao.softDelete(id)
     }

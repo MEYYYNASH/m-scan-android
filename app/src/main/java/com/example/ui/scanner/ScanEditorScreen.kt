@@ -126,6 +126,7 @@ fun ScanEditorScreen(
     availableTags: List<String> = TagMetadata.DEFAULT_SUGGESTED_TAGS,
     initialShowExportDialog: Boolean = false,
     isIdCardComposite: Boolean = false,
+    isDetectingCorners: Boolean = false,
     onSuggestSmartName: (suspend () -> SmartNamingSuggestion?)? = null,
     exportProgress: ScanExportProgress?,
     onSelectPage: (Int) -> Unit,
@@ -155,6 +156,8 @@ fun ScanEditorScreen(
 
     var activeTab by remember { mutableStateOf(EditorToolTab.CROP) }
     var compareOriginal by remember { mutableStateOf(false) }
+    var previewWarpedInCrop by remember(current.id) { mutableStateOf(false) }
+    var isManualCropAdjusted by remember(current.id) { mutableStateOf(false) }
     var dismissQualityBannerForId by remember(current.id) { mutableStateOf(false) }
     var showExportDialog by remember(initialShowExportDialog) { mutableStateOf(initialShowExportDialog) }
     val placedOverlays = remember { mutableStateListOf<PdfOverlayPlacement>() }
@@ -184,8 +187,11 @@ fun ScanEditorScreen(
         }.getOrNull()
     }
 
-    LaunchedEffect(current.id, current.config, activeTab, compareOriginal) {
-        if (activeTab != EditorToolTab.CROP && !compareOriginal) {
+    val showingWarpedPreview = (activeTab != EditorToolTab.CROP && !compareOriginal) ||
+        (activeTab == EditorToolTab.CROP && previewWarpedInCrop)
+
+    LaunchedEffect(current.id, current.config, showingWarpedPreview) {
+        if (showingWarpedPreview) {
             isRendering = true
             val raw = rawBitmap?.takeIf { !it.isRecycled }
                 ?: runCatching { ImageProcessor.loadBitmapWithExif(current.rawFile, 1200) }.getOrNull()
@@ -202,7 +208,9 @@ fun ScanEditorScreen(
     }
 
     val displayedBitmap = when {
-        activeTab == EditorToolTab.CROP -> rawBitmap?.takeIf { !it.isRecycled }
+        activeTab == EditorToolTab.CROP && !previewWarpedInCrop -> rawBitmap?.takeIf { !it.isRecycled }
+        activeTab == EditorToolTab.CROP && previewWarpedInCrop ->
+            processedBitmap?.takeIf { !it.isRecycled } ?: rawBitmap?.takeIf { !it.isRecycled }
         compareOriginal -> rawBitmap?.takeIf { !it.isRecycled }
         else -> processedBitmap?.takeIf { !it.isRecycled } ?: rawBitmap?.takeIf { !it.isRecycled }
     }
@@ -396,21 +404,42 @@ fun ScanEditorScreen(
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    if (activeTab == EditorToolTab.CROP) {
-                        CornerEditorOverlay(
+                    if (activeTab == EditorToolTab.CROP && !previewWarpedInCrop) {
+                        PerspectiveCropOverlay(
+                            bitmap = rawBitmap,
                             quad = current.config.cropQuad,
                             widthPx = fittedWPx,
                             heightPx = fittedHPx,
                             accentColor = ext.actionAccent,
                             selectedColor = ext.selectedTint,
+                            isDetecting = isDetectingCorners,
+                            detectionConfidence = current.detectionConfidence,
+                            isManualAdjusted = isManualCropAdjusted,
                             onQuadChanged = { newQuad ->
+                                isManualCropAdjusted = true
                                 onUpdateConfig(current.config.copy(cropQuad = newQuad))
                             },
                             onDragCommitted = { startQuad ->
                                 undoStack.add(current.config.copy(cropQuad = startQuad))
+                                if (undoStack.size > 25) undoStack.removeAt(0)
                                 redoStack.clear()
                             }
                         )
+                    } else if (activeTab == EditorToolTab.CROP && previewWarpedInCrop) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(10.dp)
+                                .clip(MScanRadii.PillShape)
+                                .background(Color(0xC8111314))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = tr("Perspective preview", "មើលការតម្រឹមជាមុន"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White
+                            )
+                        }
                     } else if (!compareOriginal) {
                         // Render placed digital signatures & stamps on this page (draggable in Sign mode)
                         val pageOverlays = placedOverlays.filter { it.pageIndex == -1 || it.pageIndex == safeIndex }
@@ -542,18 +571,30 @@ fun ScanEditorScreen(
                     EditorToolTab.CROP -> {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             EditorPillButton(
-                                label = "Auto detect",
-                                icon = MScanIcons.Crop,
-                                onClick = onAutoDetectCrop,
-                                modifier = Modifier.weight(1f)
+                                label = tr("Auto", "ស្វ័យប្រវត្តិ"),
+                                icon = MScanIcons.Sparkle,
+                                enabled = !isDetectingCorners,
+                                onClick = {
+                                    previewWarpedInCrop = false
+                                    isManualCropAdjusted = false
+                                    undoStack.add(current.config)
+                                    if (undoStack.size > 25) undoStack.removeAt(0)
+                                    redoStack.clear()
+                                    onAutoDetectCrop()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("editor_crop_auto_btn")
                             )
                             EditorPillButton(
-                                label = "Full page",
+                                label = tr("Full", "ពេញទំព័រ"),
                                 icon = MScanIcons.Fullscreen,
                                 onClick = {
+                                    previewWarpedInCrop = false
+                                    isManualCropAdjusted = true
                                     pushConfig(
                                         current.config.copy(
                                             cropQuad = NormalizedQuad(
@@ -563,10 +604,20 @@ fun ScanEditorScreen(
                                         )
                                     )
                                 },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("editor_crop_full_btn")
                             )
                             EditorPillButton(
-                                label = "Rotate",
+                                label = if (previewWarpedInCrop) tr("Handles", "ជ្រុង") else tr("Preview", "មើលមុន"),
+                                icon = MScanIcons.Crop,
+                                onClick = { previewWarpedInCrop = !previewWarpedInCrop },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("editor_crop_preview_btn")
+                            )
+                            EditorPillButton(
+                                label = tr("Rotate", "បង្វិល"),
                                 icon = MScanIcons.RotateRight,
                                 onClick = {
                                     pushConfig(
@@ -575,7 +626,9 @@ fun ScanEditorScreen(
                                         )
                                     )
                                 },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("editor_crop_rotate_btn")
                             )
                         }
                     }
@@ -893,111 +946,6 @@ fun ScanEditorScreen(
                 showStampDialog = false
             }
         )
-    }
-}
-
-@Composable
-private fun CornerEditorOverlay(
-    quad: NormalizedQuad,
-    widthPx: Float,
-    heightPx: Float,
-    accentColor: Color,
-    selectedColor: Color,
-    onQuadChanged: (NormalizedQuad) -> Unit,
-    onDragCommitted: (startQuad: NormalizedQuad) -> Unit
-) {
-    var activeCorner by remember { mutableIntStateOf(-1) }
-    var dragStartQuad by remember { mutableStateOf(quad) }
-    var currentQuad by remember(quad) { mutableStateOf(quad) }
-
-    Canvas(
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(widthPx, heightPx) {
-                detectDragGestures(
-                    onDragStart = { start ->
-                        dragStartQuad = currentQuad
-                        val corners = listOf(
-                            Offset(currentQuad.topLeft.x * widthPx, currentQuad.topLeft.y * heightPx),
-                            Offset(currentQuad.topRight.x * widthPx, currentQuad.topRight.y * heightPx),
-                            Offset(currentQuad.bottomRight.x * widthPx, currentQuad.bottomRight.y * heightPx),
-                            Offset(currentQuad.bottomLeft.x * widthPx, currentQuad.bottomLeft.y * heightPx)
-                        )
-                        val nearest = corners.indices.minByOrNull { idx ->
-                            hypot((corners[idx].x - start.x).toDouble(), (corners[idx].y - start.y).toDouble())
-                        } ?: -1
-                        val dist = if (nearest >= 0) {
-                            hypot((corners[nearest].x - start.x).toDouble(), (corners[nearest].y - start.y).toDouble())
-                        } else Double.MAX_VALUE
-                        activeCorner = if (dist < 110.0) nearest else -1
-                    },
-                    onDragEnd = {
-                        if (activeCorner >= 0) {
-                            onDragCommitted(dragStartQuad)
-                        }
-                        activeCorner = -1
-                    },
-                    onDragCancel = { activeCorner = -1 },
-                    onDrag = { change, dragAmount ->
-                        if (activeCorner < 0) return@detectDragGestures
-                        change.consume()
-                        val dx = dragAmount.x / widthPx
-                        val dy = dragAmount.y / heightPx
-                        val q = currentQuad
-                        val updated = when (activeCorner) {
-                            0 -> q.copy(
-                                topLeft = PointF(
-                                    (q.topLeft.x + dx).coerceIn(0f, min(q.topRight.x - 0.1f, 0.9f)),
-                                    (q.topLeft.y + dy).coerceIn(0f, min(q.bottomLeft.y - 0.1f, 0.9f))
-                                )
-                            )
-                            1 -> q.copy(
-                                topRight = PointF(
-                                    (q.topRight.x + dx).coerceIn(q.topLeft.x + 0.1f, 1f),
-                                    (q.topRight.y + dy).coerceIn(0f, min(q.bottomRight.y - 0.1f, 0.9f))
-                                )
-                            )
-                            2 -> q.copy(
-                                bottomRight = PointF(
-                                    (q.bottomRight.x + dx).coerceIn(q.bottomLeft.x + 0.1f, 1f),
-                                    (q.bottomRight.y + dy).coerceIn(q.topRight.y + 0.1f, 1f)
-                                )
-                            )
-                            3 -> q.copy(
-                                bottomLeft = PointF(
-                                    (q.bottomLeft.x + dx).coerceIn(0f, min(q.bottomRight.x - 0.1f, 0.9f)),
-                                    (q.bottomLeft.y + dy).coerceIn(q.topLeft.y + 0.1f, 1f)
-                                )
-                            )
-                            else -> q
-                        }
-                        currentQuad = updated
-                        onQuadChanged(updated)
-                    }
-                )
-            }
-    ) {
-        val p1 = Offset(currentQuad.topLeft.x * size.width, currentQuad.topLeft.y * size.height)
-        val p2 = Offset(currentQuad.topRight.x * size.width, currentQuad.topRight.y * size.height)
-        val p3 = Offset(currentQuad.bottomRight.x * size.width, currentQuad.bottomRight.y * size.height)
-        val p4 = Offset(currentQuad.bottomLeft.x * size.width, currentQuad.bottomLeft.y * size.height)
-
-        val path = Path().apply {
-            moveTo(p1.x, p1.y)
-            lineTo(p2.x, p2.y)
-            lineTo(p3.x, p3.y)
-            lineTo(p4.x, p4.y)
-            close()
-        }
-        drawPath(path, color = selectedColor.copy(alpha = 0.14f))
-        drawPath(path, color = accentColor, style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round))
-
-        listOf(p1, p2, p3, p4).forEachIndexed { idx, pt ->
-            val isDragging = idx == activeCorner
-            val outerR = if (isDragging) 16.dp.toPx() else 12.dp.toPx()
-            drawCircle(color = accentColor, radius = outerR, center = pt)
-            drawCircle(color = Color.White, radius = outerR * 0.55f, center = pt)
-        }
     }
 }
 

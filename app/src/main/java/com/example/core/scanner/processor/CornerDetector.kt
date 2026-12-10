@@ -28,31 +28,66 @@ object CornerDetector {
         val maxAngleDeviationDeg: Float
     )
 
-    fun detectBestDocumentQuad(edgeOutput: EdgeDetector.EdgeDetectionOutput): ScoredQuad? {
+    fun detectBestDocumentQuad(
+        edgeOutput: EdgeDetector.EdgeDetectionOutput,
+        highAccuracy: Boolean = false
+    ): ScoredQuad? {
         val w = edgeOutput.edgeMat.cols().toFloat().coerceAtLeast(1f)
         val h = edgeOutput.edgeMat.rows().toFloat().coerceAtLeast(1f)
 
-        val primary = findBestQuadFromBinary(edgeOutput.edgeMat, w, h)
-        if (primary != null && primary.confidence >= 0.58f) {
-            return primary
+        var best = findBestQuadFromBinary(edgeOutput.edgeMat, w, h, useConvexHullFallback = highAccuracy)
+        if (!highAccuracy && best != null && best.confidence >= 0.58f) {
+            return best
         }
 
-        // Secondary Otsu mask pass for low-edge bright paper on dark desks
+        // Pass 2: Otsu binary mask for bright documents on dark desks
         val otsuMask = EdgeDetector.detectThresholdEdges(edgeOutput.grayMat)
-        val secondary = try {
-            findBestQuadFromBinary(otsuMask, w, h)
+        val otsuCandidate = try {
+            findBestQuadFromBinary(otsuMask, w, h, useConvexHullFallback = highAccuracy)
         } finally {
             otsuMask.release()
         }
+        best = pickHigherConfidence(best, otsuCandidate)
 
-        return when {
-            primary != null && secondary != null -> if (primary.confidence >= secondary.confidence) primary else secondary
-            primary != null -> primary
-            else -> secondary
+        if (!highAccuracy || (best != null && best.confidence >= 0.84f)) {
+            return best
         }
+
+        // Pass 3: Inverted Otsu mask for dark cards/documents on light surfaces
+        val invMask = EdgeDetector.detectInvertedThresholdEdges(edgeOutput.grayMat)
+        val invCandidate = try {
+            findBestQuadFromBinary(invMask, w, h, useConvexHullFallback = true)
+        } finally {
+            invMask.release()
+        }
+        best = pickHigherConfidence(best, invCandidate)
+
+        if (best != null && best.confidence >= 0.84f) {
+            return best
+        }
+
+        // Pass 4: Adaptive Gaussian gradient mask for low-contrast / shadowed documents
+        val adaptiveMask = EdgeDetector.detectAdaptiveGradientEdges(edgeOutput.grayMat)
+        val adaptiveCandidate = try {
+            findBestQuadFromBinary(adaptiveMask, w, h, useConvexHullFallback = true)
+        } finally {
+            adaptiveMask.release()
+        }
+        return pickHigherConfidence(best, adaptiveCandidate)
     }
 
-    private fun findBestQuadFromBinary(binaryMat: Mat, width: Float, height: Float): ScoredQuad? {
+    private fun pickHigherConfidence(a: ScoredQuad?, b: ScoredQuad?): ScoredQuad? = when {
+        a != null && b != null -> if (a.confidence >= b.confidence) a else b
+        a != null -> a
+        else -> b
+    }
+
+    private fun findBestQuadFromBinary(
+        binaryMat: Mat,
+        width: Float,
+        height: Float,
+        useConvexHullFallback: Boolean = false
+    ): ScoredQuad? {
         val contours = mutableListOf<MatOfPoint>()
         val hierarchy = Mat()
         val working = binaryMat.clone()
@@ -63,40 +98,17 @@ object CornerDetector {
             Imgproc.findContours(working, contours, hierarchy, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
             val sorted = contours
                 .map { it to Imgproc.contourArea(it) }
-                .filter { (_, area) -> area >= imageArea * 0.10 && area <= imageArea * 0.97 }
+                .filter { (_, area) -> area >= imageArea * 0.08 && area <= imageArea * 0.97 }
                 .sortedByDescending { it.second }
-                .take(10)
+                .take(12)
 
             for ((contour, area) in sorted) {
-                val curve = MatOfPoint2f(*contour.toArray())
-                val approx = MatOfPoint2f()
-                try {
-                    val peri = Imgproc.arcLength(curve, true)
-                    var quadPts: Array<Point>? = null
-
-                    // Sweep epsilon gently to snap slightly rounded document corners cleanly to 4 vertices
-                    for (eps in doubleArrayOf(0.02, 0.03, 0.04, 0.05)) {
-                        Imgproc.approxPolyDP(curve, approx, eps * peri, true)
-                        if (approx.total() == 4L) {
-                            val asInt = MatOfPoint(*approx.toArray())
-                            val convex = Imgproc.isContourConvex(asInt)
-                            asInt.release()
-                            if (convex) {
-                                quadPts = approx.toArray()
-                                break
-                            }
-                        }
+                val quadPts = approximateContourToConvexQuad(contour, useConvexHullFallback)
+                if (quadPts != null && quadPts.size == 4) {
+                    val scored = scoreAndNormalizeQuad(quadPts, width, height, (area / imageArea).toFloat())
+                    if (scored != null && (best == null || scored.confidence > best.confidence)) {
+                        best = scored
                     }
-
-                    if (quadPts != null && quadPts.size == 4) {
-                        val scored = scoreAndNormalizeQuad(quadPts, width, height, (area / imageArea).toFloat())
-                        if (scored != null && (best == null || scored.confidence > best!!.confidence)) {
-                            best = scored
-                        }
-                    }
-                } finally {
-                    curve.release()
-                    approx.release()
                 }
             }
             return best
@@ -104,6 +116,54 @@ object CornerDetector {
             contours.forEach { it.release() }
             hierarchy.release()
             working.release()
+        }
+    }
+
+    private fun approximateContourToConvexQuad(
+        contour: MatOfPoint,
+        useConvexHullFallback: Boolean
+    ): Array<Point>? {
+        val direct = tryApproxQuad(contour)
+        if (direct != null) return direct
+        if (!useConvexHullFallback) return null
+
+        // Convex hull repairs minor edge indentations from shadows, paper curls, or fingers
+        val hullIndices = org.opencv.core.MatOfInt()
+        val hullContour = MatOfPoint()
+        return try {
+            Imgproc.convexHull(contour, hullIndices)
+            val pts = contour.toArray()
+            val idxArr = hullIndices.toArray()
+            if (idxArr.size < 4) return null
+            val hullPts = Array(idxArr.size) { i -> pts[idxArr[i]] }
+            hullContour.fromArray(*hullPts)
+            tryApproxQuad(hullContour)
+        } finally {
+            hullIndices.release()
+            hullContour.release()
+        }
+    }
+
+    private fun tryApproxQuad(contour: MatOfPoint): Array<Point>? {
+        val curve = MatOfPoint2f(*contour.toArray())
+        val approx = MatOfPoint2f()
+        return try {
+            val peri = Imgproc.arcLength(curve, true)
+            for (eps in doubleArrayOf(0.02, 0.03, 0.04, 0.05, 0.065)) {
+                Imgproc.approxPolyDP(curve, approx, eps * peri, true)
+                if (approx.total() == 4L) {
+                    val asInt = MatOfPoint(*approx.toArray())
+                    val convex = Imgproc.isContourConvex(asInt)
+                    asInt.release()
+                    if (convex) {
+                        return approx.toArray()
+                    }
+                }
+            }
+            null
+        } finally {
+            curve.release()
+            approx.release()
         }
     }
 

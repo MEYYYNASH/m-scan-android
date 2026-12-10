@@ -116,6 +116,56 @@ object EdgeDetector {
     }
 
     /**
+     * Inverted Otsu binary mask for dark documents, passports, or ID cards on light desks.
+     */
+    fun detectInvertedThresholdEdges(grayMat: Mat): Mat {
+        val blurred = Mat()
+        val thresh = Mat()
+        val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0))
+        try {
+            Imgproc.GaussianBlur(grayMat, blurred, Size(7.0, 7.0), 0.0)
+            Imgproc.threshold(blurred, thresh, 0.0, 255.0, Imgproc.THRESH_BINARY_INV + Imgproc.THRESH_OTSU)
+            Imgproc.morphologyEx(thresh, thresh, Imgproc.MORPH_CLOSE, kernel)
+            return thresh
+        } finally {
+            blurred.release()
+            kernel.release()
+        }
+    }
+
+    /**
+     * Adaptive Gaussian threshold + morphological gradient pass for low-contrast paper
+     * under uneven lighting or light-on-light surfaces.
+     */
+    fun detectAdaptiveGradientEdges(grayMat: Mat): Mat {
+        val closed = Mat()
+        val blurred = Mat()
+        val adaptive = Mat()
+        val closeKernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(9.0, 9.0))
+        val dilateKernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0))
+        try {
+            Imgproc.morphologyEx(grayMat, closed, Imgproc.MORPH_CLOSE, closeKernel)
+            Imgproc.GaussianBlur(closed, blurred, Size(5.0, 5.0), 0.0)
+            Imgproc.adaptiveThreshold(
+                blurred,
+                adaptive,
+                255.0,
+                Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
+                Imgproc.THRESH_BINARY_INV,
+                21,
+                4.0
+            )
+            Imgproc.dilate(adaptive, adaptive, dilateKernel)
+            return adaptive
+        } finally {
+            closed.release()
+            blurred.release()
+            closeKernel.release()
+            dilateKernel.release()
+        }
+    }
+
+    /**
      * Builds a single-channel CV_8UC1 Mat directly from CameraX Y-plane bytes without RGB conversion.
      */
     fun yPlaneToGrayMat(yBytes: ByteArray, width: Int, height: Int, rowStride: Int): Mat {

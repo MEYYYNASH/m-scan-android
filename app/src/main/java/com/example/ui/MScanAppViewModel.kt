@@ -121,7 +121,8 @@ data class ScannedPageDraft(
     val processedFile: File = rawFile,
     val config: ScanEditConfig = ScanEditConfig(),
     val qualityReport: ScanQualityReport = ScanQualityReport(),
-    val isFromGallery: Boolean = false
+    val isFromGallery: Boolean = false,
+    val detectionConfidence: Float? = null
 )
 
 data class AiScreenState(
@@ -871,6 +872,67 @@ class MScanAppViewModel(application: Application) : AndroidViewModel(application
                 onSaved()
             } catch (e: Exception) {
                 val msg = e.localizedMessage ?: "Unable to write document edits"
+                _lastError.value = msg
+                emitIsland(TopIslandKind.ERROR, msg)
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    /**
+     * Applies OpenCV perspective crop to a saved JPG/PNG document file in place,
+     * regenerates its thumbnail, and updates file metadata in Room.
+     */
+    fun applyPerspectiveCropToImageDocument(
+        doc: DocumentEntity,
+        quad: com.example.core.scanner.NormalizedQuad,
+        onCropped: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val targetFile = File(doc.filePath)
+                if (!targetFile.exists()) {
+                    throw IllegalStateException("Source image file not found")
+                }
+                val isPng = doc.typeEnum == DocumentFileType.PNG
+                val compressFormat = if (isPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+                val quality = if (isPng) 100 else 94
+                val maxDim = preferences.value.scanQuality.maxDimensionPx.coerceAtLeast(2000)
+
+                withContext(Dispatchers.IO) {
+                    val rawBmp = ImageProcessor.loadBitmapWithExif(targetFile, maxDim)
+                        ?: throw IllegalStateException("Could not decode image")
+                    var warped: Bitmap? = null
+                    try {
+                        warped = com.example.core.scanner.processor.PerspectiveCorrector
+                            .warpToFlatDocument(rawBmp, quad)
+                        val tmpFile = File(targetFile.parentFile, "crop_${System.nanoTime()}.tmp")
+                        try {
+                            ImageProcessor.saveBitmapToFile(warped, tmpFile, compressFormat, quality)
+                            if (!tmpFile.renameTo(targetFile)) {
+                                tmpFile.copyTo(targetFile, overwrite = true)
+                                tmpFile.delete()
+                            }
+                        } catch (t: Throwable) {
+                            if (tmpFile.exists()) tmpFile.delete()
+                            throw t
+                        }
+                    } finally {
+                        if (warped != null && warped !== rawBmp && !warped.isRecycled) {
+                            runCatching { warped.recycle() }
+                        }
+                        if (!rawBmp.isRecycled) {
+                            runCatching { rawBmp.recycle() }
+                        }
+                    }
+                }
+                repository.refreshImageDocumentAfterCrop(doc.id)
+                emitIsland(TopIslandKind.SAVED, "Perspective crop applied")
+                onCropped()
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Failed to apply perspective crop"
                 _lastError.value = msg
                 emitIsland(TopIslandKind.ERROR, msg)
             } finally {

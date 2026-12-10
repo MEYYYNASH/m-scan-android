@@ -121,6 +121,7 @@ fun ScannerScreen(
     var batchImportProgress by remember { mutableStateOf<BatchImportProgress?>(null) }
     var batchImportJob by remember { mutableStateOf<Job?>(null) }
     var autoLaunchedPicker by remember { mutableStateOf(false) }
+    var isDetectingCorners by remember { mutableStateOf(false) }
 
     // Zero-permission Android Photo Picker (single & batch multi-image selection)
     val galleryPicker = rememberLauncherForActivityResult(
@@ -199,6 +200,7 @@ fun ScannerScreen(
                     } else null
                 },
                 exportProgress = exportProgress,
+                isDetectingCorners = isDetectingCorners,
                 onSelectPage = { selectedPageIndex = it },
                 onUpdateConfig = { newConfig ->
                     pages[safeIndex] = pages[safeIndex].copy(config = newConfig)
@@ -220,22 +222,44 @@ fun ScannerScreen(
                 onAutoDetectCrop = {
                     val draft = pages[safeIndex]
                     scope.launch {
-                        val bmp = withContext(Dispatchers.IO) {
-                            ImageProcessor.loadBitmapWithExif(draft.rawFile, 1000)
-                        }
-                        if (bmp != null) {
-                            val analysis = withContext(Dispatchers.Default) {
-                                try {
-                                    CropEngine.analyzeDocumentBitmap(bmp)
-                                } finally {
-                                    bmp.recycle()
+                        isDetectingCorners = true
+                        try {
+                            val bmp = withContext(Dispatchers.IO) {
+                                ImageProcessor.loadBitmapWithExif(draft.rawFile, 1200)
+                            }
+                            if (bmp != null) {
+                                val analysis = withContext(Dispatchers.Default) {
+                                    try {
+                                        CropEngine.analyzeDocumentBitmap(bmp, highAccuracy = true)
+                                    } finally {
+                                        bmp.recycle()
+                                    }
+                                }
+                                val targetQuad = analysis.detectedQuad ?: CropEngine.defaultInsetQuad
+                                val idxNow = pages.indexOfFirst { it.id == draft.id }
+                                if (idxNow >= 0) {
+                                    val latest = pages[idxNow]
+                                    pages[idxNow] = latest.copy(
+                                        config = latest.config.copy(cropQuad = targetQuad),
+                                        qualityReport = analysis.qualityReport,
+                                        detectionConfidence = if (analysis.detectedQuad != null) analysis.confidence else null
+                                    )
+                                }
+                                if (analysis.detectedQuad != null) {
+                                    val pct = (analysis.confidence * 100f).toInt().coerceIn(1, 99)
+                                    viewModel.postStatusMessage(
+                                        if (isKhmer) "OpenCV រកឃើញជ្រុងឯកសារ ($pct%)"
+                                        else "OpenCV detected document corners ($pct%)"
+                                    )
+                                } else {
+                                    viewModel.postStatusMessage(
+                                        if (isKhmer) "មិនឃើញគែមច្បាស់ — សូមអូសជ្រុងតម្រឹមដោយដៃ"
+                                        else "No crisp border found — adjust corner handles manually"
+                                    )
                                 }
                             }
-                            val targetQuad = analysis.detectedQuad ?: CropEngine.defaultInsetQuad
-                            pages[safeIndex] = draft.copy(
-                                config = draft.config.copy(cropQuad = targetQuad),
-                                qualityReport = analysis.qualityReport
-                            )
+                        } finally {
+                            isDetectingCorners = false
                         }
                     }
                 },
@@ -481,7 +505,8 @@ fun ScannerScreen(
                                     config = currentDraft.config.copy(
                                         cropQuad = refined.detectedQuad ?: currentDraft.config.cropQuad
                                     ),
-                                    qualityReport = refined.qualityReport
+                                    qualityReport = refined.qualityReport,
+                                    detectionConfidence = if (refined.detectedQuad != null) refined.confidence else currentDraft.detectionConfidence
                                 )
                             }
                         }

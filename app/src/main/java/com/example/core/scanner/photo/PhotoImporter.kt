@@ -163,7 +163,8 @@ object BatchImporter {
                             cropQuad = detectedQuad
                         ),
                         qualityReport = finalReport,
-                        isFromGallery = true
+                        isFromGallery = true,
+                        detectionConfidence = if (analysis?.detectedQuad != null) analysis.confidence else null
                     )
                 )
             }.onFailure { err ->

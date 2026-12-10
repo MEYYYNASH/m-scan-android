@@ -17,7 +17,8 @@ import java.io.File
 data class DocumentAnalysisResult(
     val detectedQuad: NormalizedQuad?,
     val confidence: Float,
-    val qualityReport: ScanQualityReport
+    val qualityReport: ScanQualityReport,
+    val usedOpenCv: Boolean = false
 )
 
 /**
@@ -37,11 +38,14 @@ object CropEngine {
 
     /**
      * Runs Edge Detection + Corner Detection + Quality Analysis on an already oriented Bitmap.
+     * Uses multi-strategy OpenCV detection (Canny, Otsu, Inverted Otsu, Adaptive Gradient + Convex Hull)
+     * when [highAccuracy] is enabled for still image previews.
      */
     suspend fun analyzeDocumentBitmap(
         bitmap: Bitmap,
         originalWidthPx: Int = bitmap.width,
-        originalHeightPx: Int = bitmap.height
+        originalHeightPx: Int = bitmap.height,
+        highAccuracy: Boolean = true
     ): DocumentAnalysisResult = withContext(Dispatchers.Default) {
         ensureActive()
         if (OpenCvRuntime.ensureInitialized()) {
@@ -49,8 +53,8 @@ object CropEngine {
             var edgeOut: EdgeDetector.EdgeDetectionOutput? = null
             try {
                 Utils.bitmapToMat(bitmap, rgba)
-                edgeOut = EdgeDetector.detectEdges(rgba, targetMaxDim = 560)
-                val scored = CornerDetector.detectBestDocumentQuad(edgeOut)
+                edgeOut = EdgeDetector.detectEdges(rgba, targetMaxDim = if (highAccuracy) 640 else 560)
+                val scored = CornerDetector.detectBestDocumentQuad(edgeOut, highAccuracy = highAccuracy)
                 val quality = QualityAnalyzer.analyzeGrayMat(
                     grayMat = edgeOut.grayMat,
                     scoredQuad = scored,
@@ -60,7 +64,8 @@ object CropEngine {
                 return@withContext DocumentAnalysisResult(
                     detectedQuad = scored?.quad,
                     confidence = scored?.confidence ?: 0f,
-                    qualityReport = quality
+                    qualityReport = quality,
+                    usedOpenCv = true
                 )
             } catch (_: Throwable) {
                 // Fall back below
@@ -80,7 +85,8 @@ object CropEngine {
         DocumentAnalysisResult(
             detectedQuad = fallbackQuad,
             confidence = if (fallbackQuad != null) 0.65f else 0f,
-            qualityReport = quality
+            qualityReport = quality,
+            usedOpenCv = false
         )
     }
 

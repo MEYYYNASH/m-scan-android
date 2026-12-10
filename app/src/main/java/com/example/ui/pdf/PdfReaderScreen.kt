@@ -1,6 +1,8 @@
 package com.example.ui.pdf
 
 import android.graphics.Bitmap
+import android.graphics.PointF
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -63,6 +65,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,6 +81,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,6 +91,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.database.DocumentFileType
 import com.example.core.pdf.PdfEngine
 import com.example.core.scanner.ImageProcessor
+import com.example.core.scanner.NormalizedQuad
+import com.example.core.scanner.processor.CropEngine
 import com.example.ui.MScanAppViewModel
 import com.example.ui.components.GlassErrorCard
 import com.example.ui.components.GlassOfflineBanner
@@ -94,10 +100,13 @@ import com.example.ui.components.GlassSkeletonCard
 import com.example.ui.components.GlassSurface
 import com.example.ui.components.MScanIcons
 import com.example.ui.components.pressScale
+import com.example.ui.scanner.PerspectiveCropOverlay
 import com.example.ui.theme.LocalMScanColors
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MScanMotion
 import com.example.ui.theme.MScanRadii
+import com.example.ui.theme.tr
+import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.abs
 
@@ -135,6 +144,34 @@ fun PdfReaderScreen(
     // Direct typing edit state with explicit file write permission
     var isTypingEditMode by remember { mutableStateOf(false) }
     var editableTextDraft by remember { mutableStateOf("") }
+
+    // Inline OpenCV perspective crop state for saved JPG/PNG image previews
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    var isPerspectiveCropMode by remember { mutableStateOf(false) }
+    var cropQuad by remember { mutableStateOf(CropEngine.defaultInsetQuad) }
+    var isDetectingCropCorners by remember { mutableStateOf(false) }
+    var cropDetectionConfidence by remember { mutableStateOf<Float?>(null) }
+    var isCropManuallyAdjusted by remember { mutableStateOf(false) }
+
+    fun runOpenCvDetectOnPreviewBitmap(bmp: Bitmap?) {
+        if (bmp == null || bmp.isRecycled) return
+        scope.launch {
+            isDetectingCropCorners = true
+            isCropManuallyAdjusted = false
+            try {
+                val result = CropEngine.analyzeDocumentBitmap(bmp, highAccuracy = true)
+                cropQuad = result.detectedQuad ?: CropEngine.defaultInsetQuad
+                cropDetectionConfidence = if (result.detectedQuad != null) result.confidence else null
+            } finally {
+                isDetectingCropCorners = false
+            }
+        }
+    }
+
+    BackHandler(enabled = isPerspectiveCropMode) {
+        isPerspectiveCropMode = false
+    }
 
     var zoomTarget by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
@@ -237,7 +274,8 @@ fun PdfReaderScreen(
 
     val isTextFile = doc?.typeEnum == DocumentFileType.TXT
     val isPdfFile = doc?.typeEnum == DocumentFileType.PDF
-    val showPageControls = !isFullScreen && !isTypingEditMode && isPdfFile && pageCount > 1
+    val isImageFile = doc?.typeEnum == DocumentFileType.JPG || doc?.typeEnum == DocumentFileType.PNG
+    val showPageControls = !isFullScreen && !isTypingEditMode && !isPerspectiveCropMode && isPdfFile && pageCount > 1
     val localFile = remember(doc?.filePath) { doc?.filePath?.let { File(it) } }
     val hasDirectWritePermission = isTextFile && localFile != null && localFile.exists() && localFile.canWrite()
 
@@ -638,45 +676,50 @@ fun PdfReaderScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clipToBounds()
-                                        .pointerInput(currentPage, pageCount) {
-                                            detectTapGestures(
-                                                onDoubleTap = {
-                                                    if (zoomTarget > 1.1f) {
-                                                        zoomTarget = 1f
-                                                        offset = Offset.Zero
-                                                    } else {
-                                                        zoomTarget = 2.2f
-                                                    }
-                                                }
-                                            )
-                                        }
-                                        .pointerInput(currentPage, pageCount) {
-                                            detectTransformGestures { _, pan, gestureZoom, _ ->
-                                                val newZoom = (zoomTarget * gestureZoom).coerceIn(1f, 4f)
-                                                zoomTarget = newZoom
-                                                offset = if (newZoom > 1.02f) offset + pan else Offset.Zero
-                                            }
-                                        }
-                                        .pointerInput(currentPage, pageCount, zoomTarget) {
-                                            if (isPdfFile && pageCount > 1 && zoomTarget <= 1.05f) {
-                                                var totalDrag = 0f
-                                                detectHorizontalDragGestures(
-                                                    onDragStart = { totalDrag = 0f },
-                                                    onDragEnd = {
-                                                        if (abs(totalDrag) > 96f) {
-                                                            if (totalDrag < 0f && currentPage < pageCount - 1) {
-                                                                currentPage += 1
-                                                            } else if (totalDrag > 0f && currentPage > 0) {
-                                                                currentPage -= 1
+                                        .then(
+                                            if (!isPerspectiveCropMode) {
+                                                Modifier
+                                                    .pointerInput(currentPage, pageCount) {
+                                                        detectTapGestures(
+                                                            onDoubleTap = {
+                                                                if (zoomTarget > 1.1f) {
+                                                                    zoomTarget = 1f
+                                                                    offset = Offset.Zero
+                                                                } else {
+                                                                    zoomTarget = 2.2f
+                                                                }
                                                             }
-                                                        }
-                                                    },
-                                                    onHorizontalDrag = { _, dragAmount ->
-                                                        totalDrag += dragAmount
+                                                        )
                                                     }
-                                                )
-                                            }
-                                        },
+                                                    .pointerInput(currentPage, pageCount) {
+                                                        detectTransformGestures { _, pan, gestureZoom, _ ->
+                                                            val newZoom = (zoomTarget * gestureZoom).coerceIn(1f, 4f)
+                                                            zoomTarget = newZoom
+                                                            offset = if (newZoom > 1.02f) offset + pan else Offset.Zero
+                                                        }
+                                                    }
+                                                    .pointerInput(currentPage, pageCount, zoomTarget) {
+                                                        if (isPdfFile && pageCount > 1 && zoomTarget <= 1.05f) {
+                                                            var totalDrag = 0f
+                                                            detectHorizontalDragGestures(
+                                                                onDragStart = { totalDrag = 0f },
+                                                                onDragEnd = {
+                                                                    if (abs(totalDrag) > 96f) {
+                                                                        if (totalDrag < 0f && currentPage < pageCount - 1) {
+                                                                            currentPage += 1
+                                                                        } else if (totalDrag > 0f && currentPage > 0) {
+                                                                            currentPage -= 1
+                                                                        }
+                                                                    }
+                                                                },
+                                                                onHorizontalDrag = { _, dragAmount ->
+                                                                    totalDrag += dragAmount
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                            } else Modifier
+                                        ),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     // Tightly fit the paper sheet to the exact rendered bitmap ratio — zero dead top/bottom space
@@ -685,16 +728,18 @@ fun PdfReaderScreen(
                                     val containerRatio = if (availableH.value > 0f) availableW.value / availableH.value else 1f
                                     val sheetWidth = if (aspectRatio > containerRatio) availableW else availableH * aspectRatio
                                     val sheetHeight = if (aspectRatio > containerRatio) availableW / aspectRatio else availableH
+                                    val sheetWidthPx = with(density) { sheetWidth.toPx() }.coerceAtLeast(1f)
+                                    val sheetHeightPx = with(density) { sheetHeight.toPx() }.coerceAtLeast(1f)
                                     val sheetShape = if (isFullScreen) RoundedCornerShape(0.dp) else RoundedCornerShape(18.dp)
 
                                     Box(
                                         modifier = Modifier
                                             .size(width = sheetWidth, height = sheetHeight)
                                             .graphicsLayer(
-                                                scaleX = animatedZoom,
-                                                scaleY = animatedZoom,
-                                                translationX = offset.x,
-                                                translationY = offset.y
+                                                scaleX = if (isPerspectiveCropMode) 1f else animatedZoom,
+                                                scaleY = if (isPerspectiveCropMode) 1f else animatedZoom,
+                                                translationX = if (isPerspectiveCropMode) 0f else offset.x,
+                                                translationY = if (isPerspectiveCropMode) 0f else offset.y
                                             )
                                             .then(
                                                 if (isFullScreen) {
@@ -720,6 +765,25 @@ fun PdfReaderScreen(
                                             contentScale = ContentScale.FillBounds,
                                             modifier = Modifier.fillMaxSize()
                                         )
+
+                                        if (isPerspectiveCropMode && isImageFile) {
+                                            PerspectiveCropOverlay(
+                                                bitmap = bmp,
+                                                quad = cropQuad,
+                                                widthPx = sheetWidthPx,
+                                                heightPx = sheetHeightPx,
+                                                accentColor = ext.actionAccent,
+                                                selectedColor = ext.selectedTint,
+                                                isDetecting = isDetectingCropCorners,
+                                                detectionConfidence = cropDetectionConfidence,
+                                                isManualAdjusted = isCropManuallyAdjusted,
+                                                onQuadChanged = { next ->
+                                                    isCropManuallyAdjusted = true
+                                                    cropQuad = next
+                                                },
+                                                onDragCommitted = {}
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -834,15 +898,139 @@ fun PdfReaderScreen(
                 }
             }
 
-            // Reserve exact clearance for the single floating bottom dock
+            // Reserve exact clearance for the floating bottom dock or perspective crop bar
             if (!isFullScreen && !isTypingEditMode && doc != null) {
-                Spacer(Modifier.height(92.dp))
+                Spacer(Modifier.height(if (isPerspectiveCropMode) 126.dp else 92.dp))
+            }
+        }
+
+        // Inline Perspective Crop Bottom Bar when cropping a saved JPG/PNG preview
+        AnimatedVisibility(
+            visible = isPerspectiveCropMode && isImageFile && doc != null,
+            enter = if (reducedMotion) fadeIn(tween(80)) else slideInVertically(
+                animationSpec = tween(240, easing = ViewerEasing),
+                initialOffsetY = { it + 32 }
+            ) + fadeIn(tween(160)),
+            exit = if (reducedMotion) fadeOut(tween(80)) else slideOutVertically(
+                animationSpec = tween(160),
+                targetOffsetY = { it + 32 }
+            ) + fadeOut(tween(120)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 14.dp, vertical = 14.dp)
+        ) {
+            val d = doc ?: return@AnimatedVisibility
+            GlassSurface(
+                shape = RoundedCornerShape(28.dp),
+                strong = true,
+                fillColor = ext.navIslandSurface,
+                borderColor = ext.navIslandBorder,
+                shadowElevation = 18.dp,
+                modifier = Modifier
+                    .widthIn(max = 440.dp)
+                    .fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { runOpenCvDetectOnPreviewBitmap(pageBitmap) },
+                            enabled = !isDetectingCropCorners && !isBusy,
+                            shape = MScanRadii.PillShape,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .testTag("reader_crop_auto_btn")
+                        ) {
+                            Icon(MScanIcons.Sparkle, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = tr("Auto", "ស្វ័យប្រវត្តិ"),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                isCropManuallyAdjusted = true
+                                cropQuad = NormalizedQuad(
+                                    PointF(0f, 0f), PointF(1f, 0f),
+                                    PointF(1f, 1f), PointF(0f, 1f)
+                                )
+                            },
+                            enabled = !isBusy,
+                            shape = MScanRadii.PillShape,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .testTag("reader_crop_full_btn")
+                        ) {
+                            Icon(MScanIcons.Fullscreen, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = tr("Full", "ពេញ"),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { isPerspectiveCropMode = false },
+                            enabled = !isBusy,
+                            shape = MScanRadii.PillShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .testTag("reader_crop_cancel_btn")
+                        ) {
+                            Text(tr("Cancel", "បោះបង់"), style = MaterialTheme.typography.labelLarge)
+                        }
+                        Button(
+                            onClick = {
+                                viewModel.applyPerspectiveCropToImageDocument(
+                                    doc = d,
+                                    quad = cropQuad,
+                                    onCropped = {
+                                        isPerspectiveCropMode = false
+                                        reloadNonce += 1
+                                    }
+                                )
+                            },
+                            enabled = !isBusy && !isDetectingCropCorners,
+                            shape = MScanRadii.PillShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ext.actionAccent,
+                                contentColor = ext.onActionAccent
+                            ),
+                            modifier = Modifier
+                                .weight(1.35f)
+                                .height(46.dp)
+                                .testTag("reader_apply_crop_btn")
+                        ) {
+                            Icon(MScanIcons.Crop, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(tr("Apply crop", "អនុវត្តការកាត់"), style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
             }
         }
 
         // Single clean floating glass dock matching HTML .dock (32dp radius, vertical icon-above-label orange actions)
         AnimatedVisibility(
-            visible = !isFullScreen && !isTypingEditMode && doc != null,
+            visible = !isFullScreen && !isTypingEditMode && !isPerspectiveCropMode && doc != null,
             enter = if (reducedMotion) fadeIn(tween(80)) else slideInVertically(
                 animationSpec = tween(260, easing = ViewerEasing),
                 initialOffsetY = { it + 32 }
@@ -902,6 +1090,21 @@ fun PdfReaderScreen(
                         onClick = { onOpenAi(d.id) },
                         modifier = Modifier.weight(1f)
                     )
+
+                    if (isImageFile) {
+                        ViewerDockAction(
+                            icon = MScanIcons.Crop,
+                            label = tr("Crop", "កាត់"),
+                            tag = "reader_crop_btn",
+                            onClick = {
+                                zoomTarget = 1f
+                                offset = Offset.Zero
+                                isPerspectiveCropMode = true
+                                runOpenCvDetectOnPreviewBitmap(pageBitmap)
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
 
                     if (isPdfFile) {
                         ViewerDockAction(

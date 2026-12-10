@@ -204,4 +204,37 @@ class SmartScannerUnitTest {
         assertEquals("Passport_2026-12-10", passport.title)
         assertTrue("ID" in passport.suggestedTags)
     }
+
+    @Test
+    fun `quad geometry accepts tilted perspective trapezoids and rejects concave or bow-tie quads`() {
+        // Tilted keystone / perspective document trapezoid (valid)
+        assertTrue(
+            com.example.core.scanner.processor.QuadGeometry.isStrictlyConvexCoords(
+                tlX = 0.18f, tlY = 0.12f,
+                trX = 0.84f, trY = 0.16f,
+                brX = 0.94f, brY = 0.88f,
+                blX = 0.08f, blY = 0.85f
+            )
+        )
+
+        // Bow-tie / self-intersecting quad (TL crossed past TR) -> rejected
+        assertFalse(
+            com.example.core.scanner.processor.QuadGeometry.isStrictlyConvexCoords(
+                tlX = 0.90f, tlY = 0.10f,
+                trX = 0.10f, trY = 0.10f,
+                brX = 0.90f, brY = 0.90f,
+                blX = 0.10f, blY = 0.90f
+            )
+        )
+
+        // Concave dart (BR pulled inward past TL-TR-BL diagonal) -> rejected
+        assertFalse(
+            com.example.core.scanner.processor.QuadGeometry.isStrictlyConvexCoords(
+                tlX = 0.10f, tlY = 0.10f,
+                trX = 0.90f, trY = 0.10f,
+                brX = 0.25f, brY = 0.25f,
+                blX = 0.10f, blY = 0.90f
+            )
+        )
+    }
 }
