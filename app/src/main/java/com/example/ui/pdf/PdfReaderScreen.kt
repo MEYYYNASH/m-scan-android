@@ -362,7 +362,11 @@ fun PdfReaderScreen(
                             val d = doc ?: return@IconButton
                             val file = File(d.filePath)
                             if (file.exists()) {
-                                context.startActivity(viewModel.storageManager.createShareIntent(file, d.mimeType))
+                                runCatching {
+                                    context.startActivity(viewModel.storageManager.createShareIntent(file, d.mimeType))
+                                }.onFailure { err ->
+                                    viewModel.postStatusMessage("Unable to share: ${err.localizedMessage ?: "No share app found"}")
+                                }
                             }
                         },
                         modifier = Modifier.size(44.dp)
@@ -913,7 +917,19 @@ fun PdfReaderScreen(
                         icon = MScanIcons.ImportFile,
                         label = "Export",
                         tag = "reader_export_btn",
-                        onClick = { exportLauncher.launch(d.name) },
+                        onClick = {
+                            val ext = d.typeEnum.extension
+                            val suggestedFileName = if (d.name.endsWith(".$ext", ignoreCase = true)) {
+                                d.name
+                            } else {
+                                "${d.name}.$ext"
+                            }
+                            runCatching {
+                                exportLauncher.launch(suggestedFileName)
+                            }.onFailure { err ->
+                                viewModel.postStatusMessage("Export unavailable: ${err.localizedMessage ?: "File picker error"}")
+                            }
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }

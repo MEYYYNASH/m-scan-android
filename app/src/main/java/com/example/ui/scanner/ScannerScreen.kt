@@ -282,9 +282,7 @@ fun ScannerScreen(
                         tags = tags,
                         overlays = overlays,
                         onSaved = { docId ->
-                            pages.clear()
                             openExportOnEntry = false
-                            inEditorMode = false
                             onDocumentSaved(docId)
                         }
                     )

@@ -9,6 +9,8 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -61,52 +63,86 @@ class OcrEngine {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
 
+    /**
+     * Serializes on-device ML Kit text recognition requests so concurrent smart-naming
+     * and export OCR jobs never collide or race on bitmap lifecycle.
+     */
+    private val mlKitMutex = Mutex()
+
     suspend fun recognizeBitmap(
         bitmap: Bitmap,
         languageCode: String = "en",
-        visionExtractor: (suspend (ByteArray) -> String)? = null
+        visionExtractor: (suspend (ByteArray) -> String)? = null,
+        recycleWhenDone: Boolean = false
     ): OcrExtractionResult {
-        if (languageCode == "km") {
-            val extractor = visionExtractor
-                ?: throw IllegalStateException(
-                    "Khmer & Bilingual OCR requires an internet connection."
-                )
-            val jpegBytes = bitmapToJpegBytes(bitmap, quality = 88)
-            val extracted = extractor(jpegBytes).trim()
-            val blocks = extracted.split(Regex("\\n\\s*\\n")).count { it.isNotBlank() }
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
             return OcrExtractionResult(
-                text = extracted,
-                blockCount = blocks.coerceAtLeast(if (extracted.isNotBlank()) 1 else 0),
-                pageCountProcessed = 1,
+                text = "",
+                blockCount = 0,
+                pageCountProcessed = 0,
                 languageCode = languageCode
             )
         }
 
-        val inputImage = InputImage.fromBitmap(bitmap, 0)
-        return suspendCancellableCoroutine { cont ->
-            latinRecognizer.process(inputImage)
-                .addOnSuccessListener { visionText ->
-                    val paragraphs = visionText.textBlocks.mapNotNull { block ->
-                        val cleaned = block.lines.joinToString("\n") { it.text.trim() }.trim()
-                        cleaned.ifBlank { null }
-                    }
-                    val formatted = paragraphs.joinToString("\n\n")
-                    if (cont.isActive) {
-                        cont.resume(
-                            OcrExtractionResult(
-                                text = formatted,
-                                blockCount = paragraphs.size,
-                                pageCountProcessed = 1,
-                                languageCode = languageCode
+        if (languageCode == "km") {
+            try {
+                val extractor = visionExtractor
+                    ?: throw IllegalStateException(
+                        "Khmer & Bilingual OCR requires an internet connection."
+                    )
+                val jpegBytes = bitmapToJpegBytes(bitmap, quality = 88)
+                val extracted = extractor(jpegBytes).trim()
+                val blocks = extracted.split(Regex("\\n\\s*\\n")).count { it.isNotBlank() }
+                return OcrExtractionResult(
+                    text = extracted,
+                    blockCount = blocks.coerceAtLeast(if (extracted.isNotBlank()) 1 else 0),
+                    pageCountProcessed = 1,
+                    languageCode = languageCode
+                )
+            } finally {
+                if (recycleWhenDone && !bitmap.isRecycled) {
+                    runCatching { bitmap.recycle() }
+                }
+            }
+        }
+
+        return mlKitMutex.withLock {
+            if (bitmap.isRecycled) {
+                return@withLock OcrExtractionResult("", 0, 0, languageCode)
+            }
+            val inputImage = InputImage.fromBitmap(bitmap, 0)
+            suspendCancellableCoroutine { cont ->
+                latinRecognizer.process(inputImage)
+                    .addOnSuccessListener { visionText ->
+                        val paragraphs = visionText.textBlocks.mapNotNull { block ->
+                            val cleaned = block.lines.joinToString("\n") { it.text.trim() }.trim()
+                            cleaned.ifBlank { null }
+                        }
+                        val formatted = paragraphs.joinToString("\n\n")
+                        if (cont.isActive) {
+                            cont.resume(
+                                OcrExtractionResult(
+                                    text = formatted,
+                                    blockCount = paragraphs.size,
+                                    pageCountProcessed = 1,
+                                    languageCode = languageCode
+                                )
                             )
-                        )
+                        }
                     }
-                }
-                .addOnFailureListener { error ->
-                    if (cont.isActive) {
-                        cont.resumeWithException(error)
+                    .addOnFailureListener { error ->
+                        if (cont.isActive) {
+                            cont.resumeWithException(error)
+                        }
                     }
-                }
+                    .addOnCompleteListener {
+                        // Recycle ONLY inside addOnCompleteListener after ML Kit's native worker
+                        // thread has completely finished reading the bitmap pixels (even on cancel).
+                        if (recycleWhenDone && !bitmap.isRecycled) {
+                            runCatching { bitmap.recycle() }
+                        }
+                    }
+            }
         }
     }
 
@@ -133,17 +169,18 @@ class OcrEngine {
                 val maxDim = if (languageCode == "km") 1800 else 2200
                 val bitmap = ImageProcessor.loadBitmapWithExif(file, maxDim = maxDim)
                     ?: throw IllegalStateException("Unable to decode image for OCR.")
-                try {
-                    onProgress(
-                        0.38f,
-                        if (languageCode == "km") "Recognizing Khmer & English text..." else "Extracting text blocks..."
-                    )
-                    val res = recognizeBitmap(bitmap, languageCode, visionExtractor)
-                    onProgress(0.96f, "Finalizing text...")
-                    return@withContext res
-                } finally {
-                    bitmap.recycle()
-                }
+                onProgress(
+                    0.38f,
+                    if (languageCode == "km") "Recognizing Khmer & English text..." else "Extracting text blocks..."
+                )
+                val res = recognizeBitmap(
+                    bitmap = bitmap,
+                    languageCode = languageCode,
+                    visionExtractor = visionExtractor,
+                    recycleWhenDone = true
+                )
+                onProgress(0.96f, "Finalizing text...")
+                return@withContext res
             }
 
             // PDF OCR: render each page (up to 10 for AI Vision, 20 for local ML Kit)
@@ -180,24 +217,25 @@ class OcrEngine {
                             val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                             bmp.eraseColor(Color.WHITE)
                             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            try {
-                                val res = recognizeBitmap(bmp, languageCode, visionExtractor)
-                                if (res.text.isNotBlank()) {
-                                    if (combined.isNotEmpty()) combined.append("\n\n--- Page ${idx + 1} ---\n\n")
-                                    combined.append(res.text)
-                                    totalBlocks += res.blockCount
-                                }
-                                pagesDone++
-                                val afterPct = com.example.core.ai.AiProgressMath.pageProgress(
-                                    pageIndexZeroBased = idx,
-                                    totalPages = limit,
-                                    base = 0.14f,
-                                    maxCap = 0.94f
-                                )
-                                onProgress(afterPct, "Completed page $pagesDone of $limit")
-                            } finally {
-                                bmp.recycle()
+                            val res = recognizeBitmap(
+                                bitmap = bmp,
+                                languageCode = languageCode,
+                                visionExtractor = visionExtractor,
+                                recycleWhenDone = true
+                            )
+                            if (res.text.isNotBlank()) {
+                                if (combined.isNotEmpty()) combined.append("\n\n--- Page ${idx + 1} ---\n\n")
+                                combined.append(res.text)
+                                totalBlocks += res.blockCount
                             }
+                            pagesDone++
+                            val afterPct = com.example.core.ai.AiProgressMath.pageProgress(
+                                pageIndexZeroBased = idx,
+                                totalPages = limit,
+                                base = 0.14f,
+                                maxCap = 0.94f
+                            )
+                            onProgress(afterPct, "Completed page $pagesDone of $limit")
                         }
                     }
                 }

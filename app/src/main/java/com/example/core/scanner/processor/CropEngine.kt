@@ -127,16 +127,18 @@ object CropEngine {
         ensureActive()
         val rawBmp = ImageProcessor.loadBitmapWithExif(rawFile, maxDimensionPx)
             ?: throw IllegalStateException("Cannot decode source page: ${rawFile.name}")
-        val processed = try {
-            processDocument(rawBmp, config)
-        } finally {
-            rawBmp.recycle()
-        }
+        var processed: Bitmap? = null
         try {
+            processed = processDocument(rawBmp, config)
             ensureActive()
             ImageProcessor.saveBitmapToFile(processed, outputFile, compressFormat, jpegQuality)
         } finally {
-            processed.recycle()
+            if (processed != null && processed !== rawBmp && !processed.isRecycled) {
+                runCatching { processed.recycle() }
+            }
+            if (!rawBmp.isRecycled) {
+                runCatching { rawBmp.recycle() }
+            }
         }
     }
 }

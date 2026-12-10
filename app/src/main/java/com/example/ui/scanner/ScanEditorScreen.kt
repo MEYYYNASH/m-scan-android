@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -178,25 +179,32 @@ fun ScanEditorScreen(
     var isRendering by remember { mutableStateOf(false) }
 
     LaunchedEffect(current.id) {
-        rawBitmap = ImageProcessor.loadBitmapWithExif(current.rawFile, 1200)
+        rawBitmap = runCatching {
+            ImageProcessor.loadBitmapWithExif(current.rawFile, 1200)
+        }.getOrNull()
     }
 
     LaunchedEffect(current.id, current.config, activeTab, compareOriginal) {
         if (activeTab != EditorToolTab.CROP && !compareOriginal) {
             isRendering = true
-            val raw = rawBitmap ?: ImageProcessor.loadBitmapWithExif(current.rawFile, 1200)
-            if (raw != null) {
-                val out = CropEngine.processDocument(raw, current.config)
-                processedBitmap = out
+            val raw = rawBitmap?.takeIf { !it.isRecycled }
+                ?: runCatching { ImageProcessor.loadBitmapWithExif(current.rawFile, 1200) }.getOrNull()
+            if (raw != null && !raw.isRecycled) {
+                val out = runCatching {
+                    CropEngine.processDocument(raw, current.config)
+                }.getOrNull()
+                if (out != null && !out.isRecycled) {
+                    processedBitmap = out
+                }
             }
             isRendering = false
         }
     }
 
     val displayedBitmap = when {
-        activeTab == EditorToolTab.CROP -> rawBitmap
-        compareOriginal -> rawBitmap
-        else -> processedBitmap ?: rawBitmap
+        activeTab == EditorToolTab.CROP -> rawBitmap?.takeIf { !it.isRecycled }
+        compareOriginal -> rawBitmap?.takeIf { !it.isRecycled }
+        else -> processedBitmap?.takeIf { !it.isRecycled } ?: rawBitmap?.takeIf { !it.isRecycled }
     }
 
     Column(
@@ -1097,20 +1105,28 @@ private fun ExportScanDialog(
     var selectedTags by remember {
         mutableStateOf<List<String>>(if (isIdCardComposite) listOf("ID", "Personal") else emptyList())
     }
-    var smartSuggestion by remember { mutableStateOf<SmartNamingSuggestion?>(null) }
-    var isDetectingSmartName by remember { mutableStateOf(onSuggestSmartName != null) }
+    var smartSuggestion by remember {
+        mutableStateOf<SmartNamingSuggestion?>(
+            if (isIdCardComposite) {
+                SmartDocumentNamer.suggestFromText("", pageCount = pageCount, isIdCardMode = true)
+            } else null
+        )
+    }
+    var isDetectingSmartName by remember {
+        mutableStateOf(!isIdCardComposite && onSuggestSmartName != null && exportProgress == null)
+    }
     var smartSuggestionApplied by remember { mutableStateOf(isIdCardComposite) }
+    val latestSuggestCallback by rememberUpdatedState(onSuggestSmartName)
 
-    LaunchedEffect(onSuggestSmartName) {
-        if (onSuggestSmartName != null) {
+    // Run once when the Export dialog opens (never restart on exportProgress recompositions)
+    LaunchedEffect(Unit) {
+        val callback = latestSuggestCallback
+        if (!isIdCardComposite && callback != null && exportProgress == null) {
             isDetectingSmartName = true
-            val result = runCatching { onSuggestSmartName.invoke() }.getOrNull()
+            val result = runCatching { callback.invoke() }.getOrNull()
             smartSuggestion = result
-            if (isIdCardComposite && result != null && result.isConfidentMatch) {
-                docTitle = result.title
-                selectedTags = (selectedTags + result.suggestedTags).distinct()
-                smartSuggestionApplied = true
-            }
+            isDetectingSmartName = false
+        } else {
             isDetectingSmartName = false
         }
     }
